@@ -131,6 +131,14 @@ def check_panel(app, panel, save):
     DeepRoom.tick(room, 95, sample)
     assert "暂停" in p.scope_text.text() and "采样" not in p.scope_text.text()
     assert all(t in p.scope_text.toolTip() for t in ("采样 55", "编辑模式", "首字 400 ms"))
+    assert p.task_button.isVisible()
+    requests = []
+    p.task_requested.connect(lambda facts, text: requests.append((facts, text)))
+    p.task_menu.aboutToShow.emit()
+    p.task_menu.actions()[0].trigger()
+    assert requests == [(facts, "查看任务进度")]
+    inside(p.task_button, p.progress_bar)
+    inside(p.pointer_button, p.progress_bar)
     save(p, "协作")
     facts.note("已核实 1/2 项。让出目标")
     call = SimpleNamespace(s=session, wire=SimpleNamespace(frames=3), request=None, began=0, working_after=None)

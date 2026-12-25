@@ -43,6 +43,7 @@ class Locations:
     instance: str
     features: tuple[str, ...] = ()
     installed: bool = False
+    work_session: int | None = None
 
 
 def locations(root=ROOT):
@@ -77,7 +78,7 @@ def work_paths(paths, expected, current, console):
         raise ValueError("工作桌面编号不符或仍在主桌面，已停止启动。")
     suffix = f"workspace-{current}"
     return replace(paths, data=paths.data / suffix, cache=paths.cache / suffix,
-                   instance=paths.instance + "." + suffix)
+                   instance=paths.instance + "." + suffix, work_session=current)
 
 
 def active_paths(paths, args):

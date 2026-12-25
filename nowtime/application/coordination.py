@@ -12,6 +12,29 @@ from nowtime.application import collaboration, routines
 from nowtime.core.observation import DesktopError
 
 
+def local_answer(self, text):
+    """仅解析本地管理口令，未命中时交给原会话入口。"""
+    session = self.session
+    if not session or not session.options.autonomous:
+        return None
+    if text.strip().rstrip("？?。") in ("当前软件能做什么", "查看软件能力"):
+        frame = session.feed.latest(max_age=1.5)
+        if not frame or not frame.snapshot or not session.owns(frame.snapshot):
+            return "正在等待当前共享画面，暂时无法核实软件能力。"
+        return session.collaboration.help(frame.snapshot)
+    return routines.manage(self, text) or session.collaboration.local(text)
+
+
+def quick(self, facts, text):
+    """菜单操作绑定打开菜单时的共享。只读回查不会打断执行、清空草稿或发送模型请求。"""
+    if (self.closing or not self.session or self.session.collaboration is not facts
+            or self.session.closed.is_set() or text not in (
+                "查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程")):
+        return
+    if answer := local_answer(self, text):
+        self.panel.add(answer, "hint")
+
+
 def direct(self, text):
     """处理暂停、改口与正式指令。"""
     intent = realtime.command(text)
@@ -26,23 +49,7 @@ def direct(self, text):
             self.deep.analysis.cancel()
         self.hold()
         self.panel.add("已暂停，可以继续说。", "hint")
-    elif (self.session and self.session.options.autonomous and (answer := routines.manage(self, text))):
-        if self.working or self.busy or self.pending or self.native.call:
-            self.hold()
-        self.panel.add(text, "user")
-        self.panel.add(answer)
-        self.refresh()
-    elif (text.strip().rstrip("？?。") in ("当前软件能做什么", "查看软件能力") and self.session
-          and self.session.options.autonomous):
-        if self.working or self.busy or self.pending or self.native.call:
-            self.hold()
-        frame = self.session.feed.latest(max_age=1.5)
-        self.panel.add(text, "user")
-        self.panel.add(self.session.collaboration.help(
-            frame.snapshot if frame and frame.snapshot and self.session.owns(frame.snapshot) else None))
-        self.refresh()
-    elif (self.session and self.session.options.autonomous
-          and (answer := self.session.collaboration.local(text))):
+    elif answer := local_answer(self, text):
         if self.working or self.busy or self.pending or self.native.call:
             self.hold()
         self.panel.add(text, "user")

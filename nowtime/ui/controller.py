@@ -80,6 +80,7 @@ class Companion(QObject):
         self.voice.set_barge_in(cfg.headphones)
         w.dismiss.connect(self.dismiss)
         w.submit.connect(self.submit)
+        w.task_requested.connect(lambda facts, text: coordination.quick(self, facts, text))
         w.interrupt.connect(self.manual_hold)
         w.drafting.connect(self.drafting)
         w.deep.clicked.connect(self.choose_deep)

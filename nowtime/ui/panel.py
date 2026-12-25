@@ -30,7 +30,7 @@ from nowtime.application.actions import pointer as virtual_pointer
 from nowtime.ui.pet import fit
 from nowtime.ui.pointer_overlay import Overlay
 from nowtime.adapters.settings import DEFAULT_MODEL
-from nowtime.paths import ROOT
+from nowtime.paths import PATHS, ROOT
 from nowtime.ui.style import box, btn, icon, label
 from nowtime.ui.glass import Glass
 
@@ -341,6 +341,7 @@ class Panel(QWidget):
     interrupt = Signal()
     drafting = Signal()
     pointer_changed = Signal(str)
+    task_requested = Signal(object, str)
 
     def __init__(self, cfg):
         super().__init__()
@@ -404,6 +405,15 @@ class Panel(QWidget):
         progress_line.addWidget(self.progress, 1)
         self.passive = label("不占用鼠标", "progress")
         progress_line.addWidget(self.passive)
+        self._facts = self._menu_facts = None
+        self.task_button = btn("查看当前任务、软件能力和常用流程", text="任务", kind="tool")
+        self.task_menu = QMenu(self.task_button)
+        self.task_menu.aboutToShow.connect(self._bind_tasks)
+        for title in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程"):
+            action = self.task_menu.addAction(title)
+            action.triggered.connect(lambda checked=False, key=title: self.task_requested.emit(self._menu_facts, key))
+        self.task_button.setMenu(self.task_menu)
+        progress_line.addWidget(self.task_button)
         scope_box.addWidget(self.progress_bar)
         self.progress_bar.hide()
         self.detail = FeedPreview()
@@ -624,7 +634,13 @@ class Panel(QWidget):
         self.draft.setText("预览  " + text[:42] + ("…" if len(text) > 42 else "") if text else "")
         self.draft.setVisible(bool(text))
 
+    def _bind_tasks(self):
+        """菜单保持打开时切换共享会使原命令失效。"""
+        self._menu_facts = self._facts
+
     def set_live(self, active):
+        self.task_menu.close()
+        self._facts = self._menu_facts = None
         self.preview_text("")
         self.live.setChecked(active)
         self.scope.setVisible(active)
@@ -675,7 +691,8 @@ class Panel(QWidget):
         """按共享范围更新缩略图和操作限度，切换窗口后不沿用上个插件的状态。"""
         recovered = self._waiting_frame
         self._waiting_frame = False
-        prefix = f"{mode}  ·  "
+        self._facts = collaboration
+        prefix = f"{mode}  ·  " if not PATHS.work_session else f"工作桌面 {PATHS.work_session} · {mode} · "
         metrics = self.scope_title.fontMetrics()
         room = max(177, self.scope_title.width()) - metrics.horizontalAdvance(prefix)
         self.scope_title.setText(prefix + metrics.elidedText(frame.title, Qt.ElideMiddle, room))
@@ -758,6 +775,7 @@ class Panel(QWidget):
         self.progress_bar.setVisible(bool(label) or self._background)
         self.passive.setVisible(self._background and not label)
         self.pointer_button.setVisible(self._background)
+        self.task_button.setVisible(self._background)
         message = label or ("后台协作中" if self._background else "")
         self.progress.setText(
             self.progress.fontMetrics().elidedText(

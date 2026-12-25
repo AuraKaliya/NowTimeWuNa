@@ -91,6 +91,19 @@ class TaskMemoryTests(TestCase):
         owner.start.assert_not_called()
         self.assertEqual(owner.panel.add.call_count, 2)
 
+    def test_readonly_menu_keeps_execution_and_disallows_stale_scope(self):
+        """点击菜单不影响已授权动作，旧菜单不得更改新共享或恢复授权。"""
+        session = Session(Options(SRC, autonomous=True, operate=True), Mock(), lambda *_: Mock())
+        self.addCleanup(session.close)
+        owner = Mock(session=session, working=True, closing=False)
+        coordination.quick(owner, self.facts, "查看任务进度")
+        coordination.quick(owner, session.collaboration, "交还操作")
+        owner.panel.add.assert_not_called()
+        coordination.quick(owner, session.collaboration, "查看任务进度")
+        owner.panel.add.assert_called_once()
+        owner.hold.assert_not_called()
+        owner.start.assert_not_called()
+
     def test_fail_closed_on_overflow(self):
         """保护条件超限时须重新声明目标。"""
         self.facts.begin("绝对不要" + "甲" * 900)
