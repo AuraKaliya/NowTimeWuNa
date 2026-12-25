@@ -9,8 +9,13 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 
-from nowtime import delegation, gpu_ocr, interaction, local_vision, providers, realtime, watch
-from nowtime.link import LiveLink
+from nowtime.application.conversation import delegation, interaction
+from nowtime.adapters.vision.ocr import gpu_ocr
+from nowtime.adapters.vision import local_vision
+from nowtime.adapters.models import compatible as providers
+from nowtime.application import session as realtime
+from nowtime.adapters.windows import watch
+from nowtime.application.modes.standard import LiveLink
 
 
 class LocalTests(TestCase):
@@ -105,7 +110,7 @@ class LocalTests(TestCase):
         c.deep.floor.waiting = False
         c.launch.side_effect = lambda f: f()
         link = SimpleNamespace(current=s, owner=c)
-        with patch("nowtime.link.turns.live") as send:
+        with patch("nowtime.application.modes.standard.turns.live") as send:
             LiveLink.tick(link)
         self.assertIs(send.call_args.args[0], profile)
 
@@ -128,7 +133,7 @@ class ManagedTests(TestCase):
         r.s.closed = Event()
         r.c.deep = r
         r.c.closing = False
-        with patch("nowtime.delegation.QTimer"), patch("nowtime.deep_model.run") as send:
+        with patch("nowtime.application.conversation.delegation.QTimer"), patch("nowtime.adapters.models.tool_calls.run") as send:
             analysis = delegation.Analysis(r)
             for i in range(10):
                 self.assertTrue(analysis.handle(f"后台分析 {i}"))

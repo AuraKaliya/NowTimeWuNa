@@ -9,7 +9,7 @@ import wave
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-from nowtime import voice
+from nowtime.adapters.audio import voice
 
 
 class VoiceTests(unittest.TestCase):
@@ -57,7 +57,7 @@ class VoiceTests(unittest.TestCase):
         self.assertIsNone(decoder.feed(bytes(16)))
         self.assertEqual(model.reset.call_count, 2)
 
-    @patch("nowtime.voice._Narrator")
+    @patch("nowtime.adapters.audio.voice._Narrator")
     @patch("sounddevice.RawOutputStream")
     def test_stop_mid_playback_then_resume(self, output, narrator):
         v = self.make_voice()
@@ -89,8 +89,8 @@ class VoiceTests(unittest.TestCase):
         self.assertIn(("level", 0.0), self.events)
         self.assertEqual(len(v._reference.frames), 2)
 
-    @patch("nowtime.voice._Narrator")
-    @patch("nowtime.voice._play")
+    @patch("nowtime.adapters.audio.voice._Narrator")
+    @patch("nowtime.adapters.audio.voice._play")
     def test_stop_during_synthesis_never_plays_cancelled_speech(self, play, narrator):
         v = self.make_voice()
         started, resume = threading.Event(), threading.Event()
@@ -114,8 +114,8 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in play.call_args_list], [b"new"])
         self.assertIn(("speaking", False, False, False), self.states)
 
-    @patch("nowtime.voice._Narrator")
-    @patch("nowtime.voice._play")
+    @patch("nowtime.adapters.audio.voice._Narrator")
+    @patch("nowtime.adapters.audio.voice._play")
     def test_com_failure_and_following_turn(self, play, narrator):
         v = self.make_voice()
         com = Mock()
@@ -133,8 +133,8 @@ class VoiceTests(unittest.TestCase):
         narrator.return_value.render.assert_called_once_with("第二轮")
         play.assert_called_once()
 
-    @patch("nowtime.voice._Narrator")
-    @patch("nowtime.voice._play")
+    @patch("nowtime.adapters.audio.voice._Narrator")
+    @patch("nowtime.adapters.audio.voice._play")
     def test_pending_includes_next_sentence_and_is_cleared_on_failure(self, play, narrator):
         v = self.make_voice()
         play.side_effect = [None, RuntimeError("设备断开")]
@@ -147,7 +147,7 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(states, [True, False])
         self.assertFalse(v.pending)
 
-    @patch("nowtime.voice._load_model")
+    @patch("nowtime.adapters.audio.voice._load_model")
     def test_stale_input_error_does_not_stop_reopened_microphone(self, load):
         started = threading.Event()
         resume = threading.Event()
@@ -174,8 +174,8 @@ class VoiceTests(unittest.TestCase):
         self.assertIn(("error", "语音输入不可用，新设备", False, False), self.states)
 
     @patch("sounddevice.RawInputStream")
-    @patch("nowtime.voice._Decoder")
-    @patch("nowtime.voice._load_model")
+    @patch("nowtime.adapters.audio.voice._Decoder")
+    @patch("nowtime.adapters.audio.voice._load_model")
     def test_microphone_never_pauses_during_playback(self, load, decoder, stream):
         decoder.return_value.feed.side_effect = [("partial", "停"), ("final", "停下")]
         stream.return_value = MagicMock()
@@ -195,7 +195,7 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(decoder.return_value.feed.call_count, 2)
         decoder.return_value.reset.assert_not_called()
 
-    @patch("nowtime.voice._load_model", side_effect=RuntimeError("模型缺失"))
+    @patch("nowtime.adapters.audio.voice._load_model", side_effect=RuntimeError("模型缺失"))
     def test_error_stops_input_without_retry_loop(self, load):
         v = self.make_voice()
         v.listen(True)

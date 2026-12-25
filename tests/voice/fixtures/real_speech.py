@@ -18,8 +18,8 @@ from time import monotonic, sleep
 from unittest.mock import patch
 
 
-from nowtime import voice  # noqa: E402
-from nowtime.deep_audio import DeepAudio  # noqa: E402
+from nowtime.adapters.audio import voice  # noqa: E402
+from nowtime.adapters.audio.streaming_asr import DeepAudio  # noqa: E402
 
 _HF = "https://huggingface.co/"
 _ARCHIVE = (

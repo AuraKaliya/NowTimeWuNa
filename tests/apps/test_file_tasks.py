@@ -10,17 +10,16 @@ from threading import Event
 from time import monotonic
 from unittest.mock import Mock, patch
 
-from nowtime import desktop as d
-from nowtime import (
-    deep_model,
-    explorer_controls,
-    explorer_files,
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.models import tool_calls as deep_model
+from nowtime.adapters.apps.explorer import (
+    controls as explorer_controls,
+    files as explorer_files,
     file_tasks,
-    native_tools,
-    turns,
-    watch,
-    workspace,
 )
+from nowtime.application.modes import native_tools
+from nowtime.application.conversation import turns
+from nowtime.adapters.windows import watch, workspace
 
 
 def frame():

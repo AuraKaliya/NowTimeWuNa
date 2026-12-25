@@ -15,8 +15,9 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from nowtime import deep_model, desktop, watch  # noqa: E402
-from nowtime.deep_speech import DeepSpeaker  # noqa: E402
+from nowtime.adapters.models import tool_calls as deep_model  # noqa: E402
+from nowtime.adapters.windows import foreground as desktop, watch  # noqa: E402
+from nowtime.adapters.models.deepseek.speech import DeepSpeaker  # noqa: E402
 
 
 def fixture(checked):

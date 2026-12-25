@@ -23,12 +23,14 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from nowtime import desktop, native_protocol, providers, watch
-from nowtime.controller import Companion
-from nowtime.dialogs import NativePicker
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.adapters.models.live import protocol as native_protocol
+from nowtime.adapters.models import compatible as providers
+from nowtime.ui.controller import Companion
+from nowtime.ui.dialogs import NativePicker
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 out = Path("build")
 title = "NowTime · 操作验证"
@@ -177,8 +179,8 @@ def test():
             patch.object(desktop, "_check_hit", fixture_hit),
             patch("sounddevice.RawInputStream") as mic,
             patch("sounddevice.RawOutputStream") as sink,
-            patch("nowtime.voice._load_model", side_effect=AssertionError("ASR")) as asr,
-            patch("nowtime.voice._Narrator", side_effect=AssertionError("TTS")) as tts,
+            patch("nowtime.adapters.audio.voice._load_model", side_effect=AssertionError("ASR")) as asr,
+            patch("nowtime.adapters.audio.voice._Narrator", side_effect=AssertionError("TTS")) as tts,
             patch.object(providers, "stream", side_effect=AssertionError("text provider")) as chat,
         ):
             for stream in (mic, sink):

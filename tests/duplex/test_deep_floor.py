@@ -5,15 +5,15 @@ from threading import Event
 from time import monotonic
 from unittest.mock import Mock, patch
 
-from nowtime.floor import Floor
-from nowtime.realtime import ActionFence
-from nowtime.turn_audio import Cue
+from nowtime.application.modes.floor import Floor
+from nowtime.application.session import ActionFence
+from nowtime.adapters.audio.turn_audio import Cue
 
 
 class OverlapPolicy(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("nowtime.floor.QTimer"))
-        self.enterContext(patch("nowtime.floor.TurnAudio"))
+        self.enterContext(patch("nowtime.application.modes.floor.QTimer"))
+        self.enterContext(patch("nowtime.application.modes.floor.TurnAudio"))
         r = self.room = Mock(cut=Event(), closed=Event(), partial="")
         r.s.options.adaptive = True
         r.s.options.operate = False

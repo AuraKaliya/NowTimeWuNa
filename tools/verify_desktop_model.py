@@ -17,7 +17,8 @@ from time import monotonic
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nowtime import deep_model, desktop, displays, watch  # noqa: E402
+from nowtime.adapters.models import tool_calls as deep_model  # noqa: E402
+from nowtime.adapters.windows import foreground as desktop, displays, watch  # noqa: E402
 
 TASK = (
     "请按当前帧的全局控件编号，帮我勾选“画布设置”窗口的“显示网格”。"

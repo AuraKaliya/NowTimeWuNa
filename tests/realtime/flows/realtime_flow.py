@@ -21,12 +21,13 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from nowtime import desktop, providers, watch
-from nowtime.controller import Companion
-from nowtime.dialogs import LivePicker
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.adapters.models import compatible as providers
+from nowtime.ui.controller import Companion
+from nowtime.ui.dialogs import LivePicker
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 out = Path("build")
 title = "NowTime · 操作验证"

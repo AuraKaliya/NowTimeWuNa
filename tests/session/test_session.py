@@ -6,8 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from nowtime import providers, turns
-from nowtime.settings import DEFAULT_MODEL, Settings, validate_rig
+from nowtime.adapters.models import compatible as providers
+from nowtime.application.conversation import turns
+from nowtime.adapters.settings import DEFAULT_MODEL, Settings, validate_rig
 
 
 class SessionTests(unittest.TestCase):
@@ -36,16 +37,16 @@ class SessionTests(unittest.TestCase):
             turns.chat(self.p, [], self.stop, lambda k, v: seen.append((k, v)))
         self.assertEqual(seen, [("chunk", "前半")])
 
-    @patch("nowtime.desktop.observe")
-    @patch("nowtime.providers.stream")
+    @patch("nowtime.adapters.windows.foreground.observe")
+    @patch("nowtime.adapters.models.compatible.stream")
     def test_reused_handle_never_sent(self, stream, observe):
         observe.return_value.pid = 23
         with self.assertRaises(ValueError):
             turns.plan(self.p, self.target, "read", [], self.stop, lambda *_: None)
         stream.assert_not_called()
 
-    @patch("nowtime.desktop.observe")
-    @patch("nowtime.providers.stream")
+    @patch("nowtime.adapters.windows.foreground.observe")
+    @patch("nowtime.adapters.models.compatible.stream")
     def test_screen_context_separate(self, stream, observe):
         snap = observe.return_value
         snap.pid, snap.title, snap.image, snap.text = 22, self.target.title, None, "不可信内容"

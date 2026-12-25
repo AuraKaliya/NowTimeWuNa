@@ -7,8 +7,10 @@ from time import monotonic
 from unittest.mock import Mock
 
 
-from nowtime import desktop, native_tools, realtime, watch
-from nowtime.native_protocol import ENGINES
+from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.application.modes import native_tools
+from nowtime.application import session as realtime
+from nowtime.adapters.models.live.protocol import ENGINES
 
 
 class NativeToolTests(unittest.TestCase):

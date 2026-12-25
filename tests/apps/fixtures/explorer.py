@@ -17,8 +17,8 @@ import win32con as wc
 import win32gui as gui
 import win32process
 from win32com.shell import shell, shellcon
-from nowtime import background, watch, window_tree
-from nowtime import desktop as d
+from nowtime.adapters.windows import background, watch, window_tree
+from nowtime.adapters.windows import foreground as d
 
 
 PROJECT = PROJECT_ROOT

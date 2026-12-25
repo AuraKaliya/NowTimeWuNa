@@ -17,8 +17,9 @@ from unittest.mock import patch
 import win32api
 import win32gui as gui
 
-from nowtime import background, explorer_controls
-from nowtime import desktop as d
+from nowtime.adapters.windows import background
+from nowtime.adapters.apps.explorer import controls as explorer_controls
+from nowtime.adapters.windows import foreground as d
 
 
 def verify(*, strict=False):

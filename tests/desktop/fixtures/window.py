@@ -13,8 +13,8 @@ import win32con as wc
 import win32gui as gui
 import win32process
 from tests.desktop.fixtures import window_family as f
-from nowtime import desktop as d
-from nowtime import window_tree as t
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows import window_tree as t
 
 
 @unittest.skipUnless(os.getenv("NOWTIME_WATCH_FIXTURE") == "1", "需启用专用测试窗口")

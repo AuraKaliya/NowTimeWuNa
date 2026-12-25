@@ -1,0 +1,375 @@
+"""Local frame selection and per-share memory. No model runs on the capture thread."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field, replace
+from threading import Event
+from time import monotonic
+from typing import TYPE_CHECKING
+
+from nowtime.adapters.windows import foreground as desktop, watch
+
+if TYPE_CHECKING:
+    from nowtime.adapters.models.live.protocol import Engine
+    from nowtime.core.profiles import Provider
+    from nowtime.core.actions import Plan
+
+
+def command(text):
+    # Only whole utterances are local commands. “停一下，改成蓝色” is a correction.
+    key = re.sub(r"[\s，,！!。\.？?]", "", text.casefold())
+    if key in {
+        "结束共享",
+        "停止共享",
+        "结束实时协作",
+        "停止观察",
+        "关闭共享",
+        "结束会话",
+        "stopsharing",
+    }:
+        return "end"
+    if key in {
+        "停",
+        "停下",
+        "停一下",
+        "等一下",
+        "先停",
+        "别说了",
+        "先别说了",
+        "请停一下",
+        "不要继续了",
+        "先别动",
+        "停止",
+        "暂停",
+        "暂暂停",
+        "停停",
+        "停停停",
+        "取消",
+        "别动",
+        "暂停操作",
+        "停止操作",
+        "取消操作",
+        "stop",
+        "cancel",
+        "pause",
+    }:
+        return "hold"
+    return "direct"
+
+
+@dataclass(frozen=True)
+class Options:
+    source: watch.Source | None
+    operate: bool = False
+    auto: bool = False
+    mic: bool = False
+    alerts: bool = False
+    topic: str = field(default="", repr=False)
+    native: Engine | None = None
+    deep: str = ""
+    early: bool = False
+    adaptive: bool = False
+    fast: bool = False
+    autonomous: bool = False
+    # Text rooms deliberately allow a fully local, no-provider configuration.
+    provider: Provider | None = None
+    ocr: bool = False
+
+    @property
+    def text_reply(self):
+        return self.deep == "text"
+
+    @property
+    def mode(self):
+        if self.autonomous:
+            return "自主操作"
+        if self.auto:
+            return "连续导航"
+        return "逐步确认" if self.operate else "只读"
+
+    def __post_init__(self):
+        if (self.adaptive or self.fast) and not self.deep:
+            raise ValueError("请先选择实时双工。")
+        if self.fast and (not self.early or self.operate):
+            raise ValueError("仅在提前分析且未授权操作时可提前合成。")
+        if self.source is None and (not self.deep or self.operate or self.alerts):
+            raise ValueError("请先选择需要共享的窗口。")
+        if self.deep and (self.deep not in ("stella", "tide", "text") or not self.mic or self.native):
+            raise ValueError("双工会话配置无效。")
+        if not self.text_reply and (self.provider is not None or self.ocr):
+            raise ValueError("仅文字回复会话可选择模型和本机识字。")
+        if self.text_reply:
+            from nowtime.adapters.models.compatible import LOCAL_VISION
+
+            if self.provider == LOCAL_VISION and self.alerts:
+                raise ValueError("本机小模型暂不支持自动提醒。")
+            if (
+                self.fast
+                or (self.provider is None and (self.early or self.alerts))
+                or (self.early and self.operate)
+            ):
+                raise ValueError("文字回复会话配置无效。")
+            if self.ocr and not (self.source and self.source.vision):
+                raise ValueError("本机识字需要授权画面。")
+            if self.provider and self.source and self.source.vision and not self.provider.vision:
+                raise ValueError("请切换为控件文字共享或选择视觉模型。")
+        if self.native and (not self.source.vision or not self.mic or self.alerts):
+            raise ValueError("原生音视频需要同时共享画面和麦克风。")
+        if self.source and self.source.monitor and self.operate != self.source.interactive:
+            raise ValueError("请在选择屏幕时明确开启操作权限。")
+        if self.source and self.source.peers and not self.autonomous:
+            raise ValueError("请仅在自主操作模式选择协作窗口。")
+        if self.autonomous and (not self.operate or self.auto):
+            raise ValueError("请只选择一种操作模式。")
+        if self.auto and not self.operate:
+            raise ValueError("连续导航需要选择一个操作窗口。")
+
+
+class ActionFence:
+    """A retired input worker may have outlived the turn that launched it."""
+
+    def __init__(self):
+        self.released = Event()
+        self.finished_at = 0.0
+        self.released.set()
+
+    def start(self):
+        self.released.clear()
+
+    def finish(self):
+        self.finished_at = monotonic()
+        self.released.set()
+
+
+class Session:
+    """One explicit scope. Closing it invalidates all notices, frames and context."""
+
+    interval = 10.0
+
+    def __init__(self, options, notify, factory=None):
+        self.options = options
+        self.source = options.source
+        self.notify = notify
+        self.closed = Event()
+        self.feed = (factory or watch.Watch)(self.source, self.receive) if self.source else None
+        if options.deep:
+            self.interval = 5.0
+        self.dialogue = []
+        self.latest_version = 0
+        self.changed_at = 0.0
+        self.sent_change = 0
+        self.last_change = None
+        self.baseline = None
+        self.started = monotonic()
+        self.earliest = self.started + 1
+        self.alerts = options.alerts
+        self.notice_stop = None
+        self.in_flight = None
+        self.last_note = ""
+        self.sent = 0
+        self.interrupted = False
+        self.last_user = ""
+        self.after = 0.0
+        self.sampled = self.started
+        self.stale = False
+        self.deferred = None
+
+    def start(self):
+        if self.feed:
+            self.feed.start()
+
+    def receive(self, kind, value):
+        # Frames are polled, never queued as GUI events. No image backlog.
+        if not self.closed.is_set() and kind == "error":
+            self.notify(self, "error", str(value))
+
+    def close(self):
+        self.closed.set()
+        self.deferred = None
+        self.stop_notice()
+        if self.feed:
+            self.feed.close()
+        self.dialogue.clear()
+        self.last_change = self.baseline = None
+        self.last_user = self.last_note = ""
+
+    def stop_notice(self):
+        if self.notice_stop is not None:
+            self.notice_stop.set()
+            self.notice_stop = None
+            self.in_flight = None
+
+    def acknowledge(self, token):
+        if self.notice_stop is token and self.in_flight and not token.is_set():
+            self.baseline = self.in_flight
+            self.sent_change = self.baseline.version
+            self.stop_notice()
+
+    def silence(self):
+        self.stop_notice()
+        self.earliest = max(self.earliest, monotonic() + 2)
+
+    def remember(self, role, content):
+        self.dialogue.append({"role": role, "content": content[:1600]})
+        self.dialogue = self.dialogue[-12:]
+
+    def begin(self, text):
+        self.silence()
+        self.last_user = text
+        self.interrupted = False
+
+    def pause(self, completed, uncertain=False, candidate=None, partial=""):
+        self.silence()
+        if self.last_user and not self.interrupted:
+            self.remember("user", self.last_user)
+            note = "上一轮已被用户中断。撤销尚未执行的计划，按最新要求调整。"
+            if candidate:
+                action = candidate.action
+                label = action["type"]
+                if "id" in action:
+                    label += " " + candidate.snapshot.controls[action["id"] - 1].name[:60]
+                note += " 尚未执行、仅供指代的候选：" + label
+            if partial:
+                note += " 中断前的回复片段：" + partial[-300:]
+            if completed:
+                note += " 已执行的操作：" + " / ".join(completed[-4:])[-350:]
+            if uncertain:
+                note += " 中断发生在输入期间，动作可能仅部分完成，先核对最新画面，勿盲目重试。"
+            self.remember("assistant", note)
+            self.interrupted = True
+            self.after = monotonic()
+
+    def complete(self, result, steps=()):
+        if self.last_user:
+            self.remember("user", self.last_user)
+            done = (" 已执行：" + " / ".join(steps[-4:])[-350:]) if steps else ""
+            self.remember("assistant", result + done)
+        self.last_user = ""
+        self.silence()
+
+    def frame_for_turn(self, stop, since, fence=None):
+        """Wait for a frame captured after the previous action or change of intent."""
+        deadline = monotonic() + 3.5
+        requested = None
+        while not stop.is_set() and not self.closed.is_set():
+            if monotonic() > deadline and not self.source.monitor:
+                raise ValueError("等待前一动作或最新画面超时。")
+            if fence is not None:
+                if not fence.released.wait(0.025):
+                    continue
+                # Also handle release just before the replacement worker entered this loop.
+                since = max(since, fence.finished_at)
+            frame = self.feed.latest(max_age=1.5)
+            # A matching timestamp can be a pre-action frame on the same Windows clock tick.
+            if frame is not None and frame.created > since:
+                history = tuple(f for f in self.feed.history() if f.version < frame.version)
+                if not (stop.is_set() or self.closed.is_set()):
+                    return (
+                        replace(frame, autonomous=True) if self.options.autonomous else frame
+                    ), history
+            if since != requested and hasattr(self.feed, "refresh"):
+                requested = since
+                self.feed.refresh()
+            stop.wait(0.025)
+        return None
+
+    def sample(self, now):
+        frame = self.feed.latest(max_age=2.0)
+        if frame is None:
+            self.stale = now - self.sampled > 2.5
+            if self.stale:
+                self.stop_notice()
+                self.last_change = self.baseline = None
+            return None
+        self.stale = False
+        if frame.version == self.latest_version:
+            return None
+        self.latest_version = frame.version
+        self.sampled = frame.created
+        changes = self.feed.history()
+        change = frame if frame.changed else (changes[-1] if changes else None)
+        if change is not None and (
+            self.last_change is None or self.last_change.version < change.version
+        ):
+            if self.baseline is None:
+                self.sent_change = change.version
+                self.baseline = change
+            self.last_change = change
+            self.changed_at = now
+        elif (
+            self.last_change
+            and self.sent_change == self.last_change.version
+            and self.notice_stop is None
+            and not frame.changed
+        ):
+            self.baseline = replace(frame, changed=True)
+        return frame
+
+    def notice(self, now):
+        # Rate-bound model work. Continuous motion cannot indefinitely starve notices.
+        change = self.last_change
+        if (
+            not self.alerts
+            or self.closed.is_set()
+            or self.notice_stop
+            or self.stale
+            or now < self.earliest
+            or change is None
+            or change.version <= self.sent_change
+            or (now - self.changed_at < 0.45 and now - self.earliest < 1.5)
+        ):
+            return None
+        frame = self.feed.latest(max_age=1.25)
+        if frame is None:
+            return None
+        previous = self.baseline
+        self.in_flight = change
+        self.earliest = now + self.interval
+        self.sent += 1
+        self.notice_stop = Event()
+        return self.notice_stop, replace(frame, changed=True), (previous,) if previous else ()
+
+    def owns(self, snap):
+        from nowtime.core.observation import Screen
+
+        src = self.source
+        if self.closed.is_set() or not src or not self.options.operate:
+            return False
+        if src.peers:
+            from nowtime.core.observation import Group
+
+            return isinstance(snap, Group) and snap.source == src and self.options.autonomous
+        if src.monitor:
+            return src.interactive and isinstance(snap, Screen) and snap.monitor == src.monitor
+        if src.follow:
+            # Snapshots only enter this feed through the family's validated sampler.
+            latest = self.feed.latest(max_age=1.5)
+            return bool(latest and latest.snapshot is snap and snap.hwnd and snap.pid)
+        return (snap.hwnd, snap.pid) == (src.hwnd, src.pid) and desktop.same_title(
+            snap.title, src.title
+        )
+
+    def same_scene(self, plan: Plan):
+        from nowtime.adapters.windows.displays import same_binding
+
+        frame = self.feed.latest(max_age=1.5)
+        if frame is None or frame.snapshot is None or not self.owns(frame.snapshot):
+            return False
+        old, new = plan.snapshot, frame.snapshot
+        if plan.action["type"] in ("move", "open"):
+            from nowtime.adapters.apps.explorer.file_tasks import rebind
+
+            try:
+                rebind(plan, new)
+                return self.options.autonomous
+            except desktop.DesktopError:
+                return False
+        if (old.hwnd, old.pid, old.title, old.rect) != (new.hwnd, new.pid, new.title, new.rect):
+            return False
+        if not same_binding(old, new, plan.action):
+            return False
+        if "id" in plan.action:
+            i = plan.action["id"] - 1
+            return i < len(new.controls) and old.controls[i] == new.controls[i]
+        return True

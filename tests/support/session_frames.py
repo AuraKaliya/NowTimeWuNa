@@ -1,7 +1,7 @@
 """构造固定控件的会话帧。"""
 
 from time import monotonic
-from nowtime import desktop, watch
+from nowtime.adapters.windows import foreground as desktop, watch
 
 
 SRC = watch.Source(5, "fixture", 22)

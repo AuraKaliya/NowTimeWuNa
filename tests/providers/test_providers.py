@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 import httpx
 
-from nowtime.providers import PRESETS, Provider, ProviderError, stream, validate
+from nowtime.adapters.models.compatible import PRESETS, stream, validate
+from nowtime.core.profiles import Provider, ProviderError
 
 
 class ProviderTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class ProviderTests(unittest.TestCase):
         cls = httpx.AsyncClient
         self.enterContext(
             patch(
-                "nowtime.providers.httpx.AsyncClient",
+                "nowtime.adapters.models.compatible.httpx.AsyncClient",
                 lambda **opts: cls(transport=httpx.MockTransport(handler), **opts),
             )
         )

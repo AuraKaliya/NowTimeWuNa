@@ -22,7 +22,7 @@ if __name__ == "__main__" and "--window" in sys.argv:
     sys.exit()
 
 
-from nowtime import desktop as d
+from nowtime.adapters.windows import foreground as d
 
 
 def _fake():

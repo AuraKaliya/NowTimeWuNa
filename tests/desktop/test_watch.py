@@ -17,8 +17,8 @@ import win32gui
 import win32process
 from PIL import Image
 
-from nowtime import desktop as d
-from nowtime import watch as v
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows import watch as v
 
 WIN = v.Source(10, "私有标题", 19, False)
 DISPLAY = v.Source(monitor=42)

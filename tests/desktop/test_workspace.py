@@ -17,8 +17,12 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from nowtime import desktop as d
-from nowtime import displays, input_focus, native_tools, operations, realtime, turns, watch, workspace
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows import displays, input_focus, watch, workspace
+from nowtime.application.modes import native_tools
+from nowtime.application.actions import dispatch as operations
+from nowtime.application import session as realtime
+from nowtime.application.conversation import turns
 
 
 def _frame(group):
@@ -293,7 +297,7 @@ class GroupAuthorization(unittest.TestCase):
         dialog = replace(b, hwnd=84, pid=576, title="弹窗")
         api, stop = object(), Event()
         with (
-            patch("nowtime.window_tree.Family") as family,
+            patch("nowtime.adapters.windows.window_tree.Family") as family,
             patch.object(d, "_observe", return_value=a) as read,
             patch.object(d, "_target", side_effect=lambda h: (101, NAME) if h == 11 else (576, "弹窗")),
             patch.object(d, "_rect", side_effect=lambda h: a.rect if h == 11 else b.rect),

@@ -10,10 +10,10 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from nowtime import background as bg
-from nowtime import browser_controls as browser
-from nowtime import desktop as d
-from nowtime.input_focus import Routing
+from nowtime.adapters.windows import background as bg
+from nowtime.adapters.apps.browser import controls as browser
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows.input_focus import Routing
 
 
 class ChromiumControls(unittest.TestCase):

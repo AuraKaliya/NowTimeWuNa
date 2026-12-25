@@ -14,8 +14,11 @@ from unittest.mock import patch
 
 import httpx
 
-from nowtime import deep_model as model
-from nowtime import desktop, native_tools, providers, turns
+from nowtime.adapters.models import tool_calls as model
+from nowtime.adapters.windows import foreground as desktop
+from nowtime.application.modes import native_tools
+from nowtime.adapters.models import compatible as providers
+from nowtime.application.conversation import turns
 
 ACTION = '{"type":"click","id":1}'
 ERROR = providers.ProviderError

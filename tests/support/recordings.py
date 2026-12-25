@@ -13,8 +13,8 @@ from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from nowtime.duplex import FRAME, FRAME_BYTES, RATE, SILENCE
-from nowtime.native_audio import OUT_BYTES, OUT_FRAME, OUT_RATE, _Downsample
+from nowtime.adapters.audio.duplex import FRAME, FRAME_BYTES, RATE, SILENCE
+from nowtime.adapters.audio.pcm import OUT_BYTES, OUT_FRAME, OUT_RATE, _Downsample
 
 
 ROOT = PROJECT_ROOT

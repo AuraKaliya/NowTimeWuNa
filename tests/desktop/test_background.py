@@ -114,8 +114,8 @@ def _read(hwnd, ident):
     return data.value
 
 
-from nowtime import background as bg  # noqa: E402
-from nowtime import desktop as d  # noqa: E402
+from nowtime.adapters.windows import background as bg  # noqa: E402
+from nowtime.adapters.windows import foreground as d  # noqa: E402
 
 _CLICK = {"type": "click", "id": 1}
 _DRAG = {"type": "drag", "x": 180, "y": 760, "to_x": 680, "to_y": 760}
@@ -311,7 +311,7 @@ class CoveredWindowTests(unittest.TestCase):
 
         from PIL import Image
 
-        from nowtime import displays, watch
+        from nowtime.adapters.windows import displays, watch
 
         s = d.observe(self.hwnd, True)
         button = next(c for c in s.controls if c.name == "测试按钮")

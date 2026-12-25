@@ -5,7 +5,9 @@ from dataclasses import replace
 from time import monotonic
 from unittest.mock import Mock
 
-from nowtime import desktop, displays, local_intent, realtime, turns, watch, workspace
+from nowtime.adapters.windows import foreground as desktop, displays, watch, workspace
+from nowtime.application.conversation import local_intent, turns
+from nowtime.application import session as realtime
 
 SRC = watch.Source(8, "fixture", 18, vision=False)
 RECT = (-400, 20, 1, 221)

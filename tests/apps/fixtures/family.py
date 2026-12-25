@@ -9,7 +9,7 @@ import win32con as wc
 import win32gui as gui
 import win32process
 from tests.desktop.fixtures import window_family as f
-from nowtime import watch
+from nowtime.adapters.windows import watch
 
 
 @contextmanager

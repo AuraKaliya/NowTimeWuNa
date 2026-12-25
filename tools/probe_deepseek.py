@@ -23,7 +23,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from nowtime.native_wire import DirectConnection  # noqa: E402
+from nowtime.adapters.models.live.wire import DirectConnection  # noqa: E402
 from nowtime.paths import LIBRARY_ROOT  # noqa: E402
 
 API = "https://api.deepseek.com"

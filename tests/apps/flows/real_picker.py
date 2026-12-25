@@ -21,11 +21,12 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 
-from nowtime import background, input_focus, watch, web_session
-from nowtime import desktop as d
-from nowtime.dialogs import DeepPicker
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.adapters.windows import background, input_focus, watch
+from nowtime.adapters.apps.browser import session as web_session
+from nowtime.adapters.windows import foreground as d
+from nowtime.ui.dialogs import DeepPicker
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 ROOT = PROJECT_ROOT
 

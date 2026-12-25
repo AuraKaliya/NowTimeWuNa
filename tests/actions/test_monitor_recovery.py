@@ -6,7 +6,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from nowtime import desktop, link, operations, realtime, watch
+from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.application.modes import standard as link
+from nowtime.application.actions import dispatch as operations
+from nowtime.application import session as realtime
 
 RECT = (0, 0, 160, 90)
 SOURCE = watch.Source(monitor=31, interactive=True)

@@ -11,8 +11,16 @@ from unittest.mock import Mock, patch
 import numpy as np
 import sounddevice as sd
 
-from nowtime import voice
-from nowtime.duplex import FRAME, FRAME_BYTES, RATE, SILENCE, AudioClock, Duplex, PlaybackReference
+from nowtime.adapters.audio import voice
+from nowtime.adapters.audio.duplex import (
+    FRAME,
+    FRAME_BYTES,
+    RATE,
+    SILENCE,
+    AudioClock,
+    Duplex,
+    PlaybackReference,
+)
 
 SAMPLE = PROJECT_ROOT / "build" / "voice-asr-test.wav"
 
@@ -62,7 +70,7 @@ class DuplexTests(unittest.TestCase):
     def test_independent_clock_epochs_and_jitter(self):
         capture = AudioClock(output=False)
         render = AudioClock(output=True)
-        with patch("nowtime.duplex.time.monotonic", return_value=1.0):
+        with patch("nowtime.adapters.audio.duplex.time.monotonic", return_value=1.0):
             a = capture.stamp(SimpleNamespace(currentTime=100.05, inputBufferAdcTime=100), FRAME)
             b = render.stamp(SimpleNamespace(currentTime=600, outputBufferDacTime=600.03), FRAME)
             self.assertAlmostEqual(b - a, 0.08)

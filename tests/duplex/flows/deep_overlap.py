@@ -20,8 +20,8 @@ import numpy as np
 from PySide6.QtCore import QCoreApplication
 
 ROOT = PROJECT_ROOT
-from nowtime import realtime  # noqa: E402
-from nowtime.deep_link import DeepRoom  # noqa: E402
+from nowtime.application import session as realtime  # noqa: E402
+from nowtime.application.modes.duplex import DeepRoom  # noqa: E402
 
 
 def sample(name, digest):
@@ -93,7 +93,7 @@ def verify(offset=0):
     with (
         patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}),
         patch("socket.socket.connect", side_effect=AssertionError("network forbidden")) as network,
-        patch("nowtime.deep_link.DeepSpeaker", return_value=Mock(pending=False)),
+        patch("nowtime.application.modes.duplex.DeepSpeaker", return_value=Mock(pending=False)),
         patch("sounddevice.RawInputStream") as mic,
         patch("sounddevice.RawOutputStream") as sink,
     ):

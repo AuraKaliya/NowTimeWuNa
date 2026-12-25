@@ -5,8 +5,9 @@ from time import monotonic
 from unittest import TestCase
 from unittest.mock import Mock
 
-from nowtime import realtime, watch
-from nowtime.deep_link import Decision
+from nowtime.application import session as realtime
+from nowtime.adapters.windows import watch
+from nowtime.application.modes.duplex import Decision
 
 
 class Decisions(TestCase):

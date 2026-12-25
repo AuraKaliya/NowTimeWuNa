@@ -19,8 +19,8 @@ from PySide6.QtCore import QCoreApplication
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from probe_deepseek import fixture
 
-from nowtime import realtime
-from nowtime.deep_link import DeepRoom
+from nowtime.application import session as realtime
+from nowtime.application.modes.duplex import DeepRoom
 
 
 def run(profile="adaptive", long=False, ack=False):

@@ -9,7 +9,10 @@ from threading import Event, Thread
 from time import monotonic, sleep
 
 
-from nowtime import deep_model, gpu_ocr, local_vision, providers, watch
+from nowtime.adapters.models import tool_calls as deep_model, compatible as providers
+from nowtime.adapters.vision.ocr import gpu_ocr
+from nowtime.adapters.vision import local_vision
+from nowtime.adapters.windows import watch
 
 
 def main():

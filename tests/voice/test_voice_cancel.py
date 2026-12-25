@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import Qt
 
-from nowtime.controller import Companion
-from nowtime.deep_link import Decision, DeepRoom, VoiceTurns
-from nowtime.realtime import ActionFence
+from nowtime.ui.controller import Companion
+from nowtime.application.modes.duplex import Decision, DeepRoom, VoiceTurns
+from nowtime.application.session import ActionFence
 
 
 def owner():
@@ -115,11 +115,11 @@ class VoiceCancellation(TestCase):
 class DeepCancellation(TestCase):
     def setUp(self):
         for target in (
-            "nowtime.floor.QTimer",
-            "nowtime.floor.TurnAudio",
-            "nowtime.deep_link.QTimer",
-            "nowtime.deep_link.DeepAudio",
-            "nowtime.deep_link.DeepSpeaker",
+            "nowtime.application.modes.floor.QTimer",
+            "nowtime.application.modes.floor.TurnAudio",
+            "nowtime.application.modes.duplex.QTimer",
+            "nowtime.application.modes.duplex.DeepAudio",
+            "nowtime.application.modes.duplex.DeepSpeaker",
         ):
             self.enterContext(patch(target))
         self.c = owner()

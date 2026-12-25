@@ -70,7 +70,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'A native runtime component could not be loaded.' }
     & (Join-Path $PSScriptRoot 'tools\install_voice.ps1')
     & (Join-Path $PSScriptRoot 'tools\install_duplexturn.ps1')
-    & $runtime -B -X utf8 -c 'from nowtime.voice import _load_model; from nowtime.duplex import Duplex; from nowtime.turn_audio import load_detector; _load_model(); Duplex(); load_detector()'
+    & $runtime -B -X utf8 -c 'from nowtime.adapters.audio.voice import _load_model; from nowtime.adapters.audio.duplex import Duplex; from nowtime.adapters.audio.turn_audio import load_detector; _load_model(); Duplex(); load_detector()'
     if ($LASTEXITCODE -ne 0) { throw 'The offline speech recognizer could not load its model.' }
     & (Join-Path $PSScriptRoot 'tools\build_launcher.ps1')
     Write-Host 'Ready. Double-click NowTime.exe.'

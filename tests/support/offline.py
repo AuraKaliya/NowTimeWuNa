@@ -3,7 +3,8 @@
 import os
 from contextlib import contextmanager
 from unittest.mock import patch
-from nowtime import desktop, providers
+from nowtime.adapters.windows import foreground as desktop
+from nowtime.adapters.models import compatible as providers
 
 
 def mock(provider, messages, stop):

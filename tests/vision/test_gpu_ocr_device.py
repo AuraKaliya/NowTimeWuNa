@@ -9,7 +9,8 @@ from threading import Event
 from types import SimpleNamespace
 
 
-from nowtime import gpu_ocr, interaction
+from nowtime.adapters.vision.ocr import gpu_ocr
+from nowtime.application.conversation import interaction
 
 
 @unittest.skipUnless(os.environ.get("NOWTIME_OCR_TEST") == "1", "local GPU opt-in")

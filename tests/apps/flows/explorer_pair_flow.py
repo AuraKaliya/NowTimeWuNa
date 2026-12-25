@@ -9,7 +9,9 @@ from unittest.mock import patch
 import win32api
 import win32gui as gui
 
-from nowtime import desktop, explorer_files, file_tasks, turns, workspace
+from nowtime.adapters.windows import foreground as desktop, workspace
+from nowtime.adapters.apps.explorer import files as explorer_files, file_tasks
+from nowtime.application.conversation import turns
 
 DATA = b"NowTime paired Windows fixture"
 

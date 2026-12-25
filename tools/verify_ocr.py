@@ -13,7 +13,7 @@ def main():
     """用与 OCR 子进程相同的路径验证两组卷积实际在 GPU 执行。"""
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
-    from nowtime import gpu_ocr
+    from nowtime.adapters.vision.ocr import gpu_ocr
 
     cache = root / "build" / "ocr-cache"
     cache.mkdir(exist_ok=True)
@@ -25,7 +25,7 @@ def main():
     import cv2
     import numpy as np
 
-    from nowtime.gpu_ocr_engine import Engine
+    from nowtime.adapters.vision.ocr.gpu_ocr_engine import Engine
 
     engine = Engine(gpu_ocr._MODELS, dlls, cache)
     image = np.full((600, 960, 3), 255, np.uint8)

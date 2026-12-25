@@ -16,11 +16,12 @@ from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtWidgets import QApplication
 
 
-from nowtime import providers, realtime
-from nowtime.controller import Companion
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.adapters.models import compatible as providers
+from nowtime.application import session as realtime
+from nowtime.ui.controller import Companion
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 ROOT = PROJECT_ROOT
 
@@ -97,10 +98,10 @@ def main():
             st.enter_context(patch(path, side_effect=AssertionError(path)))
             for path in (
                 "sounddevice.RawOutputStream",
-                "nowtime.deep_link.DeepSpeaker",
-                "nowtime.watch.Watch",
-                "nowtime.desktop.execute",
-                "nowtime.voice._Narrator",
+                "nowtime.application.modes.duplex.DeepSpeaker",
+                "nowtime.adapters.windows.watch.Watch",
+                "nowtime.adapters.windows.foreground.execute",
+                "nowtime.adapters.audio.voice._Narrator",
             )
         ]
         c = Companion(Settings(headphones=True, read_aloud=True))

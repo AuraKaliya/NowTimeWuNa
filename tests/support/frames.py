@@ -4,7 +4,7 @@ import base64
 import time
 from io import BytesIO
 from PIL import Image
-from nowtime import desktop, watch
+from nowtime.adapters.windows import foreground as desktop, watch
 
 
 def jpeg(color):

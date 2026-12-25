@@ -20,8 +20,8 @@ from unittest.mock import patch
 from PIL import Image
 from websockets.exceptions import ConnectionClosedOK
 
-from nowtime.native_protocol import ENGINES, LiveError
-from nowtime.native_wire import Wire, probe
+from nowtime.adapters.models.live.protocol import ENGINES, LiveError
+from nowtime.adapters.models.live.wire import Wire, probe
 
 GEMINI = next(e for e in ENGINES if e.duplex)
 QWEN = next(e for e in ENGINES if e.workspace)
@@ -244,7 +244,7 @@ class WireTests(unittest.TestCase):
             return SimpleNamespace(image=jpeg, created=time.monotonic())
 
         with (
-            patch("nowtime.native_wire.video_image", compress),
+            patch("nowtime.adapters.models.live.wire.video_image", compress),
             running(GEMINI, screen) as (client, peers, events),
         ):
             peer = peers.get(timeout=3)

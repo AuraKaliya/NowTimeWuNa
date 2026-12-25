@@ -2,7 +2,7 @@
 
 import unittest
 
-from nowtime.interruptions import classify
+from nowtime.application.modes.interruptions import classify
 
 
 class InterruptionTests(unittest.TestCase):

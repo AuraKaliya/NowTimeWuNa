@@ -15,8 +15,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from nowtime import providers  # noqa: E402
-from nowtime.local_vision import ALIAS, URL, command, environment  # noqa: E402
+from nowtime.adapters.models import compatible as providers  # noqa: E402
+from nowtime.adapters.vision.local_vision import ALIAS, URL, command, environment  # noqa: E402
 from nowtime.paths import LIBRARY_ROOT, MODEL_ROOT  # noqa: E402
 
 

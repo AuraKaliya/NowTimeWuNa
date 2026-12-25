@@ -10,15 +10,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from nowtime.duplex import FRAME, RATE, SILENCE
-from nowtime.native_audio import (
-    _MAX_BYTES,
-    OUT_BYTES,
-    OUT_FRAME,
-    ZERO,
-    NativeAudio,
-    _Downsample,
-)
+from nowtime.adapters.audio.duplex import FRAME, RATE, SILENCE
+from nowtime.adapters.audio.pcm import _MAX_BYTES, OUT_BYTES, OUT_FRAME, ZERO, NativeAudio, _Downsample
 
 SAMPLE = PROJECT_ROOT / "build" / "voice-asr-test.wav"
 
@@ -31,8 +24,8 @@ class NativeTests(unittest.TestCase):
         self.speaker = self.enterContext(patch("sounddevice.RawOutputStream"))
         for stream in (self.mic, self.speaker):
             stream.return_value.__enter__.return_value.active = True
-        self.no_asr = self.enterContext(patch("nowtime.voice._load_model", side_effect=AssertionError))
-        self.no_tts = self.enterContext(patch("nowtime.voice._Narrator", side_effect=AssertionError))
+        self.no_asr = self.enterContext(patch("nowtime.adapters.audio.voice._load_model", side_effect=AssertionError))
+        self.no_tts = self.enterContext(patch("nowtime.adapters.audio.voice._Narrator", side_effect=AssertionError))
         self.audio = NativeAudio(self.capture_event, headphones=True)
 
     def tearDown(self):

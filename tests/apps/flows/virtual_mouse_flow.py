@@ -19,11 +19,14 @@ import win32process
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from nowtime import background, desktop, providers, realtime, virtual_pointer, watch
-from nowtime.controller import Companion
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.adapters.windows import background, foreground as desktop, watch
+from nowtime.adapters.models import compatible as providers
+from nowtime.application import session as realtime
+from nowtime.application.actions import pointer as virtual_pointer
+from nowtime.ui.controller import Companion
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 BASE = PROJECT_ROOT / "build"
 SAMPLE = "示例文件"

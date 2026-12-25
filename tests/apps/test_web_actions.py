@@ -12,8 +12,8 @@ from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from nowtime import desktop as d
-from nowtime import web_actions as web
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.apps.browser import actions as web
 
 
 class WebActions(unittest.TestCase):

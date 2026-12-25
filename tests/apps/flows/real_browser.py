@@ -16,8 +16,8 @@ import win32api
 import win32gui as gui
 
 
-from nowtime import background
-from nowtime import desktop as d  # noqa: E402
+from nowtime.adapters.windows import background
+from nowtime.adapters.windows import foreground as d  # noqa: E402
 
 
 class GUIINFO(ctypes.Structure):

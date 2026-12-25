@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from time import monotonic
 from PIL import Image
-from nowtime import desktop as d
-from nowtime import watch
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows import watch
 
 
 NAME = "同名窗口"

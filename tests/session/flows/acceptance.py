@@ -22,12 +22,13 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from nowtime import desktop, providers
-from nowtime.controller import Companion
-from nowtime.dialogs import PickWindow, Preferences
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.adapters.windows import foreground as desktop
+from nowtime.adapters.models import compatible as providers
+from nowtime.ui.controller import Companion
+from nowtime.ui.dialogs import PickWindow, Preferences
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 ROOT = PROJECT_ROOT
 out = ROOT / "build"
@@ -164,7 +165,7 @@ def run(opts):
                 # Match production callback size and real-time pacing. Accelerating
                 # a multi-second recording can overrun the bounded input FIFO on
                 # loaded GPUs while Qt is rendering the character.
-                from nowtime.duplex import FRAME, FRAME_BYTES
+                from nowtime.adapters.audio.duplex import FRAME, FRAME_BYTES
 
                 deadline = time.monotonic()
                 for i in range(0, len(blocks), FRAME_BYTES):

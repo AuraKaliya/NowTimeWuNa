@@ -11,8 +11,8 @@ from unittest.mock import patch
 import win32gui as gui
 from tests.desktop.fixtures import window_family as f
 
-from nowtime import background
-from nowtime import watch as v
+from nowtime.adapters.windows import background
+from nowtime.adapters.windows import watch as v
 
 
 class FamilyWatch(WindowFixture):

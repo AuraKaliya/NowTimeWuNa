@@ -8,7 +8,9 @@ from dataclasses import replace
 from unittest.mock import patch
 
 
-from nowtime import desktop, providers, turns
+from nowtime.adapters.windows import foreground as desktop
+from nowtime.adapters.models import compatible as providers
+from nowtime.application.conversation import turns
 
 
 class AwarenessTests(unittest.TestCase):

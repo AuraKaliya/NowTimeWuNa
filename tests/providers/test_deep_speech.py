@@ -12,8 +12,8 @@ from unittest.mock import patch
 import httpx
 from websockets.sync.server import serve
 
-from nowtime import deep_speech as ds
-from nowtime.native_wire import DirectConnection
+from nowtime.adapters.models.deepseek import speech as ds
+from nowtime.adapters.models.live.wire import DirectConnection
 
 KEY = "fixture-only-no-auth"
 SECRET = "untrusted-detail"

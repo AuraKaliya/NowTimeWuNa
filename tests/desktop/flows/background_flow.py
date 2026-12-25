@@ -22,13 +22,15 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from nowtime import desktop, providers, turns, watch
-from nowtime.controller import Companion
-from nowtime.dialogs import DeepPicker, LivePicker, NativePicker, PickWindow
-from nowtime.panel import Bubble
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.adapters.models import compatible as providers
+from nowtime.application.conversation import turns
+from nowtime.ui.controller import Companion
+from nowtime.ui.dialogs import DeepPicker, LivePicker, NativePicker, PickWindow
+from nowtime.ui.panel import Bubble
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 out = Path("build")
 title = "NowTime · 操作验证"
@@ -195,7 +197,7 @@ def test(live=False):
                     dlg.mode.setCurrentIndex(3)
                     assert dlg.selected_source(True).interactive
                     if cls is DeepPicker:
-                        with patch("nowtime.dialogs._headers", return_value={}):
+                        with patch("nowtime.ui.dialogs._headers", return_value={}):
                             dlg.accept()
                         assert dlg.result_options.autonomous and not dlg.result_options.fast
                         dlg.show()

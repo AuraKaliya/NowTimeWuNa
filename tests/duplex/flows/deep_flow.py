@@ -20,12 +20,15 @@ from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from nowtime import deep_link, deep_model, desktop, turns, watch
-from nowtime.controller import Companion
-from nowtime.dialogs import DeepPicker
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
+from nowtime.application.modes import duplex as deep_link
+from nowtime.adapters.models import tool_calls as deep_model
+from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.application.conversation import turns
+from nowtime.ui.controller import Companion
+from nowtime.ui.dialogs import DeepPicker
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
 
 
 class SilentAudio:
@@ -570,7 +573,7 @@ def exercise(c, hwnd, pid, checked):
 @offline()
 def test():
     app = QApplication([])
-    from nowtime.panel import _has_detail
+    from nowtime.ui.panel import _has_detail
 
     sample = QPixmap(320, 72)
     sample.fill(QColor("#ffffff"))
@@ -630,14 +633,14 @@ def test():
                 stack.enter_context(patch(path, side_effect=AssertionError(path)))
                 for path in (
                     "socket.socket.connect",
-                    "nowtime.providers.stream",
+                    "nowtime.adapters.models.compatible.stream",
                     "sounddevice.RawInputStream",
                     "sounddevice.RawOutputStream",
-                    "nowtime.voice._load_model",
-                    "nowtime.voice._Narrator",
+                    "nowtime.adapters.audio.voice._load_model",
+                    "nowtime.adapters.audio.voice._Narrator",
                     "win32api.SetCursorPos",
-                    "nowtime.desktop._send",
-                    "nowtime.watch._monitor_pixels",
+                    "nowtime.adapters.windows.foreground._send",
+                    "nowtime.adapters.windows.watch._monitor_pixels",
                     "win32gui.SetForegroundWindow",
                 )
             ]

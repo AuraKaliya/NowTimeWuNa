@@ -13,10 +13,10 @@ from unittest.mock import MagicMock, patch
 import pythoncom
 from win32com.client import dynamic
 
-from nowtime import background as bg
-from nowtime import browser_controls
-from nowtime import desktop as d
-from nowtime import explorer_controls as ex
+from nowtime.adapters.windows import background as bg
+from nowtime.adapters.apps.browser import controls as browser_controls
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.apps.explorer import controls as ex
 
 
 class ExplorerViewTests(unittest.TestCase):

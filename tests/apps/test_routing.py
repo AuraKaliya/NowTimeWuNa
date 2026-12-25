@@ -5,10 +5,10 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from nowtime import background
-from nowtime import desktop as d
-from nowtime import input_focus as focus
-from nowtime import web_session as web
+from nowtime.adapters.windows import background
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows import input_focus as focus
+from nowtime.adapters.apps.browser import session as web
 
 
 class Routing(unittest.TestCase):

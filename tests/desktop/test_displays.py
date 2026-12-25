@@ -9,8 +9,12 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from nowtime import deep_model, displays, native_tools, operations, realtime, watch
-from nowtime import desktop as d
+from nowtime.adapters.models import tool_calls as deep_model
+from nowtime.adapters.windows import displays, watch
+from nowtime.application.modes import native_tools
+from nowtime.application.actions import dispatch as operations
+from nowtime.application import session as realtime
+from nowtime.adapters.windows import foreground as d
 
 RECT = (-500, -100, 500, 400)
 SOURCE = watch.Source(monitor=19, interactive=True)

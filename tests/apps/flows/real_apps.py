@@ -32,23 +32,17 @@ from PySide6.QtWidgets import QApplication
 
 from tests.desktop.fixtures import window_family as f
 
-from nowtime import (
-    background,
-    deep_model,
-    input_focus,
-    providers,
-    realtime,
-    turns,
-    watch,
-    window_tree,
-)
-from nowtime import desktop as d
-from nowtime.controller import Companion
-from nowtime.dialogs import DeepPicker, LivePicker
-from nowtime.pet import live2d
-from nowtime.settings import Settings
-from nowtime.style import STYLE
-from nowtime.workspace import Group
+from nowtime.adapters.windows import background, input_focus, watch, window_tree
+from nowtime.adapters.models import tool_calls as deep_model, compatible as providers
+from nowtime.application import session as realtime
+from nowtime.application.conversation import turns
+from nowtime.adapters.windows import foreground as d
+from nowtime.ui.controller import Companion
+from nowtime.ui.dialogs import DeepPicker, LivePicker
+from nowtime.ui.pet import live2d
+from nowtime.adapters.settings import Settings
+from nowtime.ui.style import STYLE
+from nowtime.core.observation import Group
 
 ROOT = PROJECT_ROOT
 FIRST = "按顺序先勾选网页的显示网格，再选中资源管理器的星期一文件夹，最后勾选网页的显示标尺。按最新状态逐个操作，每步使用控件编号。"
@@ -326,7 +320,7 @@ def setup(c, mode, windows):
     with (
         patch.object(d, "list_windows", return_value=[(s.hwnd, s.title) for s in windows]),
         patch.object(watch, "list_monitors", return_value=[]),
-        patch("nowtime.dialogs._headers", return_value={}),
+        patch("nowtime.ui.dialogs._headers", return_value={}),
     ):
         dlg = (LivePicker if mode == "live" else DeepPicker)(c.panel, c.cfg)
         dlg.setAttribute(Qt.WA_ShowWithoutActivating)

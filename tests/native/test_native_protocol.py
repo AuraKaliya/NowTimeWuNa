@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
-from nowtime import native_protocol as live
-from nowtime import providers
+from nowtime.adapters.models.live import protocol as live
+from nowtime.adapters.models import compatible as providers
 
 DUPLEX = next(e for e in live.ENGINES if e.model == "gemini-live-duplex-1")
 MULTILINGUAL = next(e for e in live.ENGINES if e.model == "gemini-live-1")

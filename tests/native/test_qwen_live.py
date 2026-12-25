@@ -4,7 +4,7 @@ import base64
 import json
 import unittest
 
-from nowtime.qwen_live import QwenCodec
+from nowtime.adapters.models.live.qwen import QwenCodec
 
 TOOL = {
     "name": "inspect",

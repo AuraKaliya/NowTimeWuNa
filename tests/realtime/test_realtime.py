@@ -7,7 +7,9 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock, patch
 
-from nowtime import desktop, realtime, turns, watch
+from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.application import session as realtime
+from nowtime.application.conversation import turns
 
 
 class SessionTests(unittest.TestCase):

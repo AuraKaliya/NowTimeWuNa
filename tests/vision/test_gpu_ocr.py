@@ -11,7 +11,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from nowtime import gpu_ocr
+from nowtime.adapters.vision.ocr import gpu_ocr
 
 
 def frame(version=1, image="QQ==", title="Synthetic", hwnd=8):

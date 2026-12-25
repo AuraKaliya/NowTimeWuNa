@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-from nowtime import voice
-from nowtime.deep_audio import _LIMIT, DeepAudio
-from nowtime.duplex import FRAME, FRAME_BYTES, RATE, SILENCE
-from nowtime.native_audio import OUT_BYTES, OUT_FRAME, ZERO, NativeAudio, _Downsample
+from nowtime.adapters.audio import voice
+from nowtime.adapters.audio.streaming_asr import _LIMIT, DeepAudio
+from nowtime.adapters.audio.duplex import FRAME, FRAME_BYTES, RATE, SILENCE
+from nowtime.adapters.audio.pcm import OUT_BYTES, OUT_FRAME, ZERO, NativeAudio, _Downsample
 
 SAMPLE = PROJECT_ROOT / "build" / "voice-asr-test.wav"
 

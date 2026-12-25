@@ -13,8 +13,8 @@ import win32api
 import win32con as wc
 import win32gui as gui
 import win32process
-from nowtime import watch
-from nowtime import desktop as d
+from nowtime.adapters.windows import watch
+from nowtime.adapters.windows import foreground as d
 
 
 ROOT = PROJECT_ROOT
@@ -101,7 +101,7 @@ class BrowserFixture:
         return h and gui.IsWindow(h) and win32process.GetWindowThreadProcessId(h)[1] == self.pid
 
     def __enter__(self):
-        from nowtime.web_session import Browser
+        from nowtime.adapters.apps.browser.session import Browser
 
         self.host = Browser(
             "msedge" if self.browser == "edge" else "chrome",

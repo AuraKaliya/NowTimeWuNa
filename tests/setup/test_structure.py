@@ -30,7 +30,10 @@ class StructureTests(unittest.TestCase):
 
     def test_shared_identity(self):
         """兼容调用仍引用唯一的共享类型，保持异常捕获与类型判断。"""
-        from nowtime import desktop, displays, providers, turns, virtual_pointer, watch, workspace
+        from nowtime.adapters.windows import foreground as desktop, displays, watch, workspace
+        from nowtime.adapters.models import compatible as providers
+        from nowtime.application.conversation import turns
+        from nowtime.application.actions import pointer as virtual_pointer
 
         for owner, shared, keys in (
             (desktop, observation, ("Control", "Snapshot", "DesktopError", "ActionParameterError")),

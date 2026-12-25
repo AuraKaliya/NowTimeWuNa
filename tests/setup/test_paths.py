@@ -71,7 +71,7 @@ class PathTests(unittest.TestCase):
 
     def test_vision_files(self):
         """运行库和两份视觉权重必须分别从配置的目录加载。"""
-        from nowtime import local_vision
+        from nowtime.adapters.vision import local_vision
 
         models, libraries = load_paths(self.project)
         exe, model, projection, *dlls = local_vision._paths(libraries, models)
@@ -85,7 +85,7 @@ class PathTests(unittest.TestCase):
 
     def test_ocr_runtime_directories(self):
         """验证手动提供的共用目录和两个独立的 NVIDIA 安装目录。"""
-        from nowtime import gpu_ocr
+        from nowtime.adapters.vision.ocr import gpu_ocr
 
         cuda, cudnn = self.project / "cuda", self.project / "cudnn"
         cuda.mkdir()
@@ -106,7 +106,7 @@ class PathTests(unittest.TestCase):
 
     def test_asr_override(self):
         """显式指定的识别模型优先于随项目提供的模型和统一模型目录。"""
-        from nowtime import voice
+        from nowtime.adapters.audio import voice
 
         with patch.object(voice, "ROOT", self.project), patch.object(voice, "MODEL_ROOT", self.project):
             with patch.dict(os.environ, NOWTIME_ASR_MODEL=""):

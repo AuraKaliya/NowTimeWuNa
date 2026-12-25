@@ -9,8 +9,10 @@ from time import monotonic
 from unittest.mock import Mock
 
 
-from nowtime import desktop, turns, virtual_pointer, workspace
-from nowtime.settings import Settings
+from nowtime.adapters.windows import foreground as desktop, workspace
+from nowtime.application.conversation import turns
+from nowtime.application.actions import pointer as virtual_pointer
+from nowtime.adapters.settings import Settings
 
 
 class PointerTests(unittest.TestCase):

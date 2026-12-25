@@ -7,8 +7,8 @@ import time
 from contextlib import contextmanager
 from unittest.mock import patch
 from websockets.sync.server import serve
-from nowtime import native_protocol
-from nowtime.native_protocol import Engine
+from nowtime.adapters.models.live import protocol as native_protocol
+from nowtime.adapters.models.live.protocol import Engine
 
 
 FAKE = "wire-fixture-only"
