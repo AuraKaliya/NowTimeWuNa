@@ -119,7 +119,13 @@ class TaskBook:
     def prepare(self, plan, receipt):
         """只有实际进入执行阶段才分配编号，保存本机标签，不保存输入内容。"""
         self.sequence += 1
-        label = _NAMES.get(receipt.kind, "专业操作")
+        label = _NAMES.get(receipt.kind, "操作")
+        if plan.object_action:
+            from nowtime.application.ports.registry import resolve
+
+            plugin = resolve("actions").objects.commands.get(receipt.kind)
+            if plugin:
+                label = plugin.commands[receipt.kind]
         self.steps[self.sequence] = Step(self.sequence, self.revision, receipt, label, resource(plan))
         if len(self.steps) > 128:
             for i, old in self.steps.items():
@@ -177,6 +183,8 @@ class TaskBook:
         if not info:
             return "本次共享暂无任务记录。"
         parts = [self.phase or "本次共享", *info["近期步骤"]]
+        if self.overflow:
+            parts.append("条件已超出安全保留范围，等待重新明确任务。")
         if info["更早步骤"]:
             parts.append("更早步骤  " + "，".join(f"{k} {v} 步" for k, v in info["更早步骤"].items()))
         if self.pending:

@@ -215,6 +215,7 @@ class Viewport:
         self.created = None
         self.pending = None
         self.result = None
+        self.last_mesh = None
         self.view_layer = window.view_layer.as_pointer()
         self.identity = secrets.token_hex(12)
         self.scene = window.scene.session_uid
@@ -226,8 +227,22 @@ class Viewport:
         self.previous = None
         self.channel = Channel(os.getpid(), hwnd, create=True)
 
+    def verify_mesh(self):
+        """仅回查本次新增物体的原引用和网格。其它同名物体不能顶替它。"""
+        if not self.result or not self.last_mesh:
+            return False
+        obj, data, point = self.last_mesh
+        try:
+            return (obj.session_uid == self.result["uid"] and obj.mode == "OBJECT"
+                    and obj.data == data and not obj.modifiers and not obj.parent
+                    and not obj.constraints and not data.shape_keys
+                    and self.window.scene.collection.objects.get(obj.name) == obj
+                    and matches(obj, self.result["mesh"], point))
+        except (ReferenceError, RuntimeError, AttributeError, ValueError):
+            return False
+
     def sample(self):
-        """不读取对象名字、路径、模型几何或截图。编辑模式只作为协作迹象。"""
+        """仅建模授权核对本次新增网格，不向客户端发送名称、路径、位置或原网格。"""
         w, a = self.window, self.area
         if (w.scene.session_uid != self.scene or w.screen.as_pointer() != self.screen
                 or a.type != "VIEW_3D" or a.spaces.active.as_pointer() != self.space
@@ -252,7 +267,10 @@ class Viewport:
             position = tuple(w.scene.cursor.location)
             idle = (not w.modal_operators and not a.spaces.active.local_view and
                     (not active or active.mode == "OBJECT") and not w.scene.library)
-            model = (idle, scale, position, w.scene.collection.session_uid)
+            if self.result:
+                self.result["current"] = bool(idle and self.verify_mesh())
+            model = (idle, scale, position, w.scene.collection.session_uid,
+                     self.result["current"] if self.result else None)
         state = (active.session_uid if active else 0, active.mode if active else "NONE",
                  len(w.scene.objects), bool(overlay.show_stats), bool(overlay.show_overlays), render, model)
         if state != self.last:
@@ -303,6 +321,7 @@ class Viewport:
                 with bpy.context.temp_override(window=self.window, area=self.area):
                     status = bpy.ops.nowtime.create_mesh("EXEC_DEFAULT", True)
                 if "FINISHED" in status and self.created is not None:
+                    self.last_mesh = (self.created, self.created.data, self.last[-1][2])
                     self.result = dict(id=key, uid=self.created.session_uid, mesh=spec)
                     self.ack = [key, True]
                     self.area.tag_redraw()

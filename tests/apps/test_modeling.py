@@ -178,7 +178,11 @@ class ModelingTests(TestCase):
         def create(*args):
             """仅模拟 Blender 的场景数据库与撤销入口。"""
             self.assertEqual(host.pending[0]["shape"], "cylinder")
-            host.created = NS(session_uid=17)
+            vertices, faces = addon.geometry(host.pending[0])
+            data = NS(vertices=[NS(co=v) for v in vertices], polygons=[NS(vertices=f) for f in faces], shape_keys=None)
+            host.created = NS(session_uid=17, data=data, mode="OBJECT", modifiers=[], parent=None, constraints=[],
+                              name="synthetic", location=(0, 0, 0), scale=(1, 1, 1), rotation_euler=(0, 0, 0))
+            window.scene.collection.objects.get.return_value = host.created
             window.scene.objects[17] = host.created
             return {"FINISHED"}
 
@@ -202,6 +206,16 @@ class ModelingTests(TestCase):
             result = obj.execute(req, ctx)
             self.assertEqual(result.effect, "已满足")
             self.assertIn("圆柱体", result.message)
+            before = handler._decode(shared)
+            self.assertIn(handler.VERIFY, before.commands)
+            check = handler.Blender().apply(snap, before, handler.VERIFY, ExecutionContext("check", Event(), None))
+            self.assertEqual(check.effect, "已满足")
+            window.scene.objects[17].data.vertices[0].co = (9, 9, 9)
+            host.tick()
+            fresh = handler._decode(shared)
+            self.assertGreater(fresh.revision, before.revision)
+            with self.assertRaisesRegex(DesktopError, "保留现场"):
+                handler.Blender().apply(snap, fresh, handler.VERIFY, ExecutionContext("check", Event(), None))
         host.tick()
         self.assertEqual(bpy.ops.nowtime.create_mesh.call_count, 0 if interrupt or editing else 1)
 

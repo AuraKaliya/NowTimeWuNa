@@ -51,6 +51,8 @@ def parse(text, capability):
         return None
     name, tail = match.groups()
     key = CYLINDER if name.startswith("圆柱") else CUBE if name in ("立方体", "正方体") else SPHERE
+    if capability and capability.paused:
+        raise DesktopError("Blender 的新增基础物体权限已开启。请先结束编辑或局部视图等操作，本次没有新增物体。")
     if not capability or key not in capability.commands:
         raise DesktopError("请在 Blender 5.x 的 3D 视口按 N，进入 NowTime，选择“共享并允许新增基础物体”。"
                            "请保持物体模式，退出局部视图和正在进行的操作，再共享该主窗口。")

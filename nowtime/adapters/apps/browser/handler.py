@@ -13,6 +13,8 @@ from nowtime.core.observation import Capability, DesktopError
 class BrowserHandler(WindowHandler):
     """网页只走独立浏览器的控件复核与页面线程。"""
 
+    parse_final = None  # 控件短句共用通用解析器，实际执行仍由浏览器优先认领。
+
     def capabilities(self):
         """只对已核实的网页控件声明操作。"""
         return ("click", "type", "hover")

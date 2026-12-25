@@ -18,6 +18,7 @@ READ = "app_blender_inspect"
 CHECK = "app_blender_render_check"
 ON = "app_blender_stats_on"
 OFF = "app_blender_stats_off"
+VERIFY = "app_blender_mesh_check"
 _CHANGED = "Blender 视口、操作权限或编辑状态已改变，已保留现状。"
 _MODES = {"OBJECT": "物体", "EDIT": "编辑", "SCULPT": "雕刻", "POSE": "姿态",
           "WEIGHT_PAINT": "权重绘制", "TEXTURE_PAINT": "纹理绘制", "VERTEX_PAINT": "顶点绘制",
@@ -66,6 +67,7 @@ def _decode(data):
     if not isinstance(version, list) or len(version) != 2 or any(type(i) is not int or not 0 <= i <= 99 for i in version):
         raise DesktopError(_CHANGED)
     scale = None
+    paused = False
     if data.get("modeling") is True:
         scale = data.get("scale")
         if (version[0] != 5 or data["writable"] or data.get("render") is not None
@@ -77,10 +79,19 @@ def _decode(data):
             commands += writes
             state += "。已允许在 3D 游标处新增基础物体"
         else:
+            paused = True
             state += "。当前模式或在途操作不允许新增物体"
+        if data.get("result") is not None:
+            result = data["result"]
+            if (not isinstance(result, dict) or type(result.get("current")) is not bool
+                    or type(result.get("uid")) is not int or result["uid"] <= 0
+                    or not isinstance(result.get("id"), str) or not re.fullmatch("[a-f0-9]{32}", result["id"])):
+                raise DesktopError(_CHANGED)
+            commands += (VERIFY,)
+            state += "。最近新增物体的局部网格和位置" + ("仍吻合" if result["current"] else "待核对")
     return Capability("Blender", data["identity"], data["revision"],
                       f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes,
-                      version=tuple(version), unit_scale=scale)
+                      version=tuple(version), unit_scale=scale, paused=paused)
 
 
 def _verify(snap):
@@ -98,7 +109,8 @@ class Blender:
     knowledge = PACK
     local_commands = tuple(modeling.NAMES)
     reusable = local_commands + (READ, CHECK)
-    commands = {**{key: "创建" + name for key, name in modeling.NAMES.items()}, READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
+    commands = {**{key: "创建" + name for key, name in modeling.NAMES.items()},
+                VERIFY: "检查刚才创建的物体", READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
                 ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
 
     def parse_local(self, snap, text):
@@ -151,6 +163,11 @@ class Blender:
                         raise DesktopError(_CHANGED)
                     if command == READ:
                         return context.accepted(capability.state, verified=True)
+                    if command == VERIFY:
+                        if data["result"]["current"]:
+                            return context.accepted("已核对上次新增物体的身份、局部网格和位置，仍与创建时一致。",
+                                                    verified=True)
+                        raise DesktopError("上次新增的物体可能已改变、被删除或正在编辑。已保留现场，没有重新创建。")
                     if command == CHECK:
                         return context.accepted(_render_summary(data["render"]), verified=True)
                     input_focus.require_background(snapshot.hwnd)
@@ -185,7 +202,8 @@ class Blender:
                             result = data.get("result")
                             if (not isinstance(result, dict) or result.get("id") != context.action_id
                                     or type(result.get("uid")) is not int or result["uid"] <= 0
-                                    or result.get("mesh") != mesh or current.revision <= capability.revision):
+                                    or result.get("current") is not True or result.get("mesh") != mesh
+                                    or current.revision <= capability.revision):
                                 break
                             key = "app_blender_" + mesh["shape"]
                             action = {k: v for k, v in mesh.items() if k != "shape"}

@@ -56,6 +56,9 @@ def command(text):
         "暂停操作",
         "停止操作",
         "取消操作",
+        "停下后面的都取消",
+        "先别动这个我来改",
+        "我来接管",
         "stop",
         "cancel",
         "pause",
@@ -259,6 +262,8 @@ class Session:
         """按当前授权重建用户指定的常用流程，否则解析正式的本机指令。"""
         from nowtime.application.routines import reuse
 
+        if text.strip().startswith(("新任务：", "新任务:")):
+            text = text.strip()[4:].strip()
         if frame.autonomous and (plan := reuse(frame.snapshot, text, self.routines)):
             return plan
         return resolve("actions").resolve_local(frame, text)
