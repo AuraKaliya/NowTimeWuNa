@@ -114,7 +114,7 @@ class MultiWindow(WindowFixture):
             self.assertEqual((chosen[0], chosen[1]), (modal, self.pid))
             self.assertEqual(dict(d.list_windows())[modal], chosen[2])
             with d._session() as api:
-                snap = self.g.sample(api, True, threading.Event())
+                snap = self.g.sample(api, True, threading.Event(), observe=d._observe)
                 self.assertIn("显示标尺", snap.text)
                 self.assertNotIn("显示网格", snap.text)
             self.dismiss(key, modal)
@@ -137,7 +137,7 @@ class MultiWindow(WindowFixture):
         self.assertEqual(self.g.resolve(), (win, actual, f.PROCESS))
         self.assertEqual(after.resolve()[0], self.hwnd)
         with d._session() as api:
-            self.assertIn("显示行号", self.g.sample(api, True, threading.Event()).text)
+            self.assertIn("显示行号", self.g.sample(api, True, threading.Event(), observe=d._observe).text)
         self.dismiss(f.CHILD, win)
         self.assertEqual(self.g.resolve()[0], self.hwnd)
 
@@ -195,4 +195,4 @@ class MultiWindow(WindowFixture):
             raise d.DesktopError("stale")
 
         with patch.object(d, "_observe", side_effect=change), self.assertRaises(d.FrameMoved):
-            self.g.sample(None, True, threading.Event())
+            self.g.sample(None, True, threading.Event(), observe=d._observe)

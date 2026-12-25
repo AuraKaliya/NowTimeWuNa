@@ -6,6 +6,7 @@ bindings. An unconverted display snapshot cannot be used as an input target.
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import monitors
 from dataclasses import replace
 from io import BytesIO
 
@@ -148,16 +149,15 @@ def materialize(screen, window, action, stop):
     """Worker-side guard. Use only the captured monitor pixels as the reference."""
     if not isinstance(screen, Screen):
         return window
-    from nowtime.adapters.windows import watch
 
     d._checkpoint(stop)
     with d._session() as api:
-        if watch._monitor(screen.monitor)[0] != screen.rect:
+        if monitors.monitor(screen.monitor)[0] != screen.rect:
             raise d.DesktopError("显示器位置已改变，请重新选择。")
         if (
             d._target(window.hwnd) != (window.pid, window.title)
             or d._rect(window.hwnd) != window.rect
-            or watch._protected(api, window.hwnd)
+            or monitors.protected(api, window.hwnd)
         ):
             raise d.DesktopError("窗口已改变或包含敏感内容，操作已取消。")
         points = [d._control(window, action).center] if "id" in action else [d._point(window, action)]

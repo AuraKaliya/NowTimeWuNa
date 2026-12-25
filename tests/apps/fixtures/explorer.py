@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import controls as uia
 from tests.support.paths import PROJECT_ROOT
 import ctypes
 import os
@@ -17,7 +18,7 @@ import win32con as wc
 import win32gui as gui
 import win32process
 from win32com.shell import shell, shellcon
-from nowtime.adapters.windows import background, watch, window_tree
+from nowtime.adapters.windows import watch, window_tree
 from nowtime.adapters.windows import foreground as d
 
 
@@ -200,8 +201,8 @@ class ExplorerFixture:
         snap = self.snapshot()
         with d._session() as api:
             control = d._control(snap, self.action(snap, index))
-            node = background._find(api.ElementFromHandle(self.hwnd), api, snap, control, None)
-            choice = background._pattern(node, "SelectionItem")
+            node = uia.find(api.ElementFromHandle(self.hwnd), api, snap, control, None)
+            choice = uia.pattern(node, "SelectionItem")
             if not choice:
                 raise d.DesktopError("测试文件夹没有选择模式")
             current = bool(choice.CurrentIsSelected)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import controls as uia
 import win32gui as gui
 
 from nowtime.adapters.windows import foreground as d
@@ -41,7 +42,6 @@ def _renderer(api, node):
 def dispatch(s, node, control, action, stop):
     if not is_browser(s):
         return False
-    from nowtime.adapters.windows import background as bg
 
     session = web_session.find(s.hwnd)
     if not session:
@@ -56,20 +56,20 @@ def dispatch(s, node, control, action, stop):
         if not d.within(s.hwnd, h) or not gui.IsWindowVisible(h):
             raise d.DesktopError(NOT_VISIBLE)
         pos = d._point(s, action) if "x" in action else control.center
-        if not bg._inside(control.box, pos) or bg._recipient(s, pos, stop) != h:
+        if not uia.inside(control.box, pos) or uia.recipient(s, pos, stop) != h:
             raise d.DesktopError(NOT_VISIBLE)
         matches = [
             n
             for n in d._scan(api, s.hwnd, s.rect, False)
-            if bg._inside(n.box, pos) and (n.role in bg._CLICKABLE or n.role == 50004 or n.blocked)
+            if uia.inside(n.box, pos) and (n.role in uia.CLICKABLE or n.role == 50004 or n.blocked)
         ]
         if matches != [control]:
             raise d.DesktopError("网页控件重叠或内容已更新，已暂停。")
-        bg._safe(node)
-        if control.role == bg._TOGGLE:
-            bg._verify_toggle(node, control)
-        bg._guard(s, stop, h)
-        if _renderer(api, node) != h or bg._recipient(s, pos, stop) != h:
+        uia.safe(node)
+        if control.role == uia.TOGGLE:
+            uia.verify_toggle(node, control)
+        uia.guard(s, stop, h)
+        if _renderer(api, node) != h or uia.recipient(s, pos, stop) != h:
             raise d.DesktopError(NOT_VISIBLE)
         d._checkpoint(stop)
         session.invoke(s, h, control, action, stop)

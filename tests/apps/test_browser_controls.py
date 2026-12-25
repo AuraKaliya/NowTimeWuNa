@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import controls as uia
 import unittest
 from contextlib import nullcontext
 from dataclasses import replace
@@ -45,10 +46,10 @@ class ChromiumControls(unittest.TestCase):
         self.within = self.enterContext(patch.object(d, "within", return_value=True))
         self.enterContext(patch.object(d, "_session", return_value=nullcontext(Mock())))
         self.scan = self.enterContext(patch.object(d, "_scan", return_value=self.snap.controls))
-        self.enterContext(patch.object(bg, "_recipient", return_value=222))
-        self.enterContext(patch.object(bg, "_safe"))
-        self.guard = self.enterContext(patch.object(bg, "_guard"))
-        self.enterContext(patch.object(bg, "_pattern", side_effect=AssertionError("activating UIA")))
+        self.enterContext(patch.object(uia, "recipient", return_value=222))
+        self.enterContext(patch.object(uia, "safe"))
+        self.guard = self.enterContext(patch.object(uia, "guard"))
+        self.enterContext(patch.object(uia, "pattern", side_effect=AssertionError("activating UIA")))
         self.message = self.enterContext(
             patch.object(bg, "_message", side_effect=AssertionError("system mouse message"))
         )

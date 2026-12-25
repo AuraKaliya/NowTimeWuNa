@@ -1,5 +1,6 @@
 """The monitor path is always synthetic. Optional window tests use an owned fixture only."""
 
+from nowtime.adapters.windows import monitors
 import base64
 import os
 import subprocess
@@ -86,9 +87,9 @@ class ScopeTests(unittest.TestCase):
         popup = v._Layer(5, (150, 65, 200, 100), None)
         before = [own, front, back]
         with (
-            patch.object(v, "_monitor", return_value=(RECT, "显示器 A")),
+            patch.object(monitors, "monitor", return_value=(RECT, "显示器 A")),
             patch.object(v, "_layers", side_effect=(before, [*before, popup])),
-            patch.object(v, "_protected", side_effect=lambda _, hwnd: hwnd == 3),
+            patch.object(monitors, "protected", side_effect=lambda _, hwnd: hwnd == 3),
             patch.object(
                 v, "_monitor_pixels", return_value=Image.new("RGB", (200, 100), "white")
             ) as grab,
@@ -119,7 +120,7 @@ class ScopeTests(unittest.TestCase):
 
     def test_display_changes_abort(self):
         with (
-            patch.object(v, "_monitor", return_value=((0, 0, 10, 10), "其他屏幕")),
+            patch.object(monitors, "monitor", return_value=((0, 0, 10, 10), "其他屏幕")),
             patch.object(v, "_monitor_pixels") as grab,
         ):
             with self.assertRaises(d.DesktopError):
@@ -127,15 +128,15 @@ class ScopeTests(unittest.TestCase):
             grab.assert_not_called()
 
     def test_monitor_index_uses_real_handle(self):
-        with patch.object(v.win32api, "EnumDisplayMonitors", return_value=[(42, None, RECT)]):
+        with patch.object(monitors.win32api, "EnumDisplayMonitors", return_value=[(42, None, RECT)]):
             self.assertEqual(v.list_monitors(), [(42, "显示器 1 · 200 × 100")])
-            self.assertEqual(v._monitor(42)[0], RECT)
+            self.assertEqual(monitors.monitor(42)[0], RECT)
             with self.assertRaises(d.DesktopError):
-                v._monitor(1)
+                monitors.monitor(1)
 
     def test_mask_failure_is_private(self):
         with patch.object(d, "_UI", None):
-            self.assertTrue(v._protected(None, 1))
+            self.assertTrue(monitors.protected(None, 1))
 
 
 class SamplingTests(unittest.TestCase):

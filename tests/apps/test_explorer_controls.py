@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import controls as uia
 import unittest
 from dataclasses import replace
 from threading import Event
@@ -130,11 +131,11 @@ class ShellSelectionTests(unittest.TestCase):
         self.api = self.enterContext(patch.object(d, "_session")).return_value.__enter__.return_value
         self.init = self.enterContext(patch.object(pythoncom, "CoInitializeEx"))
         self.uninit = self.enterContext(patch.object(pythoncom, "CoUninitialize"))
-        self.enterContext(patch.object(bg, "_recipient", return_value=self.snap.hwnd))
-        self.find = self.enterContext(patch.object(bg, "_find", return_value=self.node))
-        self.guard = self.enterContext(patch.object(bg, "_guard"))
+        self.enterContext(patch.object(uia, "recipient", return_value=self.snap.hwnd))
+        self.find = self.enterContext(patch.object(uia, "find", return_value=self.node))
+        self.guard = self.enterContext(patch.object(uia, "guard"))
         self.pattern = SimpleNamespace(CurrentIsSelected=False)
-        self.enterContext(patch.object(bg, "_pattern", return_value=self.pattern))
+        self.enterContext(patch.object(uia, "pattern", return_value=self.pattern))
         self.dispatch = self.enterContext(patch.object(dynamic, "Dispatch"))
         self.windows = self.dispatch.return_value.Windows.return_value
         self.windows.Count = 1

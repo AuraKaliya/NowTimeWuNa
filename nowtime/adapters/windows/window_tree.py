@@ -13,7 +13,8 @@ import win32api
 import win32gui as gui
 import win32process
 
-from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows import window as d
+from nowtime.core.observation import DesktopError, FrameMoved
 
 # GetAncestor(GA_PARENT) is physical containment. GW_OWNER is a separate
 # relationship, and same-process siblings must never be accepted as owned.
@@ -75,7 +76,7 @@ _HOSTS = {
 }
 _BAD_TITLES = {"运行", "run", "program manager", "windows 安全中心", "windows security"}
 _ERRORS = (OSError, pywintypes.error)
-_SKIP = (d.DesktopError, *_ERRORS)
+_SKIP = (DesktopError, *_ERRORS)
 
 _kernel = c.WinDLL("kernel32", use_last_error=True)
 
@@ -134,19 +135,19 @@ def _now():
 
 def process(pid):
     if not pid or pid == os.getpid():
-        raise d.DesktopError("无法选择桌宠自身或系统窗口。")
+        raise DesktopError("无法选择桌宠自身或系统窗口。")
     handle = win32api.OpenProcess(0x1000, False, pid)
     try:
         buf = c.create_unicode_buffer(2048)
         size = w.DWORD(len(buf))
         if not d._query_path(int(handle), 0, buf, c.byref(size)):
-            raise d.DesktopError("无法核对窗口来源。")
+            raise DesktopError("无法核对窗口来源。")
         exe = os.path.splitext(os.path.basename(buf.value))[0]
         if exe.casefold() in d._UNSAFE_EXES or d._SECRET.search(exe):
-            raise d.DesktopError("请手动操作此应用。")
+            raise DesktopError("请手动操作此应用。")
         times = [w.FILETIME() for _ in range(4)]
         if not _kernel.GetProcessTimes(int(handle), *(c.byref(x) for x in times)):
-            raise d.DesktopError("无法核对应用的启动时间。")
+            raise DesktopError("无法核对应用的启动时间。")
         return _ticks(times[0]), d._clean(exe, 32)
     finally:
         handle.Close()
@@ -165,7 +166,7 @@ def _chain(hwnd):
         if hwnd == root:
             return tuple(chain)
         hwnd = gui.GetAncestor(hwnd, _GA_PARENT)
-    raise d.DesktopError("无法核对子窗口所属范围。")
+    raise DesktopError("无法核对子窗口所属范围。")
 
 
 def _eligible_child(hwnd, root):
@@ -201,7 +202,7 @@ def _eligible_child(hwnd, root):
 def _caption(hwnd):
     title = d._clean(gui.GetWindowText(hwnd), 180)
     if d._SECRET.search(title) or title.casefold() in _BAD_TITLES:
-        raise d.DesktopError("此窗口可能包含敏感内容，请更换窗口。")
+        raise DesktopError("此窗口可能包含敏感内容，请更换窗口。")
     return title
 
 
@@ -215,12 +216,12 @@ def _owners(hwnd):
             break
         seen.add(hwnd)
         yield hwnd
-    raise d.DesktopError("无法核对弹窗所属应用。")
+    raise DesktopError("无法核对弹窗所属应用。")
 
 
 def _identity(hwnd, *, disabled=False):
     if type(hwnd) is not int or not hwnd or not gui.IsWindow(hwnd):
-        raise d.DesktopError("窗口已关闭，请重新选择。")
+        raise DesktopError("窗口已关闭，请重新选择。")
     path = _chain(hwnd)
     root = path[-1]
     names = {}
@@ -234,20 +235,20 @@ def _identity(hwnd, *, disabled=False):
             or (not disabled and not gui.IsWindowEnabled(item))
             or d._user.IsHungAppWindow(item)
         ):
-            raise d.DesktopError("请先还原目标窗口，确认它可用且不属于终端或桌宠。")
+            raise DesktopError("请先还原目标窗口，确认它可用且不属于终端或桌宠。")
         pid = _pid(item)
         if pid not in names:
             names[pid] = process(pid)
     cloaked = w.DWORD()
     d._dwm.DwmGetWindowAttribute(root, 14, c.byref(cloaked), c.sizeof(cloaked))
     if cloaked.value:
-        raise d.DesktopError("该窗口位于其他桌面或已隐藏。")
+        raise DesktopError("该窗口位于其他桌面或已隐藏。")
     if hwnd != root and not _eligible_child(hwnd, root):
-        raise d.DesktopError("请选择控件所属窗口。")
+        raise DesktopError("请选择控件所属窗口。")
     owners = tuple(_owners(root))
     for parent in owners:
         if gui.GetClassName(parent).casefold() in _IGNORED:
-            raise d.DesktopError("无法共享此系统弹窗。")
+            raise DesktopError("无法共享此系统弹窗。")
         parent_pid = _pid(parent)
         if parent_pid not in names:
             names[parent_pid] = process(parent_pid)
@@ -261,7 +262,7 @@ def _identity(hwnd, *, disabled=False):
             or gui.GetClassName(root) == "#32770"
             or gui.GetWindowLong(root, -16) & _WS_CAPTION == _WS_CAPTION
         ):
-            raise d.DesktopError("无法识别无标题的浮窗。")
+            raise DesktopError("无法识别无标题的浮窗。")
         title = f"{names[root_pid][1]} · {'弹窗' if owners else '无标题窗口'}"
     pid = _pid(hwnd)
     if hwnd != root:
@@ -282,7 +283,7 @@ def identify(hwnd, *, disabled=False):
     try:
         return _identity(hwnd, disabled=disabled)
     except _ERRORS as exc:
-        raise d.DesktopError("无法核对目标应用，请检查窗口是否已关闭或权限不同。") from exc
+        raise DesktopError("无法核对目标应用，请检查窗口是否已关闭或权限不同。") from exc
 
 
 def _tops():
@@ -373,7 +374,7 @@ class Family:
             self._selected = self.origin
             self._validate()
         except _ERRORS as exc:
-            raise d.DesktopError("无法核对所选窗口及其父进程。") from exc
+            raise DesktopError("无法核对所选窗口及其父进程。") from exc
 
     def _validate(self):
         s = self.origin
@@ -384,13 +385,13 @@ class Family:
             or process(pid)[0] != self.born
             or _chain(s.hwnd) != self.path
         ):
-            raise d.DesktopError("所选窗口的来源或内容已经改变，请重新选择。")
+            raise DesktopError("所选窗口的来源或内容已经改变，请重新选择。")
 
     def resolve(self):
         try:
             return self._resolve()
         except _ERRORS as exc:
-            raise d.FrameMoved("窗口正在切换。") from exc
+            raise FrameMoved("窗口正在切换。") from exc
 
     def _resolve(self):
         self._validate()
@@ -442,7 +443,7 @@ class Family:
                     continue
                 try:
                     _, title = identify(hwnd)
-                except d.DesktopError:
+                except DesktopError:
                     if owned and not gui.IsWindowEnabled(s.hwnd):
                         raise
                     continue
@@ -460,24 +461,25 @@ class Family:
             if candidate.hwnd == selected.hwnd and (
                 candidate.pid != selected.pid or not d.same_title(candidate.title, selected.title)
             ):
-                raise d.DesktopError("子窗口内容已变化，请重新选择。")
+                raise DesktopError("子窗口内容已变化，请重新选择。")
         else:
             if disabled or not all(gui.IsWindowEnabled(h) for h in self.path):
-                raise d.FrameMoved("正在等待对话框显示。")
+                raise FrameMoved("正在等待对话框显示。")
             candidate = s
         self._selected = candidate
         return candidate.hwnd, candidate.pid, candidate.title
 
-    def sample(self, api, vision, stop):
+    def sample(self, api, vision, stop, *, observe):
+        """以本次调用提供的采集器取帧，再回读所选窗口身份。"""
         d._checkpoint(stop)
         hwnd, pid, title = self.resolve()
         try:
-            snap = d._observe(api, hwnd, vision, expected=_Scope(hwnd, pid, title), stop=stop)
+            snap = observe(api, hwnd, vision, expected=_Scope(hwnd, pid, title), stop=stop)
         except (*_SKIP, comtypes.COMError):
             d._checkpoint(stop)
             if (hwnd, pid, title) != self.resolve():
-                raise d.FrameMoved("采集期间窗口切换。") from None
+                raise FrameMoved("采集期间窗口切换。") from None
             raise
         if (hwnd, pid, title) != self.resolve():
-            raise d.FrameMoved("采集期间窗口切换。")
+            raise FrameMoved("采集期间窗口切换。")
         return snap

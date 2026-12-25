@@ -1,11 +1,11 @@
 """User takeover and stalled browser job regression checks."""
 
+from nowtime.adapters.windows import controls as uia
 import unittest
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from nowtime.adapters.windows import background
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import input_focus as focus
 from nowtime.adapters.apps.browser import session as web
@@ -22,11 +22,11 @@ class Routing(unittest.TestCase):
             patch.object(focus, "current") as read,
         ):
             read.return_value = focus.Routing(1, 2, 3)
-            background._guard(snap, None)
+            uia.guard(snap, None)
             for state in [(12, 0, 0), (1, 14, 0), (1, 2, 14), (0, 0, 0)]:
                 read.return_value = focus.Routing(*state)
                 with self.assertRaises(d.DesktopError):
-                    background._guard(snap, None)
+                    uia.guard(snap, None)
 
     def test_running_request_expires_and_cannot_dispatch_late(self):
         browser = web.Browser()

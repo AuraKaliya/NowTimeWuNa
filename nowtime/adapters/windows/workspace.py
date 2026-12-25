@@ -84,7 +84,7 @@ class Windows:
         for s, follow in zip(self.roots, self.followers, strict=True):
             d._checkpoint(stop)
             snap = (
-                follow.sample(api, vision, stop)
+                follow.sample(api, vision, stop, observe=d._observe)
                 if follow
                 else d._observe(api, s.hwnd, vision, expected=s, stop=stop)
             )

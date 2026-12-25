@@ -1,5 +1,6 @@
 """Synthetic two-window display with a negative origin. No external input or capture."""
 
+from nowtime.adapters.windows import monitors
 import json
 import unittest
 from dataclasses import replace
@@ -134,9 +135,9 @@ class DisplayTests(unittest.TestCase):
     def test_post_capture_mask_and_motion(self):
         layer = watch._Layer(1, (0, 0, 1000, 500), (101, "前窗"), True)
         with (
-            patch.object(watch, "_monitor", return_value=(RECT, "测试屏幕")),
+            patch.object(monitors, "monitor", return_value=(RECT, "测试屏幕")),
             patch.object(watch, "_layers", return_value=[layer]) as layers,
-            patch.object(watch, "_protected", side_effect=(False, True)) as protected,
+            patch.object(monitors, "protected", side_effect=(False, True)) as protected,
             patch.object(watch, "_monitor_pixels", side_effect=lambda _: Image.new("RGB", (1000, 500))),
             patch.object(d, "_rect", return_value=BOX[1]),
             patch.object(d, "_target", return_value=layer.identity),
@@ -159,9 +160,9 @@ class DisplayTests(unittest.TestCase):
         cover = watch._Layer(8, (30, 30, 60, 60), None)
         moved = replace(cover, box=(330, 180, 450, 280))
         with (
-            patch.object(watch, "_monitor", return_value=(RECT, "合成屏幕")),
+            patch.object(monitors, "monitor", return_value=(RECT, "合成屏幕")),
             patch.object(watch, "_layers", side_effect=([cover, *LAYERS], [moved, *LAYERS])),
-            patch.object(watch, "_protected", return_value=False),
+            patch.object(monitors, "protected", return_value=False),
             patch.object(watch, "_monitor_pixels", return_value=Image.new("RGB", (1000, 500))),
             patch.object(d, "_rect", side_effect=BOX.get),
             patch.object(d, "_target", side_effect=lambda h: LAYERS[h - 1].identity),
@@ -178,8 +179,8 @@ class DisplayTests(unittest.TestCase):
         snap = screen()
         window, a = displays.bind(snap, dict(type="click", x=712, y=261))
         with (
-            patch.object(watch, "_monitor", return_value=(RECT, "测试屏幕")),
-            patch.object(watch, "_protected", return_value=False),
+            patch.object(monitors, "monitor", return_value=(RECT, "测试屏幕")),
+            patch.object(monitors, "protected", return_value=False),
             patch.object(d, "_rect", return_value=window.rect),
             patch.object(d, "_target", return_value=RIGHT.identity),
             patch.object(d.gui, "WindowFromPoint", return_value=20),

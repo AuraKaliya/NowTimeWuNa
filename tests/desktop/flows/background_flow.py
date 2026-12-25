@@ -1,5 +1,6 @@
 """Qt end-to-end background control using real HWNDs on a fixture-only display."""
 
+from nowtime.adapters.windows import monitors
 from tests.support.offline import offline
 from tests.support.qt import until
 import argparse
@@ -166,7 +167,7 @@ def test(live=False):
             patch.object(providers, "stream", answer),
             patch.object(desktop, "list_windows", lambda: [(hwnd, title)]),
             patch.object(watch, "list_monitors", lambda: [(display, name)]),
-            patch.object(watch, "_monitor", return_value=(rect, name)),
+            patch.object(monitors, "monitor", return_value=(rect, name)),
             patch.object(watch, "_layers", return_value=[layer]),
             patch.object(watch, "_monitor_pixels", side_effect=pixels),
             patch.object(gui, "WindowFromPoint", return_value=hwnd),

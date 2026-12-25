@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from pathlib import PureWindowsPath
 
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import displays
 from nowtime.adapters.apps.explorer import controls as explorer_controls
-from nowtime.application.conversation import turns
+from nowtime.core.actions import Plan
+from nowtime.adapters.apps.explorer.description import ITEMS, single_name
 
-ITEMS = (50007, 50029)
 _MOVE = re.compile(
     r"(?:请)?(?:帮我)?(?:演示(?:一下)?)?(?:把|将)?(?P<source>.*?)"
     r"(?:移动|移|拖动|拖放|拖|挪|放)(?:到|入|进|至)\s*(?P<dest>.+?)"
@@ -27,42 +26,13 @@ def _name(text):
     return text.strip().strip('「」“”"').strip()
 
 
-def _single(name):
-    """限制本机短指令的相对目标为当前文件视图内的单层目录。"""
-    path = PureWindowsPath(name)
-    return bool(
-        name and name not in (".", "..") and path.name == name and not path.is_reserved()
-        and not name.endswith((".", " ")) and not re.search(r'[\\/:*?"<>|\x00-\x1f]', name)
-    )
-
-
 def _item(snap, index):
     """核对全局编号并找到它在所属窗口中的位置，保持两端独立。"""
     win, action = displays.bind(snap, {"type": "open", "id": index})
     node = d._control(win, action)
-    if node.role not in ITEMS or not node.runtime_id or not _single(node.name):
+    if node.role not in ITEMS or not node.runtime_id or not single_name(node.name):
         raise d.ActionParameterError("请使用资源管理器文件列表中的项目编号。")
     return win, node
-
-
-def describe_file(snap, action):
-    """检验文件操作的完整字段，生成可供复核的步骤说明。"""
-    keys = set(action)
-    source = d._control(snap, action)
-    if source.role not in ITEMS:
-        raise d.ActionParameterError("源项目需要文件列表中的控件编号。")
-    if action["type"] == "open" and keys == {"type", "id"}:
-        return f"打开「{source.name}」"
-    if action["type"] == "move":
-        if keys == {"type", "id", "to_id"}:
-            index = d._integer(action, "to_id", 1, len(snap.controls))
-            dest = d._control(snap, {"type": "open", "id": index})
-            if dest.role not in ITEMS or action["id"] == action["to_id"]:
-                raise d.ActionParameterError("to_id 需要另一个文件夹的控件编号。")
-            return f"移动「{source.name}」到「{dest.name}」"
-        if keys == {"type", "id", "folder"} and isinstance(action["folder"], str) and _single(action["folder"]):
-            return f"移动「{source.name}」到「{action['folder']}」"
-    raise d.ActionParameterError("打开需提供 id，移动需提供 id 和文件夹 to_id。")
 
 
 def _visible(snap):
@@ -119,13 +89,13 @@ def direct_plan(frame, words):
         action["type"] = "move"
         if targets:
             action["to_id"] = targets[0]
-        elif _single(dest) and not demo:
+        elif single_name(dest) and not demo:
             # 用户明确给出的目录名可由本机核对，即使目标在列表可视范围外。
             action["folder"] = dest
         else:
             raise d.DesktopError("请让目标文件夹出现在共享的文件列表中。")
     snap = frame.snapshot
-    return turns.Plan(snap, action, d.describe(snap, action), direct=True, demonstrate=demo)
+    return Plan(snap, action, d.describe(snap, action), direct=True, demonstrate=demo)
 
 
 def from_drag(plan):

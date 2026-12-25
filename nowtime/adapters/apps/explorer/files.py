@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import controls as uia
 import ctypes
 import hashlib
 import os
@@ -15,7 +16,7 @@ import win32con as wc
 import win32gui as gui
 
 from nowtime.adapters.windows import foreground as d
-from nowtime.adapters.windows import background, displays, watch
+from nowtime.adapters.windows import displays, monitors
 from nowtime.adapters.apps.explorer import controls as explorer_controls, file_tasks
 
 _CHANGED = "资源管理器的位置、标签或文件已改变，请重新核对。"
@@ -54,9 +55,9 @@ class Entry:
         root = api.ElementFromHandle(self.pane)
         if not explorer_controls.safe_view(s, root):
             raise d.DesktopError(_CHANGED)
-        controlled = background._find(root, api, s, self.control, stop, file_view=True)
+        controlled = uia.find(root, api, s, self.control, stop, file_view=True)
         if self.control.selected is not None:
-            selection = background._pattern(controlled, "SelectionItem")
+            selection = uia.pattern(controlled, "SelectionItem")
             if not selection or bool(selection.CurrentIsSelected) != self.control.selected:
                 raise d.DesktopError("选中项目已改变，已取消本步。")
         d._checkpoint(stop)
@@ -289,8 +290,8 @@ def execute(plan, stop):
                 for entry in entries:
                     if isinstance(snap, displays.Screen):
                         if (
-                            watch._monitor(snap.monitor)[0] != snap.rect
-                            or watch._protected(api, entry.snap.hwnd)
+                            monitors.monitor(snap.monitor)[0] != snap.rect
+                            or monitors.protected(api, entry.snap.hwnd)
                             or not d.within(entry.snap.hwnd, gui.WindowFromPoint(entry.control.center))
                         ):
                             raise d.DesktopError("文件项目被遮挡或显示器已改变。")

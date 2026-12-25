@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import controls as uia
+from nowtime.adapters.windows import monitors
 import ctypes
 import os
 import subprocess
@@ -144,7 +146,7 @@ class PointerTests(unittest.TestCase):
         )
         node.GetCurrentPropertyValueEx.return_value = 0
         with (
-            patch.object(bg, "_guard"),
+            patch.object(uia, "guard"),
             patch.object(bg, "_message", side_effect=AssertionError),
             patch.object(d, "_UI"),
         ):
@@ -158,13 +160,13 @@ class PointerTests(unittest.TestCase):
                     self.snap.controls[0], role=role, checked=False if role == 50002 else None
                 )
                 provider = Mock(CurrentIsReadOnly=False, CurrentValue="")
-                with patch.object(bg, "_pattern", return_value=provider) as choose:
+                with patch.object(uia, "pattern", return_value=provider) as choose:
                     bg._apply(self.snap, node, control, action, None)
                 choose.assert_called_once_with(node, pattern)
                 getattr(provider, method).assert_called_once_with(*args)
         node.CurrentIsPassword = True
         with self.assertRaises(d.DesktopError):
-            bg._safe(node)
+            uia.safe(node)
 
     def test_nested_uia_scroll_uses_inner_provider(self):
         control = replace(self.snap.controls[0], role=50008)
@@ -172,8 +174,8 @@ class PointerTests(unittest.TestCase):
         hit, inner = Mock(), Mock()
         provider = Mock(CurrentVerticallyScrollable=True)
         with (
-            patch.object(bg, "_find", return_value=inner),
-            patch.object(bg, "_pattern", return_value=provider) as choose,
+            patch.object(uia, "find", return_value=inner),
+            patch.object(uia, "pattern", return_value=provider) as choose,
         ):
             self.assertIs(bg._scroll_provider(None, None, s, hit, [control], None), provider)
         choose.assert_called_once_with(inner, "Scroll")
@@ -342,7 +344,7 @@ class CoveredWindowTests(unittest.TestCase):
             target, local = displays.bind(screen, action)
             self.assertIs(client, target)
             with (
-                patch.object(watch, "_monitor", return_value=(rect, "模拟显示器")),
+                patch.object(monitors, "monitor", return_value=(rect, "模拟显示器")),
                 patch.object(gui, "WindowFromPoint", return_value=hwnd),
             ):
                 ready = displays.materialize(screen, target, local, None)

@@ -1,5 +1,6 @@
 """整屏短暂缺帧时保留会话，重新核对未发出的动作。"""
 
+from nowtime.adapters.windows import monitors
 import threading
 import time
 import unittest
@@ -74,7 +75,7 @@ class RecoveryTests(unittest.TestCase):
         with (
             patch.object(desktop, "_session"),
             patch.object(watch, "_TIMEOUT", 0.04),
-            patch.object(watch, "_monitor", return_value=(RECT, "合成显示器")),
+            patch.object(monitors, "monitor", return_value=(RECT, "合成显示器")),
             patch.object(watch, "_sample", side_effect=sample),
         ):
             self.s.start()

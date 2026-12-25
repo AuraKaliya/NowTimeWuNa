@@ -1,0 +1,134 @@
+"""后台控件的定位、校验和所属窗口核对。"""
+
+from __future__ import annotations
+import re
+from array import array
+import win32con as wc
+import win32gui as gui
+from nowtime.adapters.windows import foreground as d
+from nowtime.adapters.windows import input_focus
+
+
+BUTTON = 50000
+TOGGLE = 50002
+SELECTION = {50007, 50013, 50019, 50024, 50029}
+CLICKABLE = SELECTION | {BUTTON, TOGGLE, 50005, 50011, 50031}
+
+
+HIGH_IMPACT = re.compile(
+    r"同意|批准|信任|允许|确认|授权|注销|上传|分享|转发|回复|传送|发出|清除|重置|永久|移除|订阅|"
+    r"^(?:是|确定|yes|ok)\s*(?:\(&.\))?$|\b(confirm|reply|forward|allow|subscribe)\b|"
+    r"\b(approve|accept|trust|post|upload|share|clear|reset|log out|sign out|unsubscribe)\b",
+    re.I,
+)
+UNSUPPORTED = "这里不支持后台操作。可切换到逐步确认模式，或手动完成。"
+CHANGED = "目标控件或窗口已改变，已暂停后台操作。"
+
+
+def inside(rect, pos):
+    """检查客户区是否包含指定位置。"""
+    x, y = pos
+    return rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
+
+
+def native(node):
+    """取出控件的原生窗口句柄。"""
+    return int(node.CurrentNativeWindowHandle or 0) & 0xFFFFFFFF
+
+
+def guard(s, stop, h=None):
+    """复核窗口身份、控件归属和后台输入条件。"""
+    d._checkpoint(stop)
+    if d._target(s.hwnd) != (s.pid, s.title) or d._rect(s.hwnd) != s.rect:
+        raise d.DesktopError(CHANGED)
+    if h and h != s.hwnd:
+        if not (d.within(s.hwnd, h) and gui.IsWindowVisible(h) and gui.IsWindowEnabled(h)):
+            raise d.DesktopError(CHANGED)
+        d._verify_component(s, h)
+    input_focus.require_background(d.foreground_root(s.hwnd))
+    d._checkpoint(stop)
+
+
+def pattern(node, name):
+    """读取控件支持的 UI Automation 模式。"""
+    try:
+        unknown = node.GetCurrentPattern(getattr(d._UI, "UIA_" + name + "PatternId"))
+        if unknown:
+            return unknown.QueryInterface(getattr(d._UI, "IUIAutomation" + name + "Pattern"))
+    except (OSError, ValueError, d.comtypes.COMError):
+        pass
+    return None
+
+
+def safe(node):
+    """检查控件是否可见并适合后台操作。"""
+    d._check_node(node)
+    if node.CurrentIsOffscreen or HIGH_IMPACT.search(node.CurrentName or ""):
+        raise d.DesktopError("目标不可见或涉及敏感操作，请手动完成。")
+
+
+def find(root, api, s, control, stop, *, file_view=False, scope_error=None):
+    """在选定子树内按 RuntimeId 重新定位控件。"""
+    if not control.enabled or (control.blocked and not file_view) or not control.runtime_id:
+        raise d.DesktopError(CHANGED)
+    cond = api.CreatePropertyCondition(d._UI.UIA_RuntimeIdPropertyId, array("i", control.runtime_id))
+    node = root.FindFirst(d._UI.TreeScope_Subtree, cond)
+    if not node:
+        raise d.DesktopError(CHANGED)
+    if file_view:
+        if not node.CurrentIsEnabled or node.CurrentIsOffscreen or node.CurrentIsPassword:
+            raise d.DesktopError(CHANGED)
+    else:
+        safe(node)
+    rect = node.CurrentBoundingRectangle
+    x, y, r, b = s.rect
+    bounds = max(x, rect.left), max(y, rect.top), min(r, rect.right), min(b, rect.bottom)
+    if (
+        tuple(node.GetRuntimeId()) != control.runtime_id
+        or node.CurrentControlType != control.role
+        or d._clean(node.CurrentName) != control.name
+        or bounds != control.box
+    ):
+        raise d.DesktopError(CHANGED)
+    h = native(node)
+    try:
+        d._verify_focus_scope(api, s, node)
+    except d.DesktopError:
+        message = scope_error(s) if scope_error is not None else None
+        if message:
+            raise d.DesktopError(message) from None
+        raise
+    if file_view:
+        # 文件接口只核对对象，不向前台应用或输入队列发送鼠标消息。
+        d._checkpoint(stop)
+    else:
+        guard(s, stop, h)
+    return node
+
+
+def verify_toggle(node, control):
+    """比较控件实际勾选值与本帧记录。"""
+    if control.checked is None:
+        raise d.DesktopError("无法确认原有勾选状态，已暂停。")
+    value = node.GetCurrentPropertyValueEx(d._UI.UIA_ToggleToggleStatePropertyId, True)
+    if type(value) is not int or value != int(control.checked):
+        raise d.DesktopError("勾选状态已改变，请重新观察。")
+
+
+def recipient(s, pos, stop):
+    """按客户区层级查找实际接收输入的子窗口。"""
+    h = s.hwnd
+    for _ in range(32):
+        local = gui.ScreenToClient(h, pos)
+        if not inside(gui.GetClientRect(h), local):
+            raise d.DesktopError(CHANGED)
+        child = gui.ChildWindowFromPointEx(h, local, wc.CWP_SKIPINVISIBLE)
+        if not child:
+            raise d.DesktopError(CHANGED)
+        if child == h:
+            guard(s, stop, h)
+            return h
+        if not gui.IsWindowEnabled(child) or not d.within(s.hwnd, child):
+            raise d.DesktopError(CHANGED)
+        h = child
+    raise d.DesktopError(UNSUPPORTED)

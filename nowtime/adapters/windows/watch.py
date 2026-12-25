@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import monitors
+from nowtime.adapters.windows.monitors import list_monitors as list_monitors
 import base64
 import ctypes as c
 import json
@@ -15,7 +17,6 @@ from dataclasses import dataclass, field, replace
 from io import BytesIO
 
 import pywintypes
-import win32api
 import win32gui as gui
 import win32process
 from PIL import Image, ImageChops, ImageDraw
@@ -30,30 +31,6 @@ _PERIOD = 0.2
 _TIMEOUT = 4.0
 _HISTORY = 20.0
 _MASK = (47, 49, 64)
-
-
-def _monitors():
-    return [
-        (int(handle), tuple(rect), f"显示器 {i} · {rect[2] - rect[0]} × {rect[3] - rect[1]}")
-        for i, (handle, _, rect) in enumerate(win32api.EnumDisplayMonitors(), 1)
-    ]
-
-
-def list_monitors() -> list[tuple[int, str]]:
-    """Enumerate physical monitor bounds, without reading any pixels."""
-    old = d._user.SetThreadDpiAwarenessContext(-4)
-    try:
-        return [(handle, title) for handle, _, title in _monitors()]
-    finally:
-        if old:
-            d._user.SetThreadDpiAwarenessContext(old)
-
-
-def _monitor(handle):
-    for candidate, rect, title in _monitors():
-        if candidate == handle:
-            return rect, title
-    raise d.DesktopError("所选显示器已断开，请重新选择。")
 
 
 @dataclass(frozen=True)
@@ -107,16 +84,6 @@ def _layers(rect: Rect) -> list[_Layer]:
     return layers
 
 
-def _protected(api, hwnd: int):
-    """Don't request UIA text or values for a monitor. Look for password controls only."""
-    try:
-        root = api.ElementFromHandle(hwnd)
-        condition = api.CreatePropertyCondition(d._UI.UIA_IsPasswordPropertyId, True)
-        return bool(root.FindFirst(d._UI.TreeScope_Descendants, condition))
-    except Exception:
-        return True
-
-
 def _privacy_mask(api, layers, size, stop):
     # Build a mask top-down. An obscured app must not hide an unrelated app above it.
     mask = Image.new("L", size)
@@ -128,7 +95,7 @@ def _privacy_mask(api, layers, size, stop):
         left, top, right_edge, bottom_edge = bounds
         if right_edge <= left or bottom_edge <= top or covered.crop(bounds).getextrema()[0] == 255:
             continue
-        if layer.identity is None or _protected(api, layer.hwnd):
+        if layer.identity is None or monitors.protected(api, layer.hwnd):
             mask.paste(255, bounds, ImageChops.invert(covered.crop(bounds)))
         if layer.opaque and right_edge - left > 18 and bottom_edge - top > 18:
             # Allow for rounded corners and invisible resize margins.
@@ -153,7 +120,7 @@ def _monitor_pixels(rect: Rect):
 
 
 def _screen(api, source, expected, stop, version):
-    rect, title = _monitor(source.monitor)
+    rect, title = monitors.monitor(source.monitor)
     if rect != expected:
         raise d.DesktopError("所选显示器的位置或分辨率发生变化，请重新选择。")
     captured_at = time.monotonic()
@@ -169,11 +136,11 @@ def _screen(api, source, expected, stop, version):
         image = _monitor_pixels(rect)
     except (pywintypes.error, OSError, d.DesktopError) as exc:
         # 显示器暂时不可读时重试原来源。拔出或布局改变仍须重新选择。
-        if _monitor(source.monitor)[0] != expected:
+        if monitors.monitor(source.monitor)[0] != expected:
             raise d.DesktopError("显示器配置已改变，请重新选择。") from exc
         raise d.FrameMoved("暂时无法读取显示器。") from exc
     d._checkpoint(stop)
-    if _monitor(source.monitor)[0] != rect:
+    if monitors.monitor(source.monitor)[0] != rect:
         raise d.DesktopError("显示器配置已改变，观察已停止。")
     # Fail closed around newly opened, repositioned, renamed or reordered overlays.
     after = _layers(rect)
@@ -208,11 +175,12 @@ def _screen(api, source, expected, stop, version):
 def _sample(api, source, expected, stop, version):
     if source.monitor:
         return _screen(api, source, expected, stop, version)
-    snap = (
-        expected.sample(api, source.vision, stop)
-        if source.follow or source.peers
-        else d._observe(api, source.hwnd, source.vision, expected=source, stop=stop)
-    )
+    if source.peers:
+        snap = expected.sample(api, source.vision, stop)
+    elif source.follow:
+        snap = expected.sample(api, source.vision, stop, observe=d._observe)
+    else:
+        snap = d._observe(api, source.hwnd, source.vision, expected=source, stop=stop)
     return Frame(version, snap.created, False, snap.image, snap.text, snap, snap.rect, snap.title)
 
 
@@ -318,7 +286,7 @@ class Watch:
     def _run(self):
         try:
             with d._session() as api:
-                scope = _monitor(self.source.monitor)[0] if self.source.monitor else None
+                scope = monitors.monitor(self.source.monitor)[0] if self.source.monitor else None
                 if self.source.peers:
                     from nowtime.adapters.windows.workspace import Windows
 

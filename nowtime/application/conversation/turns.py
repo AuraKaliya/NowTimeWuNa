@@ -131,11 +131,11 @@ def plan(
     if stop.is_set():
         return
     if target.monitor:
-        from nowtime.adapters.windows import watch
+        from nowtime.adapters.windows import monitors, watch
 
         scope = watch.Source(monitor=target.monitor, vision=target.vision, interactive=True)
         with desktop._session() as api:
-            snap = watch._screen(api, scope, watch._monitor(scope.monitor)[0], stop, 1).snapshot
+            snap = watch._screen(api, scope, monitors.monitor(scope.monitor)[0], stop, 1).snapshot
     else:
         snap = desktop.observe(target.hwnd, target.vision)
         if snap.pid != target.pid or not desktop.same_title(snap.title, target.title):

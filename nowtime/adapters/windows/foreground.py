@@ -26,6 +26,17 @@ import win32gui as gui
 import win32process
 from PIL import Image, ImageChops
 
+from nowtime.adapters.windows.window import (
+    _user,
+    _dwm as _dwm,
+    _query_path as _query_path,
+    _UNSAFE_EXES as _UNSAFE_EXES,
+    _SECRET,
+    _clean,
+    same_title,
+    _rect,
+    _checkpoint,
+)
 from nowtime.core.observation import (
     DesktopError,
     FrameMoved,
@@ -66,53 +77,10 @@ type 在普通编辑框内输入一行文字，最多 200 字，不按回车。�
 不得发送、付款、删除、运行命令、提交、登录或更改安全设置。任务完成、缺少信息或需要用户接管时返回
 {"type":"done","text":"用简短中文说明观察到的结果或限制"}"""
 
-_user = c.WinDLL("user32", use_last_error=True)
-_user.SetThreadDpiAwarenessContext.restype = c.c_void_p
-_user.SetThreadDpiAwarenessContext.argtypes = [c.c_void_p]
-_user.PrintWindow.argtypes = [w.HWND, w.HDC, w.UINT]
-_user.IsHungAppWindow.argtypes = [w.HWND]
-_dwm = c.WinDLL("dwmapi")
-_dwm.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, c.c_void_p, w.DWORD]
-_query_path = c.WinDLL("kernel32").QueryFullProcessImageNameW
-_query_path.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
 _actions = threading.Lock()
 _ui_init = threading.Lock()
 _UI = None
 
-# Negative filters are defense in depth. Review is essential for custom-rendered
-# controls, for which Windows may expose neither the text nor the semantic role.
-_UNSAFE_EXES = {
-    "cmd",
-    "powershell",
-    "powershell_ise",
-    "pwsh",
-    "windowsterminal",
-    "conhost",
-    "openconsole",
-    "wezterm-gui",
-    "mintty",
-    "alacritty",
-    "regedit",
-    "taskmgr",
-    "mmc",
-    "credentialuibroker",
-    "keepass",
-    "keepassxc",
-    "1password",
-    "bitwarden",
-    "consent",
-    "logonui",
-    "terminal",
-    "mstsc",
-    "wsl",
-    "rundll32",
-}
-_SECRET = re.compile(
-    r"密码|口令|密钥|令牌|验证码|助记词|私钥|银行卡|安全码|password|passcode|passphrase|"
-    r"\b(?:api[_ -]?key|secret|token|private[_ -]?key|otp|cvv|pin code|security code)\b|"
-    r"sk-[a-z0-9_-]{12,}|bearer\s+\S{8,}",
-    re.I,
-)
 _RISK = re.compile(
     r"删除|清空|抹除|卸载|格式化|转账|下单|确认支付|付款|汇款|购买|结算|"
     r"发送|发表|发布|提交|授权|管理员|允许访问|关闭窗口|登[录入]|退出|运行|执行|终端|控制台|命令行|地址栏|"
@@ -128,22 +96,6 @@ _FORBIDDEN_TEXT = re.compile(
 )
 # Windows UI Automation control types.
 _CONTAINERS = {50025, 50026, 50032, 50033}
-
-
-def _clean(value, limit=96):
-    plain = "".join(
-        ch if not unicodedata.category(ch).startswith("C") else " " for ch in str(value or "")[:1024]
-    )
-    return " ".join(plain.split())[:limit]
-
-
-def same_title(a: str, b: str) -> bool:
-    """Allow only the unsaved document marker, never another page or tab."""
-    return (
-        a == b
-        or (a.startswith("*") and a[1:].lstrip() == b)
-        or (b.startswith("*") and b[1:].lstrip() == a)
-    )
 
 
 def _target(hwnd):
@@ -175,20 +127,6 @@ def list_windows() -> list[tuple[int, str]]:
     from nowtime.adapters.windows.window_tree import list_windows as enumerate_targets
 
     return enumerate_targets()
-
-
-def _rect(hwnd):
-    """观察与执行均使用目标窗口的物理像素，避免跨线程 DPI 虚拟化。"""
-    old = _user.SetThreadDpiAwarenessContext(-4)
-    try:
-        x, y = gui.ClientToScreen(hwnd, (0, 0))
-        _, _, width, height = gui.GetClientRect(hwnd)
-    finally:
-        if old:
-            _user.SetThreadDpiAwarenessContext(old)
-    if width < 8 or height < 8:
-        raise DesktopError("窗口太小，请调整大小。")
-    return x, y, x + width, y + height
 
 
 @contextmanager
@@ -416,7 +354,7 @@ def describe(snapshot: Snapshot, action: dict) -> str:
         node = _control(s, a)
         label = f"点击 #{a['id']} {node.kind}「{node.name}」{node.center}"
     elif kind in ("open", "move"):
-        from nowtime.adapters.apps.explorer.file_tasks import describe_file
+        from nowtime.adapters.apps.explorer.description import describe_file
 
         label = describe_file(s, a)
     elif kind == "type" and fields == {"type", "id", "text"}:
@@ -545,14 +483,6 @@ def _mouse(flags, data=0):
 
 def _key(vk, flags=0, scan=0):
     return _Input(1, _Body(keyboard=_Keyboard(vk, scan, flags)))
-
-
-def _checkpoint(stop: threading.Event | None, delay=0.0):
-    if stop is None:
-        if delay:
-            time.sleep(delay)
-    elif stop.is_set() or (delay and stop.wait(delay)):
-        raise DesktopError("操作已取消。")
 
 
 def _send(*events, stop=None):

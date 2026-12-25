@@ -1,5 +1,6 @@
 """离线验证真实 Qt 指针与专用资源管理器。模拟显示器只提供固定像素，绝不读取用户桌面。"""
 
+from nowtime.adapters.windows import monitors
 from tests.support.paths import PROJECT_ROOT
 from tests.apps.fixtures.explorer import ExplorerFixture, _input_state, _measure
 from tests.support.offline import offline
@@ -131,7 +132,7 @@ def exercise(c, fixture):
 
     try:
         with (
-            patch.object(watch, "_monitor", return_value=(rect, "合成测试屏幕")),
+            patch.object(monitors, "monitor", return_value=(rect, "合成测试屏幕")),
             patch.object(watch, "_layers", return_value=layers),
             patch.object(watch, "_monitor_pixels", side_effect=lambda _: Image.new("RGB", box[2:], "#e8eaff")),
             patch.object(watch, "_screen", side_effect=screen),
@@ -145,7 +146,7 @@ def exercise(c, fixture):
             until(view_ready, 8)
             print("Verified temporary file in Explorer")
             with desktop._session() as api:
-                print("Protected", watch._protected(api, fixture.hwnd), "rect match",
+                print("Protected", monitors.protected(api, fixture.hwnd), "rect match",
                       rect == desktop._rect(fixture.hwnd))
                 controls = desktop._scan(api, fixture.hwnd, rect, True)
                 print("Visible nodes", len(controls))

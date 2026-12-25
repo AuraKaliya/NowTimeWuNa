@@ -6,6 +6,7 @@ Only this specific OS-owned container can have that title in autonomous mode.
 
 from __future__ import annotations
 
+from nowtime.adapters.windows import controls as uia
 import ctypes
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -102,7 +103,6 @@ def select(s, node, control, stop):
     from win32com.client import dynamic
     from win32com.shell import shell
 
-    from nowtime.adapters.windows import background as bg
 
     if (
         control.role not in (50007, 50029)
@@ -120,7 +120,7 @@ def select(s, node, control, stop):
         raise d.DesktopError("该项目已经选中。")
     owner = d.foreground_root(s.hwnd)
     with d._session() as api:
-        view_handle = bg._recipient(s, control.center, stop)
+        view_handle = uia.recipient(s, control.center, stop)
         while (
             view_handle and view_handle != owner and gui.GetClassName(view_handle) != "SHELLDLL_DefView"
         ):
@@ -150,15 +150,15 @@ def select(s, node, control, stop):
                 or PureWindowsPath(item.Path).name != control.name
             ):
                 raise d.DesktopError("无法唯一定位文件名，请在文件视图中显示完整名称。")
-            current = bg._find(api.ElementFromHandle(view_handle), api, s, control, stop)
-            pattern = bg._pattern(current, "SelectionItem")
+            current = uia.find(api.ElementFromHandle(view_handle), api, s, control, stop)
+            pattern = uia.pattern(current, "SelectionItem")
             if (
                 not pattern
                 or pattern.CurrentIsSelected
                 or sb.QueryActiveShellView().GetWindow() != view_handle
             ):
                 raise d.DesktopError("文件视图或选中状态已变，已暂停。")
-            bg._guard(s, stop, view_handle)
+            uia.guard(s, stop, view_handle)
             doc.SelectItem(item, 0x40000005)
             if not pattern.CurrentIsSelected:
                 raise d.DesktopError("资源管理器没有确认选中，请核对当前窗口。")

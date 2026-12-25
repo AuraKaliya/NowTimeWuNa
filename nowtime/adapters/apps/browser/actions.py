@@ -98,7 +98,7 @@ def _contains(box, point):
 
 def invoke(page, snapshot, control, action, stop=None, *, before_apply=None):
     """Accept a verified UIA ID and rebind exactly one visible DOM control, or fail."""
-    from nowtime.adapters.windows.background import _HIGH_IMPACT
+    from nowtime.adapters.windows.controls import HIGH_IMPACT
 
     d._checkpoint(stop)
     d.describe(snapshot, action)
@@ -112,7 +112,7 @@ def invoke(page, snapshot, control, action, stop=None, *, before_apply=None):
         or control.blocked
         or d._RISK.search(control.name)
         or d._SECRET.search(control.name)
-        or _HIGH_IMPACT.search(control.name)
+        or HIGH_IMPACT.search(control.name)
         or action["type"] != ("type" if role == "textbox" else "click")
         or ("id" in action and d._control(snapshot, action) != control)
         or ("id" not in action and not _contains(control.box, d._point(snapshot, action)))
