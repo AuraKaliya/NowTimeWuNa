@@ -1,6 +1,5 @@
 """Tests run offline. Set NOWTIME_GUI_TEST=1 to operate a disposable test window."""
 
-from tests.desktop.fixtures.practice import _fixture
 import base64
 import os
 import subprocess
@@ -15,11 +14,6 @@ import win32api
 import win32con as wc
 import win32gui as gui
 import win32process
-
-
-if __name__ == "__main__" and "--window" in sys.argv:
-    _fixture()
-    sys.exit()
 
 
 from nowtime.adapters.windows import foreground as d
