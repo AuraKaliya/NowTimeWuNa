@@ -62,10 +62,10 @@ def main():
             assert answer != "exit"
             return answer
 
-        def prepare(text):
+        def prepare(text, *, occupied=False):
             """走真实对象发现、中文定稿、预检、认领与重绑。"""
             snap = Snapshot(hwnd, "合成场景", process.pid, (0, 0, 400, 300), (), None, monotonic(),
-                            activity=Activity(True))
+                            activity=Activity(True, ((hwnd, "前台"),) if occupied else ()))
             snap = replace(snap, capabilities=router.objects.observe(snap))
             f = Frame(1, snap.created, False, None, snap.text, snap, snap.rect, autonomous=True)
             plan = router.resolve_local(f, text)
@@ -126,9 +126,30 @@ def main():
         host("readonly")
         refuse(off, "tick")
         assert host("tick").startswith("1 ")
+        query = handler.Blender.commands[handler.CHECK]
+        refuse(query, None)
+        host("check")
+        plug, req = prepare(query, occupied=True)
+        ctx = ExecutionContext(req.plan.action_id, Event(), None)
+        with patch.object(input_focus, "require_background", side_effect=AssertionError("只读检查不应操作窗口")):
+            report = plug.execute(req, ctx)
+        assert "已指定场景相机" in report.message and "1920 × 1080" in report.message
+        assert "共 250 帧" in report.message and report.submission == "未发出"
+        assert host("adjust").startswith("1 ")
+        try:
+            plug.execute(req, ExecutionContext(req.plan.action_id, Event(), None))
+        except DesktopError:
+            pass
+        else:
+            raise AssertionError("已换设置，不能返回旧结论")
+        plug, req = prepare(query, occupied=True)
+        report = plug.execute(req, ExecutionContext(req.plan.action_id, Event(), None))
+        assert "未指定场景相机" in report.message and "缩放 50%" in report.message and "共 5 帧" in report.message
+        assert "编辑" in run(read).message
+        refuse(off, "tick")
         assert host("end") == "closed"
         assert process.wait(8) == 0
-        print("PASS Blender: mode, counts, stats on/off, takeover, cancellation, deadline, external change, read-only")
+        print("PASS Blender: mode, counts, stats on/off, takeover, cancel, deadline, user edit, read-only render check")
 
 
 if __name__ == "__main__":

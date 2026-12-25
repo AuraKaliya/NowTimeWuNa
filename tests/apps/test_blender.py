@@ -120,3 +120,16 @@ class BlenderTests(TestCase):
         self.assertNotIn("未授权内容", handler._decode(state(mode="未授权内容")).state)
         for fields in ({"writable": False}, {"overlays": False}):
             self.assertEqual(handler._decode(state(**fields)).commands, (handler.READ,))
+
+    def test_render_check_needs_separate_read_access(self):
+        info = dict(camera=False, x=1200, y=800, percent=75, start=10, end=20, step=3)
+        cap = handler._decode(state(render=info, writable=False))
+        self.assertEqual(cap.available(Activity(True, ((5, "前台"),))), (handler.READ, handler.CHECK))
+        self.assertFalse(cap.writes)
+        self.assertNotIn(handler.CHECK, handler._decode(state(writable=False)).commands)
+        self.assertIn("共 4 帧", handler._render_summary(info))
+        with self.assertRaises(DesktopError):
+            handler._decode(state(render=info))
+        for bad in (dict(camera=1), dict(x=-1), dict(start=21), dict(step=0), dict(end=True)):
+            with self.assertRaises(DesktopError):
+                handler._decode(state(render={**info, **bad}, writable=False))

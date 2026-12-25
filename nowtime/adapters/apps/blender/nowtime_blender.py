@@ -3,7 +3,7 @@
 bl_info = {
     "name": "NowTime · 视口协作",
     "author": "NowTime",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > NowTime",
     "category": "3D View",
@@ -111,10 +111,11 @@ class Channel:
 class Viewport:
     """在 Blender 主线程内保存场景、区域和用户授予的能力。"""
 
-    def __init__(self, window, area, hwnd, writable):
+    def __init__(self, window, area, hwnd, writable, *, render_check=False):
         """只授权这一个区域，切换工程或工作区后失效。"""
         self.window, self.area, self.hwnd = window, area, hwnd
         self.writable = writable
+        self.render_check = render_check and not writable
         self.identity = secrets.token_hex(12)
         self.scene = window.scene.session_uid
         self.screen = window.screen.as_pointer()
@@ -134,8 +135,15 @@ class Viewport:
             raise ValueError("视口已变化")
         active = w.view_layer.objects.active
         overlay = a.spaces.active.overlay
+        render = None
+        if self.render_check:
+            # 只读取固定数量的场景属性，不遍历几何或获取相机名称与输出路径。
+            scene, settings = w.scene, w.scene.render
+            render = dict(camera=scene.camera is not None, x=settings.resolution_x, y=settings.resolution_y,
+                          percent=settings.resolution_percentage, start=scene.frame_start,
+                          end=scene.frame_end, step=scene.frame_step)
         state = (active.session_uid if active else 0, active.mode if active else "NONE",
-                 len(w.scene.objects), bool(overlay.show_stats), bool(overlay.show_overlays))
+                 len(w.scene.objects), bool(overlay.show_stats), bool(overlay.show_overlays), render)
         if state != self.last:
             self.last = state
             self.revision += 1
@@ -149,9 +157,10 @@ class Viewport:
             if isinstance(request, dict) and request.get("id") != self.previous:
                 self.apply(request, overlay)
                 self.sample()
-            _, mode, count, stats, overlays = self.last
+            _, mode, count, stats, overlays, render = self.last
             channel.write(dict(identity=self.identity, revision=self.revision, at=perf_counter(), mode=mode,
-                               count=count, stats=stats, overlays=overlays, writable=self.writable, ack=self.ack))
+                               count=count, stats=stats, overlays=overlays, writable=self.writable,
+                               render=render, ack=self.ack))
 
     def apply(self, request, overlay):
         """不接收脚本、路径或任意属性。固定操作无需改变活动物体、模式或选区。"""
@@ -216,7 +225,8 @@ def register():
     class NOWTIME_OT_view(bpy.types.Operator):
         bl_idname = "nowtime.viewport"
         bl_label = "视口协作"
-        mode: bpy.props.EnumProperty(items=[("READ", "只读", ""), ("STATS", "视口统计", ""), ("OFF", "关闭", "")])
+        mode: bpy.props.EnumProperty(items=[("READ", "只读", ""), ("CHECK", "只读检查渲染设置", ""),
+                                           ("STATS", "视口统计", ""), ("OFF", "关闭", "")])
 
         def execute(self, context):
             """必须从用户选定的 3D 视口启动。"""
@@ -232,7 +242,8 @@ def register():
                 self.report({"ERROR"}, "请只保留一个 Blender 主窗口后开启协作")
                 return {"CANCELLED"}
             try:
-                _host = Viewport(context.window, context.area, hwnd, self.mode == "STATS")
+                _host = Viewport(context.window, context.area, hwnd, self.mode == "STATS",
+                                 render_check=self.mode == "CHECK")
                 _host.tick()
                 if not bpy.app.timers.is_registered(_refresh):
                     bpy.app.timers.register(_refresh)
@@ -254,12 +265,17 @@ def register():
             ui = self.layout
             if _host:
                 ui.label(text="已共享模式、物体数与统计开关")
+                if _host.render_check:
+                    ui.label(text="含相机是否已指定、尺寸与帧范围")
                 ui.label(text="允许后台切换统计" if _host.writable else "只读")
                 ui.operator("nowtime.viewport", text="停止共享").mode = "OFF"
             else:
                 ui.label(text="本机共享模式、物体数与统计开关")
                 ui.operator("nowtime.viewport", text="只读共享当前视口").mode = "READ"
                 ui.operator("nowtime.viewport", text="共享并允许后台切换统计").mode = "STATS"
+                ui.separator()
+                ui.label(text="附加相机是否已指定、尺寸与帧范围")
+                ui.operator("nowtime.viewport", text="只读共享视口与渲染设置").mode = "CHECK"
 
     _classes = (NOWTIME_OT_view, NOWTIME_PT_view)
     for cls in _classes:

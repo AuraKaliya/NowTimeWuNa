@@ -13,12 +13,27 @@ from nowtime.adapters.windows import foreground, input_focus, window_tree
 from nowtime.core.observation import Capability, DesktopError
 
 READ = "app_blender_inspect"
+CHECK = "app_blender_render_check"
 ON = "app_blender_stats_on"
 OFF = "app_blender_stats_off"
 _CHANGED = "Blender 视口、操作权限或编辑状态已改变，已保留现状。"
 _MODES = {"OBJECT": "物体", "EDIT": "编辑", "SCULPT": "雕刻", "POSE": "姿态",
           "WEIGHT_PAINT": "权重绘制", "TEXTURE_PAINT": "纹理绘制", "VERTEX_PAINT": "顶点绘制",
           "NONE": "没有活动物体"}
+
+
+def _render_summary(info):
+    """从只读授权的固定属性核对相机、尺寸和预计动画帧数，不执行渲染。"""
+    bounds = {"x": (4, 65536), "y": (4, 65536), "percent": (1, 32767),
+              "start": (0, 1048574), "end": (0, 1048574), "step": (1, 1048574)}
+    if (not isinstance(info, dict) or type(info.get("camera")) is not bool
+            or any(type(info.get(k)) is not int or not lo <= info[k] <= hi for k, (lo, hi) in bounds.items())
+            or info["end"] < info["start"]):
+        raise DesktopError(_CHANGED)
+    camera = "已指定场景相机。" if info["camera"] else "未指定场景相机，若要从相机渲染，请先指定。"
+    count = (info["end"] - info["start"]) // info["step"] + 1
+    return (f"{camera}分辨率设置为 {info['x']} × {info['y']}，缩放 {info['percent']}%。"
+            f"动画范围为 {info['start']} 至 {info['end']}，步长 {info['step']}，共 {count} 帧。")
 
 
 def _decode(data):
@@ -36,10 +51,17 @@ def _decode(data):
     if not data["overlays"]:
         state += "，叠加层未显示"
     commands = (READ,)
+    if data.get("render") is not None:
+        if data["writable"]:
+            raise DesktopError(_CHANGED)
+        _render_summary(data["render"])
+        commands += (CHECK,)
+    writes = ()
     if data["writable"] and data["overlays"]:
-        commands += (OFF if data["stats"] else ON,)
+        writes = (OFF if data["stats"] else ON,)
+        commands += writes
     return Capability("Blender", data["identity"], data["revision"],
-                      f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, commands[1:])
+                      f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes)
 
 
 def _verify(snap):
@@ -54,7 +76,8 @@ class Blender:
     """读取模式和物体数，可选设置当前视口的统计开关。"""
 
     name = "Blender"
-    commands = {READ: "检查 Blender 视口", ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
+    commands = {READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
+                ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
 
     def command(self, text):
         """只解析独立的、肯定式的完整指令。"""
@@ -85,6 +108,8 @@ class Blender:
                         raise DesktopError(_CHANGED)
                     if command == READ:
                         return context.accepted(capability.state, verified=True)
+                    if command == CHECK:
+                        return context.accepted(_render_summary(data["render"]), verified=True)
                     input_focus.require_background(snapshot.hwnd)
                     before = input_focus.current()
                     until = perf_counter() + 0.8

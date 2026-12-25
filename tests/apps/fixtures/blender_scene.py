@@ -45,8 +45,21 @@ def main():
                 bpy.ops.object.mode_set(mode="EDIT")
             if instruction == "object":
                 bpy.ops.object.mode_set(mode="OBJECT")
+            if instruction == "check":
+                view.close()
+                view = addon["Viewport"](w, a, slot, False, render_check=True)
+                globals_["_active"] = lambda: slot
+                bpy.ops.object.mode_set(mode="EDIT")
+            if instruction == "adjust":
+                w.scene.camera = None
+                w.scene.frame_start = 4
+                w.scene.frame_end = 13
+                w.scene.frame_step = 2
+                w.scene.render.resolution_percentage = 50
             view.tick()
             assert w.view_layer.objects.active == obj
+            if view.render_check:
+                assert obj.mode == "EDIT" and overlay.show_stats and not bpy.data.filepath
             print("FIXTURE", int(overlay.show_stats), view.revision, flush=True)
     finally:
         view.close()
