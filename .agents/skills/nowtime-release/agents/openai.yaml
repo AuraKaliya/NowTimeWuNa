@@ -1,0 +1,4 @@
+interface:
+  display_name: "NowTime 构建与发布"
+  short_description: "核对版本、组件与候选原件，按实际授权范围办理本地发布登记或取回"
+  default_prompt: "使用 $nowtime-release 核对本次构建来源、交付清单与发布范围。"

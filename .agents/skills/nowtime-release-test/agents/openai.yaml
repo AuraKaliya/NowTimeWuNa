@@ -1,0 +1,4 @@
+interface:
+  display_name: "NowTime 发布验收"
+  short_description: "按版本、候选和轮次保存实际验收内容、输入、脚本及可复查的结果"
+  default_prompt: "使用 $nowtime-release-test 核对指定交付候选和复测条件，按实际证据更新版本报告。"

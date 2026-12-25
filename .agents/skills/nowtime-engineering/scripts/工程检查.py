@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import graphlib
 import importlib.util
 import json
 import subprocess
@@ -26,7 +27,10 @@ def module_name(name):
 def inspect_source(name, modules, methods, edges, issues):
     """不执行源码，核对静态导入和原始测试方法在新文件中的身份。"""
     try:
-        tree = ast.parse((ROOT / name).read_text(encoding="utf-8-sig"), filename=name)
+        contents = (ROOT / name).read_text(encoding="utf-8-sig")
+        tree = ast.parse(contents, filename=name)
+        # 语法树可接受的位置仍可能无法编译，例如 future 声明出现在普通导入之后。
+        compile(tree, name, "exec", dont_inherit=True)
     except (SyntaxError, OSError, UnicodeError) as exc:
         issues.append(f"{name} 无法分析 {type(exc).__name__}")
         return
@@ -98,9 +102,10 @@ def main():
         parser.error("--moves 需要 --before")
     issues, methods, edges = [], {}, set()
     tracked = git_files()
+    removed = git_files("--deleted")
     new = git_files("--others", "--exclude-standard")
     files = set()
-    for name in sorted(tracked | new):
+    for name in sorted((tracked | new) - removed):
         if (name.startswith(LOCAL) or name == "NowTime.exe" or
                 (Path(name).name.startswith(".env") and Path(name).name != ".env.example")):
             issues.append(f"检查本机文件的 Git 范围 {name}")
@@ -118,7 +123,16 @@ def main():
         baseline = json.loads(args.before.read_text(encoding="utf-8-sig"))
         mapping = json.loads(args.moves.read_text(encoding="utf-8-sig")) if args.moves else {}
         compare(baseline, mapping, files, methods, issues)
+    else:
+        issues.extend(f"工作区缺件 {path}" for path in sorted(removed))
     cycles = sorted((a, b) for a, b in edges if a < b and (b, a) in edges)
+    order = graphlib.TopologicalSorter()
+    for caller, dependency in sorted(edges):
+        order.add(caller, dependency)
+    try:
+        order.prepare()
+    except graphlib.CycleError as error:
+        issues.append("循环导入 " + " → ".join(error.args[1]))
     report = {"files": sorted(files), "untracked": sorted(new & files), "methods": methods,
               "method_count": sum(map(len, methods.values())), "dependencies": sorted(edges),
               "mutual_imports": cycles, "issues": issues}
