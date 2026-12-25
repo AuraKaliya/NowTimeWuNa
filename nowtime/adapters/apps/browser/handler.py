@@ -4,6 +4,7 @@ import pywintypes
 
 from nowtime.application.ports.actions import Match
 from nowtime.adapters.apps.browser import controls, session
+from nowtime.adapters.apps.browser.knowledge import PACK
 from nowtime.adapters.windows import displays
 from nowtime.adapters.windows.handler import WindowHandler
 from nowtime.core.observation import Capability, DesktopError
@@ -28,6 +29,7 @@ class BrowserChecklist:
     """只统计独立协作窗口中当前可见的复选框，不附加到个人浏览器。"""
 
     name = "协作浏览器"
+    knowledge = PACK
     commands = {"app_browser_checklist": "检查协作窗口勾选状态"}
 
     def command(self, text):
@@ -49,7 +51,8 @@ class BrowserChecklist:
         yes = sum(value is True for _, value in items)
         no = sum(value is False for _, value in items)
         state = f"当前观察到 {len(items)} 个复选框，已勾选 {yes} 个，未勾选 {no} 个，状态未知 {len(items)-yes-no} 个。"
-        return Capability(self.name, str(id(browser)), hash(tuple(items)), state, tuple(self.commands))
+        return Capability(self.name, str(id(browser)), hash(tuple(items)), state, tuple(self.commands),
+                          version=(1, 0))
 
     def apply(self, snapshot, capability, command, context):
         """只报告已重绑的观察结果，连接关闭或目标改变时不作猜测。"""

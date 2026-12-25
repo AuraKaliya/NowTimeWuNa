@@ -37,6 +37,14 @@ class Objects:
                 continue
         return tuple(caps)
 
+    def guidance(self, cap, query):
+        """知识仅从已装配插件检索。协议未知时仍允许原来已声明的旧命令。"""
+        for plugin in self.plugins:
+            pack = getattr(plugin, "knowledge", None)
+            if plugin.name == cap.provider and pack and (flows := pack.select(cap, query)):
+                return {"知识版本": pack.edition, "流程参考": flows}
+        return {}
+
     def recognizes(self, action):
         """预留业务命令命名空间，未知命令也不能落入普通键鼠。"""
         name = action.get("type")

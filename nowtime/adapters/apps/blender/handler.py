@@ -9,6 +9,7 @@ from time import perf_counter
 import pywintypes
 
 from nowtime.adapters.apps.blender.nowtime_blender import Channel
+from nowtime.adapters.apps.blender.knowledge import PACK
 from nowtime.adapters.windows import foreground, input_focus, window_tree
 from nowtime.core.observation import Capability, DesktopError
 
@@ -60,8 +61,12 @@ def _decode(data):
     if data["writable"] and data["overlays"]:
         writes = (OFF if data["stats"] else ON,)
         commands += writes
+    version = data.get("version", [0, 0])
+    if not isinstance(version, list) or len(version) != 2 or any(type(i) is not int or not 0 <= i <= 99 for i in version):
+        raise DesktopError(_CHANGED)
     return Capability("Blender", data["identity"], data["revision"],
-                      f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes)
+                      f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes,
+                      version=tuple(version))
 
 
 def _verify(snap):
@@ -76,6 +81,7 @@ class Blender:
     """读取模式和物体数，可选设置当前视口的统计开关。"""
 
     name = "Blender"
+    knowledge = PACK
     commands = {READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
                 ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
 

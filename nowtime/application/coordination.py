@@ -26,6 +26,15 @@ def direct(self, text):
             self.deep.analysis.cancel()
         self.hold()
         self.panel.add("已暂停，可以继续说。", "hint")
+    elif (text.strip().rstrip("？?。") in ("当前软件能做什么", "查看软件能力") and self.session
+          and self.session.options.autonomous):
+        if self.working or self.busy or self.pending or self.native.call:
+            self.hold()
+        frame = self.session.feed.latest(max_age=1.5)
+        self.panel.add(text, "user")
+        self.panel.add(self.session.collaboration.help(
+            frame.snapshot if frame and frame.snapshot and self.session.owns(frame.snapshot) else None))
+        self.refresh()
     elif (self.session and self.session.options.autonomous
           and (answer := self.session.collaboration.local(text))):
         if self.working or self.busy or self.pending or self.native.call:

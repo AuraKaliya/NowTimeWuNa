@@ -80,6 +80,7 @@ class Collaboration:
         self._retired = set()
         self._yielded = set()
         self.book = TaskBook()
+        self._query = ""
         self._after = 0.0
         self._focus = self._candidate = None
 
@@ -89,6 +90,7 @@ class Collaboration:
             if self._closed:
                 return
             self.book.begin(text)
+            self._query = (text or "")[:500]
             self._checks = 0
             self._message = ""
             if text is None or text.strip().rstrip("。！!") in ("交还操作", "交还控制", "重新授权", "交还给乌娜") or (
@@ -118,6 +120,7 @@ class Collaboration:
         with self.lock:
             self._closed = True
             self.book = TaskBook()
+            self._query = ""
             self._focus = self._candidate = None
             self._last = None
             self._message = ""
@@ -242,6 +245,7 @@ class Collaboration:
             yielded = self._yielded.copy()
             focus = self._focus
             memory = self.book.view()
+            query = self._query
         activity = snap.activity
         known = activity is not None and activity.known
         info = {
@@ -280,10 +284,26 @@ class Collaboration:
         if snap.capabilities:
             info["专业软件"] = [
                 {"软件": cap.provider, "当前状态": cap.state,
-                 "可用操作": list(cap.available(activity))}
+                 "可用操作": list(cap.available(activity)),
+                 **resolve("actions").objects.guidance(cap, query)}
                 for cap in self.scoped(snap).capabilities
             ]
         return info
+
+    def help(self, snap):
+        """仅展示当前有效的命令，流程知识与执行按钮分开说明。"""
+        if not snap or not snap.capabilities:
+            return "当前没有连接专业插件。可按可见控件操作，或先在专业软件中开启对应协作。"
+        objects = resolve("actions").objects
+        lines = []
+        for cap in self.scoped(snap).capabilities:
+            commands = [objects.commands[key].commands[key] for key in cap.available(snap.activity)
+                        if key in objects.commands]
+            flows = objects.guidance(cap, "").get("流程参考", ())
+            lines.append(cap.provider + " · " + ("、".join(commands) or "暂无可执行命令"))
+            if flows:
+                lines.append("可讲解  " + "、".join(f["流程"] for f in flows))
+        return "\n".join(lines)
 
     def encode(self, snap):
         """串行化快照，后续工作线程不能修改现场事实。"""

@@ -108,6 +108,7 @@ class Capability:
     state: str
     commands: tuple[str, ...]
     writes: tuple[str, ...] = ()
+    version: tuple[int, int] = field(default=(0, 0), kw_only=True)
     yielded: bool = field(default=False, kw_only=True, compare=False)
 
     def available(self, activity):

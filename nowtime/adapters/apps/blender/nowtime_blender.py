@@ -114,6 +114,8 @@ class Viewport:
     def __init__(self, window, area, hwnd, writable, *, render_check=False):
         """只授权这一个区域，切换工程或工作区后失效。"""
         self.window, self.area, self.hwnd = window, area, hwnd
+        import bpy
+        self.version = list(bpy.app.version[:2])
         self.writable = writable
         self.render_check = render_check and not writable
         self.identity = secrets.token_hex(12)
@@ -160,7 +162,7 @@ class Viewport:
             _, mode, count, stats, overlays, render = self.last
             channel.write(dict(identity=self.identity, revision=self.revision, at=perf_counter(), mode=mode,
                                count=count, stats=stats, overlays=overlays, writable=self.writable,
-                               render=render, ack=self.ack))
+                               render=render, ack=self.ack, version=self.version))
 
     def apply(self, request, overlay):
         """不接收脚本、路径或任意属性。固定操作无需改变活动物体、模式或选区。"""
