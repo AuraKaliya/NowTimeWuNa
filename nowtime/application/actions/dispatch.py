@@ -50,7 +50,8 @@ def queue(c, plan, step):
                 "key": "按键", "open": "打开", "move": "拖放" if plan.demonstrate else "移动"}.get(
             a["type"], "操作"
         )
-        w.virtual_cursor(pos, f"{location}第 {step} 步 · 后台{verb}")
+        w.virtual_cursor(pos, f"第 {step} 步 · {plan.summary}" if plan.object_action
+                         else f"{location}第 {step} 步 · 后台{verb}")
         w.show_pointer(virtual_pointer.route(plan)[0])
         return True
     w.show_plan(plan, step)
@@ -132,7 +133,7 @@ def execute(c, automatic):
         try:
             if not virtual and stop.wait(0.10):
                 raise DesktopError("本步已取消。")
-            if virtual:
+            if virtual and not item.object_action:
                 with virtual_pointer.tracking(item, post) as mouse:
                     if item.action["type"] == "click":
                         mouse.at(0, True)

@@ -44,7 +44,7 @@ def position(snapshot, point, pressed=False):
 def route(plan):
     """从同一动作提取起点与终点，文件移动和画布拖动共用定位规则。"""
     s, action = plan.snapshot, plan.action
-    if action["type"] == "key":
+    if plan.object_action or action["type"] == "key":
         return None, None
     if "id" in action:
         start = position(s, d._control(s, action).center)

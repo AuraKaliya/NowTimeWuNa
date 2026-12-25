@@ -205,6 +205,7 @@ class Watch:
 
     def __init__(self, source: Source, on_event: Callable):
         self.source = source
+        self._inspect = None
         self._emit = on_event
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -214,6 +215,11 @@ class Watch:
         self._deadline = 0.0
         self._worker = threading.Thread(target=self._run, name="Windows observer", daemon=True)
         self._timer = threading.Thread(target=self._watchdog, name="Observer timeout", daemon=True)
+
+    def inspect_objects(self, inspect):
+        """仅在获准的单窗自主会话启用专业对象观察。"""
+        if not self.source.monitor and not self.source.peers and not self.source.follow:
+            self._inspect = inspect
 
     def start(self):
         with self._lock:
@@ -312,7 +318,10 @@ class Watch:
                     if frame.snapshot is not None:
                         prior = previous.snapshot.activity if previous and previous.snapshot else None
                         activity = input_focus.activity(frame.snapshot, prior)
-                        frame = replace(frame, snapshot=replace(frame.snapshot, activity=activity))
+                        snapshot = replace(frame.snapshot, activity=activity)
+                        if self._inspect and not self._stop.is_set():
+                            snapshot = replace(snapshot, capabilities=self._inspect(snapshot))
+                        frame = replace(frame, snapshot=snapshot)
                     thumb = _thumbnail(frame)
                     changed = (
                         previous is None

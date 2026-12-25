@@ -1,0 +1,58 @@
+"""仅由离线验证程序在 Blender 出厂场景中运行，不打开工程或个人配置。"""
+
+import os
+import runpy
+import sys
+from pathlib import Path
+
+
+def main():
+    """用主线程操作真正的 Blender 视口，只有测试窗口身份被替换。"""
+    import bpy
+
+    assert bpy.app.background and "--factory-startup" in sys.argv and not bpy.data.filepath
+    addon = runpy.run_path(str(Path(__file__).resolve().parents[3] /
+                               "nowtime/adapters/apps/blender/nowtime_blender.py"))
+    addon["register"]()
+    w = bpy.context.window_manager.windows[0]
+    a = next(area for area in w.screen.areas if area.type == "VIEW_3D")
+    obj = w.view_layer.objects.active
+    overlay = a.spaces.active.overlay
+    initial = overlay.show_stats
+    assert not initial and overlay.show_overlays
+    slot = os.getpid() + 410000
+    view = addon["Viewport"](w, a, slot, True)
+    globals_ = view.apply.__globals__
+    globals_["_active"] = lambda: 1
+    globals_["_belongs"] = lambda hwnd: hwnd == slot
+    try:
+        view.tick()
+        print("FIXTURE ready", flush=True)
+        for line in sys.stdin:
+            instruction = line.strip()
+            if instruction == "end":
+                break
+            if instruction == "change":
+                # 模拟先于乌娜到达的用户更改，随后旧命令不得覆盖。
+                overlay.show_stats = not overlay.show_stats
+            if instruction == "takeover":
+                globals_["_active"] = lambda: slot
+            if instruction == "release":
+                globals_["_active"] = lambda: 1
+            if instruction == "readonly":
+                view.writable = False
+            if instruction == "edit":
+                bpy.ops.object.mode_set(mode="EDIT")
+            if instruction == "object":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            view.tick()
+            assert w.view_layer.objects.active == obj
+            print("FIXTURE", int(overlay.show_stats), view.revision, flush=True)
+    finally:
+        view.close()
+        addon["unregister"]()
+    print("FIXTURE closed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

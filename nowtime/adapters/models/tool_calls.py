@@ -29,9 +29,10 @@ _INSTRUCTION = """你是桌宠乌娜，正在与用户一起看屏幕。用用�
 不得操作禁用控件、填写隐私、提交、支付、删除、运行命令或绕过限制。不要朗读工具参数和拟输入文字。"""
 
 
-def _tool(vision, files=False):
+def _tool(vision, files=False, commands=()):
     # Each request already binds a single snapshot. No model-supplied prior frame or handle.
-    declaration = next(t for t in native_tools.tools(True, files=files) if t["name"] == native_tools.ACT)
+    declaration = next(t for t in native_tools.tools(True, files=files, commands=commands)
+                       if t["name"] == native_tools.ACT)
     params = declaration["parameters"]
     props = params["properties"]
     del props["ticket"]
@@ -44,6 +45,8 @@ def _tool(vision, files=False):
         )
     else:
         props["type"]["enum"] = ["click", "type", "key"] + (["open", "move"] if files else [])
+        if files:
+            props["type"]["enum"].extend(commands)
         for name in ("x", "y", "to_x", "to_y", "steps"):
             del props[name]
     if files:
@@ -97,7 +100,8 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
         if len(question) <= 256:
             messages[-1]["content"].append({"type": "text", "text": "用户问题：" + question})
     if operate:
-        body.update(tools=[_tool(bool(frame.image), frame.autonomous)], tool_choice="auto")
+        commands = tuple(key for cap in frame.snapshot.capabilities for key in cap.commands)
+        body.update(tools=[_tool(bool(frame.image), frame.autonomous, commands)], tool_choice="auto")
     return body
 
 

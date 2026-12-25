@@ -644,6 +644,11 @@ class Panel(QWidget):
             self.show_pointer(self._cursor_position)
         idle = "按需读取窗口文字" if "文字" in mode else "按需分析画面"
         self.scope_text.setText(f"已主动提醒 {count} 次" if monitored else idle)
+        if frame.snapshot and frame.snapshot.capabilities:
+            caps = frame.snapshot.capabilities
+            self.scope_text.setText("、".join(cap.provider for cap in caps) +
+                                    (" · 可后台操作" if any(cap.writes for cap in caps) else " · 仅查询"))
+            self.scope_text.setToolTip(escape("\n".join(cap.state for cap in caps)))
         pic = QPixmap()
         self._frame = None
         if frame.image and pic.loadFromData(base64.b64decode(frame.image)):

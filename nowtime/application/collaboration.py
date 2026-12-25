@@ -156,6 +156,11 @@ class Collaboration:
             }
         if note:
             info["任务进展"] = note
+        if snap.capabilities:
+            info["专业软件"] = [
+                {"软件": cap.provider, "当前状态": cap.state, "可用操作": list(cap.commands)}
+                for cap in snap.capabilities
+            ]
         return info
 
     def encode(self, snap):

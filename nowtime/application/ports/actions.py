@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Protocol
 
 from nowtime.core.actions import Plan
+from nowtime.core.observation import Capability, Snapshot
 
 
 class Match(Enum):
@@ -51,3 +52,19 @@ class ActionHandler(Protocol):
 class ResultProbe(Protocol):
     # 只能读取既有动作的实际效果。
     def verify(self, receipt, observation) -> ActionResult: ...
+
+
+class ObjectPlugin(Protocol):
+    """可信内置插件。只注册固定语义，禁止将外部参数解释为代码或路径。"""
+
+    name: str
+    commands: dict[str, str]
+
+    # 只读检查这个窗口是否已启用协作。
+    def inspect(self, snapshot: Snapshot) -> Capability | None: ...
+
+    # 只解析正式用户命令。
+    def command(self, text: str) -> str | None: ...
+
+    # 在本机再次验证软件对象及版本，退出前回读结果。
+    def apply(self, snapshot: Snapshot, capability: Capability, command: str, context) -> ActionResult: ...

@@ -85,6 +85,18 @@ class Activity:
 
 
 @dataclass(frozen=True)
+class Capability:
+    """软件专用对象的一次授权观察。实例标识和版本只参与本机重绑。"""
+
+    provider: str
+    identity: str = field(repr=False)
+    revision: int
+    state: str
+    commands: tuple[str, ...]
+    writes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Snapshot:
     hwnd: int
     title: str
@@ -94,6 +106,7 @@ class Snapshot:
     image: str | None = field(repr=False)
     created: float
     activity: Activity | None = field(default=None, kw_only=True, repr=False, compare=False)
+    capabilities: tuple[Capability, ...] = field(default=(), kw_only=True, repr=False)
 
     @property
     def text(self):

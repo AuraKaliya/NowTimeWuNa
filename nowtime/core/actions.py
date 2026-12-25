@@ -27,6 +27,7 @@ class Plan:
     direct: bool = False
     demonstrate: bool = False
     action_id: str = field(default_factory=lambda: uuid4().hex, compare=False)
+    object_action: bool = field(default=False, kw_only=True)
 
     def __post_init__(self):
         """冻结已校验的标量参数，隔离模型字典和工作线程。"""

@@ -6,6 +6,8 @@ from nowtime.application.ports.registry import resolve
 
 
 class Feed(Protocol):
+    # 启动前按需启用已登记的业务观察。
+    def inspect_objects(self, inspect): ...
     # 启动已授权的采集。
     def start(self): ...
     # 返回仍有效的最新帧。

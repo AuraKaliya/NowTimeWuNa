@@ -6,12 +6,14 @@ def actions():
     from nowtime.application.actions.execution import ActionDispatcher
     from nowtime.adapters.apps.explorer.handler import ExplorerHandler
     from nowtime.adapters.apps.browser.handler import BrowserHandler
+    from nowtime.adapters.apps.blender.handler import Blender
     from nowtime.adapters.windows.handler import WindowHandler, preview, prepare
     from nowtime.adapters.windows import foreground
 
     return ActionDispatcher(
         (ExplorerHandler(), BrowserHandler(), WindowHandler()),
         lambda snapshot, action: foreground.describe(snapshot, action), preview, prepare,
+        plugins=(Blender(),),
     )
 
 

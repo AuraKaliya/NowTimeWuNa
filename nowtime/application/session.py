@@ -170,6 +170,8 @@ class Session:
 
     def start(self):
         if self.feed:
+            if self.options.autonomous and hasattr(self.feed, "inspect_objects"):
+                self.feed.inspect_objects(resolve("actions").objects.observe)
             self.feed.start()
 
     def receive(self, kind, value):

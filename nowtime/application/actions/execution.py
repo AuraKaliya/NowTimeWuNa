@@ -106,10 +106,23 @@ class ExecutionContext:
 class ActionDispatcher:
     """同一目录处理本机、模型和原生工具的单步动作。"""
 
-    def __init__(self, handlers, describe, preview, prepare):
+    def __init__(self, handlers, describe, preview, prepare, *, plugins=()):
         """登记专用处理器，通用处理器放在最后。"""
         self.handlers = tuple(handlers)
-        self.describe, self.preview, self.prepare = describe, preview, prepare
+        from nowtime.application.actions.extensions import Objects
+
+        self.objects = Objects(plugins)
+        self._describe, self._preview, self.prepare = describe, preview, prepare
+
+    def describe(self, snapshot, action):
+        """仅对装配阶段已登记的对象命令使用专有校验。"""
+        if self.objects.recognizes(action):
+            return self.objects.describe(snapshot, action)
+        return self._describe(snapshot, action)
+
+    def preview(self, plan):
+        """无坐标命令仅展示动作说明。"""
+        return (None, "") if plan.object_action else self._preview(plan)
 
     def resolve_local(self, frame, text):
         """只解析已定稿的本机指令，有歧义时让业务端直接报告。"""
@@ -117,6 +130,8 @@ class ActionDispatcher:
 
         if batch := checklist(frame, text):
             return batch
+        if plan := self.objects.parse(frame, text):
+            return plan
         for handler in self.handlers:
             parse = getattr(handler, "parse_final", None)
             if parse and (plan := parse(frame, text)):
@@ -125,6 +140,10 @@ class ActionDispatcher:
 
     def propose(self, plan, autonomous):
         """按授权模式应用业务专属的提议转换。"""
+        if self.objects.recognizes(plan.action):
+            if not autonomous:
+                raise DesktopError("专业软件操作需明确开启自主操作。")
+            return replace(plan, object_action=True)
         if autonomous:
             for handler in self.handlers:
                 convert = getattr(handler, "convert", None)
@@ -134,6 +153,10 @@ class ActionDispatcher:
 
     def select(self, request):
         """按原始画面认领，一旦认领不得回退为通用输入。"""
+        if request.plan.object_action or self.objects.recognizes(request.plan.action):
+            if not request.autonomous or not request.plan.object_action:
+                raise DesktopError("未授权的专业软件操作。")
+            return self.objects
         for handler in self.handlers:
             match = handler.match(request, request.plan.snapshot)
             if match == Match.MISS:

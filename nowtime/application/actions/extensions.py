@@ -1,0 +1,95 @@
+"""专用软件对象的只读发现和单次执行，不查询个人插件目录。"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from time import monotonic
+
+from nowtime.application.ports.actions import ObjectPlugin
+from nowtime.core.actions import Plan
+from nowtime.core.observation import DesktopError, Group, Screen
+
+
+class Objects:
+    """单窗显式授权。提供者负责软件语义，主体约束参数与生命期。"""
+
+    def __init__(self, plugins: tuple[ObjectPlugin, ...]):
+        """启动时一次登记，拒绝重名和覆盖现有窗口命令。"""
+        self.plugins = tuple(plugins)
+        self.commands = {}
+        for plugin in self.plugins:
+            for key in plugin.commands:
+                if key in self.commands or not key.startswith("app_"):
+                    raise ValueError("专用命令名称冲突。")
+                self.commands[key] = plugin
+
+    def observe(self, snap):
+        """由观察线程只读调用。专业插件不扩大授权到整屏、组合或其它实例。"""
+        if isinstance(snap, (Screen, Group)):
+            return ()
+        caps = []
+        for plugin in self.plugins:
+            try:
+                cap = plugin.inspect(snap)
+                if cap and cap.provider == plugin.name and all(key in plugin.commands for key in cap.commands):
+                    caps.append(cap)
+            except (DesktopError, OSError, ValueError):
+                continue
+        return tuple(caps)
+
+    def recognizes(self, action):
+        """预留业务命令命名空间，未知命令也不能落入普通键鼠。"""
+        name = action.get("type")
+        return isinstance(name, str) and name.startswith("app_")
+
+    def _find(self, snap, action):
+        """插件只能使用本机已证明存在的对象，禁止模型传窗口、代码或参数。"""
+        if (not snap or isinstance(snap, (Screen, Group)) or set(action) != {"type"}
+                or not self.recognizes(action) or monotonic() - snap.created > 120):
+            raise DesktopError("专用操作需要当前单窗观察及完整的固定命令。")
+        key = action["type"]
+        plugin = self.commands.get(key)
+        caps = [cap for cap in snap.capabilities if key in cap.commands]
+        if not plugin or len(caps) != 1 or caps[0].provider != plugin.name:
+            raise DesktopError("此窗口没有启用该专业能力，请核对软件内的协作设置。")
+        return plugin, caps[0]
+
+    def describe(self, snap, action):
+        """仅从插件静态目录取得可读说明。"""
+        plugin, _ = self._find(snap, action)
+        return plugin.commands[action["type"]]
+
+    def parse(self, frame, text):
+        """正式指令可在本机处理，未定稿和被动提醒不能进入这里。"""
+        if not frame or not frame.autonomous:
+            return None
+        for plugin in self.plugins:
+            if key := plugin.command(text):
+                action = {"type": key}
+                summary = self.describe(frame.snapshot, action)
+                return Plan(frame.snapshot, action, summary, direct=True, object_action=True)
+        return None
+
+    def bind(self, request, snapshot):
+        """同一窗口、同一软件实例、同一对象修订，三个条件都需要满足。"""
+        plan = request.plan
+        old = plan.snapshot
+        _, before = self._find(old, plan.action)
+        _, after = self._find(snapshot, plan.action)
+        if (monotonic() - snapshot.created > 1.5 or (old.hwnd, old.pid, old.title) !=
+                (snapshot.hwnd, snapshot.pid, snapshot.title)
+                or before != after or not request.autonomous):
+            raise DesktopError("软件对象或编辑状态已变，已保留现场。")
+        if (plan.action["type"] in before.writes and
+                (not old.activity or not snapshot.activity or old.activity.blocks(old.hwnd, old.created)
+                 or snapshot.activity.blocks(old.hwnd, old.created))):
+            raise DesktopError("目标正被使用或输入状态不明，已让出控制。")
+        return replace(plan, snapshot=snapshot)
+
+    def execute(self, request, context):
+        """保留原有执行许可、取消和结果契约。"""
+        plan = request.plan
+        plugin, cap = self._find(plan.snapshot, plan.action)
+        if not request.autonomous or context.is_set():
+            raise DesktopError("专用操作已停止。")
+        return plugin.apply(plan.snapshot, cap, plan.action["type"], context)

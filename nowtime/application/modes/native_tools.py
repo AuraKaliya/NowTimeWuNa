@@ -8,12 +8,13 @@ from time import monotonic
 
 from nowtime.core import observation as desktop
 from nowtime.application.conversation import turns
+from nowtime.application.ports.registry import resolve
 
 READ = "read_window"
 ACT = "act_window"
 
 
-def tools(operate, *, files=False):
+def tools(operate, *, files=False, commands=None):
     if not operate:
         return []
     properties = {
@@ -31,6 +32,9 @@ def tools(operate, *, files=False):
         properties[field] = {"type": "integer", "description": "窗口内归一化坐标 0 到 1000。"}
     if files:
         properties["type"]["enum"].extend(("open", "move"))
+        if commands is None:
+            commands = tuple(resolve("actions").objects.commands)
+        properties["type"]["enum"].extend(commands)
         properties["to_id"] = {"type": "integer", "description": "move 的目标文件夹控件编号。"}
     return [
         {
