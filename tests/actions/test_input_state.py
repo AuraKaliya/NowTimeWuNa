@@ -7,6 +7,7 @@ from unittest.mock import patch
 from nowtime.adapters.windows import input_focus as focus
 from nowtime.application.collaboration import Collaboration
 from nowtime.core.actions import Plan
+from nowtime.application.ports.actions import ActionResult
 from nowtime.core.observation import Activity, DesktopError
 from tests.support.session_frames import frame
 
@@ -46,6 +47,7 @@ class InputStateTests(TestCase):
         facts.begin("刚才做到了哪一步？")
         with self.assertRaises(DesktopError):
             facts.guard(item)
+        facts.finished(ActionResult(item.action_id, "已受理", "已满足"))
         facts.begin("交还操作")
         facts.guard(item)
         self.assertNotIn("虚拟焦点", facts.summary(snap))

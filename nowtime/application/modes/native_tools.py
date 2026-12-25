@@ -86,9 +86,9 @@ class Gate:
         self.last = None
         self.until = 0
 
-    def arm(self):
+    def arm(self, text=""):
         self.retire()
-        self.session.collaboration.begin("")
+        self.session.collaboration.begin(text if self.session.options.autonomous else "")
         self.armed = self.session.options.operate
         self.until = monotonic() + 50
 

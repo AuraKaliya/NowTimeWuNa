@@ -26,6 +26,13 @@ def direct(self, text):
             self.deep.analysis.cancel()
         self.hold()
         self.panel.add("已暂停，可以继续说。", "hint")
+    elif (self.session and self.session.options.autonomous
+          and (answer := self.session.collaboration.local(text))):
+        if self.working or self.busy or self.pending or self.native.call:
+            self.hold()
+        self.panel.add(text, "user")
+        self.panel.add(answer)
+        self.refresh()
     elif self.native.call:
         self.native.typed(text)
     elif self.deep and self.deep.analysis and self.deep.analysis.handle(text):

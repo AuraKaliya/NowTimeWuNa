@@ -154,7 +154,7 @@ class NativeHub:
             return
         self.abort(manual=True)
         call.suspended = False
-        call.gate.arm()
+        call.gate.arm(text)
         self.c.activity = ""
         self.c.panel.add(text, "user")
         call.wire.command("text", text)
@@ -172,6 +172,8 @@ class NativeHub:
                     self.c.disarm()
                 elif intent == "hold":
                     self.abort(manual=True)
+                elif call.gate.armed and self.c.session and self.c.session.options.autonomous:
+                    self.c.session.collaboration.begin(final)
             return
         if channel == "caption" and call.suspended:
             return

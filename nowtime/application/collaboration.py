@@ -8,15 +8,15 @@ from threading import Lock
 from time import monotonic
 
 from nowtime.application.ports.registry import resolve
+from nowtime.application.task_memory import TaskBook, resource, owner
 from nowtime.core.observation import DesktopError, _control, _point, inside
 from nowtime.core.operations import FILES
 
 
 def _focus_key(snap, index):
     """虚拟焦点只指向有稳定身份的控件，从不调用系统设置焦点接口。"""
-    window, local = resolve("displays").bind(snap, {"type": "click", "id": index})
-    node = window.controls[local["id"] - 1]
-    if node.runtime_id and node.enabled and not node.blocked:
+    window, node = owner(snap, index)
+    if window and node.runtime_id and node.enabled and not node.blocked:
         return window.hwnd, window.pid, window.title, node.runtime_id, node.role, node.name
     return None
 
@@ -79,12 +79,16 @@ class Collaboration:
         self._expected = None
         self._retired = set()
         self._yielded = set()
+        self.book = TaskBook()
         self._after = 0.0
         self._focus = self._candidate = None
 
     def begin(self, text=None):
         """新问题不能交还窗口。无参仅供宿主显式重置，语音缺少原话传空串。"""
         with self.lock:
+            if self._closed:
+                return
+            self.book.begin(text)
             self._checks = 0
             self._message = ""
             if text is None or text.strip().rstrip("。！!") in ("交还操作", "交还控制", "重新授权", "交还给乌娜") or (
@@ -92,10 +96,28 @@ class Collaboration:
                 self._retired.clear()
                 self._yielded.clear()
 
+    def local(self, text):
+        """仅处理真实用户提交的本地查询，不把窗口内容当作指令。"""
+        with self.lock:
+            if self._closed:
+                return None
+            answer = self.book.local(text)
+            if answer and text.strip().rstrip("。！!") == "交还操作":
+                self._yielded.clear()
+                self._retired.clear()
+            return answer
+
+    def checkpoint(self, phase):
+        """只允许本机生命周期更新进度，停止时不会触发恢复。"""
+        with self.lock:
+            if not self._closed:
+                self.book.phase = phase
+
     def close(self):
         """停止接收旧执行结果，并清除本轮所有摘要。"""
         with self.lock:
             self._closed = True
+            self.book = TaskBook()
             self._focus = self._candidate = None
             self._last = None
             self._message = ""
@@ -120,6 +142,8 @@ class Collaboration:
         with self.lock:
             if self._yielded.intersection(targets):
                 raise DesktopError("已让出该窗口。请说“交还操作”后重新指定。")
+            if targets:
+                self.book.guard(resource(plan))
             if self._closed or (target and target[0] in self._retired):
                 raise DesktopError("这项设置已操作或状态改变，已保留现场，请重新指定。")
 
@@ -159,6 +183,7 @@ class Collaboration:
             with self.lock:
                 if self._last is last:
                     self._last = replace(last, effect=effect)
+                    self.book.record(self._last)
 
     def check(self):
         """允许模型申请更新现场，不把查询当成任何业务写入。"""
@@ -175,6 +200,7 @@ class Collaboration:
                 self._candidate = (_focus_key(plan.snapshot, plan.action["id"])
                                    if "id" in plan.action and not plan.object_action else None)
                 self._last = Receipt(plan.action_id, plan.action["type"])
+                self.book.prepare(plan, self._last)
                 self._expected = target
 
     def submitted(self, action_id):
@@ -183,6 +209,7 @@ class Collaboration:
             if self._last and self._last.action_id == action_id and not self._last.exited:
                 self._focus = self._candidate
                 self._last = Receipt(action_id, self._last.kind, "可能已发出")
+                self.book.record(self._last)
                 if self._expected:
                     self._retired.add(self._expected[0])
 
@@ -191,6 +218,7 @@ class Collaboration:
         with self.lock:
             if self._last and self._last.action_id == result.action_id and not self._last.exited:
                 self._last = Receipt(result.action_id, self._last.kind, result.submission, result.effect, True)
+                self.book.record(self._last)
                 self._after = monotonic()
 
     def note(self, text):
@@ -213,6 +241,7 @@ class Collaboration:
             last, note, count = self._last, self._message, self._checks
             yielded = self._yielded.copy()
             focus = self._focus
+            memory = self.book.view()
         activity = snap.activity
         known = activity is not None and activity.known
         info = {
@@ -224,6 +253,8 @@ class Collaboration:
                                  if known and node.focused and i in activity.controls],
             "复查次数": count,
         }
+        if memory:
+            info["任务记录"] = memory
         if focus and known and not any(h == focus[0] for h, _ in activity.occupied):
             try:
                 hits = [i for i in range(1, len(snap.controls) + 1) if _focus_key(snap, i) == focus]

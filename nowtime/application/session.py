@@ -216,12 +216,13 @@ class Session:
     def begin(self, text):
         self.silence()
         self.review = None
-        self.collaboration.begin(text)
+        self.collaboration.begin(text if self.options.autonomous else "")
         self.last_user = text
         self.interrupted = False
 
     def pause(self, completed, uncertain=False, candidate=None, partial=""):
         self.silence()
+        self.collaboration.checkpoint("已中断，撤销旧计划，先核对已发出动作")
         if self.last_user and not self.interrupted:
             self.remember("user", self.last_user)
             note = "上一轮已被用户中断。撤销尚未执行的计划，按最新要求调整。"
@@ -242,6 +243,7 @@ class Session:
             self.after = monotonic()
 
     def complete(self, result, steps=()):
+        self.collaboration.checkpoint("本轮结束，完成情况以步骤回读为准")
         if self.last_user:
             self.remember("user", self.last_user)
             done = (" 已执行：" + " / ".join(steps[-4:])[-350:]) if steps else ""
