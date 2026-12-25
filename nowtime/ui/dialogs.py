@@ -1,21 +1,26 @@
 from collections import Counter
 from dataclasses import replace
+from html import escape
 from pathlib import Path
 
 import win32gui
 import win32process
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QFormLayout,
     QLineEdit,
     QListView,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
     QTabWidget,
     QWidget,
 )
@@ -31,6 +36,7 @@ from nowtime.core.profiles import Provider, ProviderError
 from nowtime.adapters.settings import DEFAULT_MODEL
 from nowtime.application.ports.settings import validate_character
 from nowtime.ui.style import box, btn, icon, label
+from nowtime.ui.glass import Glass
 from nowtime.core.actions import Target
 
 
@@ -40,6 +46,7 @@ class Choice(QComboBox):
         self.chevron = icon("down")
         self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet("QComboBox::down-arrow {image:none;}")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -47,12 +54,80 @@ class Choice(QComboBox):
             self.chevron.paint(p, self.width() - 25, (self.height() - 16) // 2, 16, 16)
 
 
+class Switch(QCheckBox):
+    """保留 Qt 原生开关语义和键盘焦点，用位置与颜色同时表示状态。"""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        """复用当前字体和 DPI 下的指示器布局，只绘制开关自身。"""
+        super().paintEvent(event)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        bounds = self.style().subElementRect(QStyle.SE_CheckBoxIndicator, option, self)
+        rect = QRectF(bounds)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            p.setOpacity(1.0 if self.isEnabled() else 0.56)
+            p.setBrush(QColor("#5268D6" if self.isChecked() else "#8698B9"))
+            p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+            knob = rect.height() - 4
+            x = rect.right() - knob - 2 if self.isChecked() else rect.left() + 2
+            p.setBrush(QColor("white"))
+            p.drawEllipse(QRectF(x, rect.top() + 2, knob, knob))
+
+
+class ReplyButton(QPushButton):
+    """同一时刻只选一种回复方式，按下已选的按钮不会清空选择。"""
+
+    def __init__(self, text, glyph):
+        super().__init__(text)
+        self.setObjectName("reply")
+        self.setCheckable(True)
+        self.setAutoDefault(False)
+        self.setIcon(icon(glyph, "#3C5290"))
+        self.setCursor(Qt.PointingHandCursor)
+
+    def nextCheckState(self):
+        """只处理用户选择，允许控制器在切换时同步对侧按钮。"""
+        self.setChecked(True)
+
+
+class Disclosure(QWidget):
+    """次要配置就地展开。折叠只改变可见性，不更改选择。"""
+
+    def __init__(self, dialog, title):
+        super().__init__()
+        self.dialog = dialog
+        layout = box(self, True, 4)
+        self.toggle = btn(title, "right", " " + title, "disclosure", check=True)
+        layout.addWidget(self.toggle)
+        self.body = QWidget()
+        self.items = box(self.body, True, 8, (6, 2, 2, 4))
+        self.body.hide()
+        layout.addWidget(self.body)
+        self.toggle.toggled.connect(self.expand)
+
+    def expand(self, opened):
+        """保持标题与底部按钮可达，折叠时不占用正文高度。"""
+        self.toggle.setIcon(icon("down" if opened else "right", "#405699"))
+        self.body.setVisible(opened)
+        self.dialog.adjustSize()
+
+
 class Dialog(QDialog):
     def __init__(self, panel, title):
-        super().__init__(panel, Qt.Dialog | Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint)
+        super().__init__(panel, Qt.Dialog | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("NowTime  ·  " + title)
-        self.setFixedWidth(min(504, self.screen().availableGeometry().width() - 24))
-        self.shell = box(self, True, 12, (20, 16, 20, 16))
+        self.setFixedWidth(min(526, self.screen().availableGeometry().width() - 8))
+        outer = box(self, True, 0, (16, 16, 16, 16))
+        self.surface = Glass("dialog")
+        outer.addWidget(self.surface)
+        self.shell = box(self.surface, True, 14, (22, 19, 22, 19))
         heading = box(gap=10)
         logo = label("")
         logo.setPixmap(
@@ -60,8 +135,8 @@ class Dialog(QDialog):
                 {
                     "单次操作": "pointer",
                     "实时协作": "live",
-                    "实时双工": "orbit",
-                    "原生音视频": "native",
+                    "语音对话": "deep",
+                    "音视频通话": "native",
                 }.get(title, "sliders"),
                 "#4656C6",
             ).pixmap(22, 22)
@@ -69,20 +144,34 @@ class Dialog(QDialog):
         heading.addWidget(logo)
         heading.addWidget(label(title, "title"))
         heading.addStretch()
+        self.dismiss = btn("关闭", "close", kind="header")
+        self.dismiss.clicked.connect(self.reject)
+        heading.addWidget(self.dismiss)
         self.shell.addLayout(heading)
         self.scroll = QScrollArea()
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidgetResizable(True)
         self.content = QWidget()
         self.content.setObjectName("history")
-        self.main = box(self.content, True, 9, (0, 1, 10, 1))
+        self.main = box(self.content, True, 10, (0, 1, 7, 1))
         self.main.setAlignment(Qt.AlignTop)
         self.scroll.setWidget(self.content)
         self.shell.addWidget(self.scroll, 1)
         self.info = label("", "warning", True)
         self.info.hide()
 
-    def footer(self, text):
+    def mousePressEvent(self, event):
+        """无系统标题栏时仍能从标题区域拖动，按钮和滚动区自行处理事件。"""
+        if event.button() == Qt.LeftButton and 16 <= event.position().y() <= 72:
+            self.windowHandle().startSystemMove()
+            return
+        super().mousePressEvent(event)
+
+    def footer(self, text, consent=None):
+        """授权范围和发送对象随确认按钮固定显示，正文独立滚动。"""
+        self.consent = consent
+        if consent is not None:
+            self.shell.addWidget(consent)
         self.shell.addWidget(self.info)
         row = box()
         row.addStretch()
@@ -102,17 +191,22 @@ class Dialog(QDialog):
     def adjustSize(self):
         # Keep the primary and cancel actions reachable on short or scaled displays.
         self.ensurePolished()
+        available = self.width() - 32 - 44
         self.main.invalidate()
-        body = self.main.heightForWidth(self.width() - 48)
+        body = self.main.heightForWidth(available - 6)
         if body < 0:
             body = self.main.sizeHint().height()
         self.content.setMinimumHeight(body)
-        extra = (
-            0
-            if self.info.isHidden()
-            else max(self.info.sizeHint().height(), self.info.heightForWidth(self.width() - 40)) + 12
-        )
-        height = min(body + 122 + extra, self.screen().availableGeometry().height() - 64)
+        extra = 0
+        for line in (self.consent, self.info):
+            if line is not None and not line.isHidden():
+                required = max(line.fontMetrics().height(), line.heightForWidth(available))
+                line.setFixedHeight(required)
+                extra += required + self.shell.spacing()
+        # 将可滚动内容以外的高度按当前字体重新计算，避免遮住底部确认键。
+        fixed = (32 + 38 + self.shell.itemAt(0).sizeHint().height()
+                 + self.shell.itemAt(self.shell.count() - 1).sizeHint().height() + self.shell.spacing() * 2)
+        height = min(body + fixed + extra + 2, self.screen().availableGeometry().height() - 12)
         self.setFixedHeight(max(220, height))
         if self.isVisible():
             area = self.screen().availableGeometry()
@@ -137,11 +231,8 @@ class Preferences(Dialog):
         super().__init__(panel, title)
         self.cfg = replace(cfg, profiles=cfg.profiles.copy())
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("""
-        QTabWidget::pane {border:none;}
-        QTabBar::tab {padding:8px 14px; border-bottom:2px solid #DDE2F0; color:#59667E;}
-        QTabBar::tab:selected {color:#202944; border-bottom:2px solid #4556CC;}
-        """)
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setDrawBase(False)
         self.main.addWidget(self.tabs)
         page = QWidget()
         models = box(page, True, 12, (0, 12, 0, 0))
@@ -150,7 +241,8 @@ class Preferences(Dialog):
         self.choose = Choice()
         self.choose.addItems([p.name for p in cfg.profiles])
         self.choose.setCurrentIndex(cfg.active)
-        self.choose.setMinimumWidth(185)
+        self.choose.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.choose.setAccessibleName("当前模型服务")
         self.choose.currentIndexChanged.connect(self.populate)
         row.addWidget(self.choose, 1)
         new = btn("添加服务", "plus", " 新增", "flat")
@@ -160,6 +252,11 @@ class Preferences(Dialog):
         self.remove.clicked.connect(self.delete)
         row.addWidget(self.remove)
         models.addLayout(row)
+        self.service = label("", "sub", True)
+        self.service.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        models.addWidget(self.service)
+        self.connection = Disclosure(self, "编辑连接信息")
+        models.addWidget(self.connection)
         form = QFormLayout()
         form.setVerticalSpacing(10)
         self.fields = []
@@ -170,20 +267,23 @@ class Preferences(Dialog):
             self.fields.append(field)
             form.addRow(title, field)
         self.fields[-1].setPlaceholderText("只填变量名，本地免密可留空")
-        models.addLayout(form)
-        self.vision = QCheckBox("模型支持图片输入")
+        self.connection.items.addLayout(form)
+        self.vision = Switch("模型支持图片输入")
         self.vision.toggled.connect(self.changed)
-        models.addWidget(self.vision)
-        models.addWidget(
+        self.connection.items.addWidget(self.vision)
+        self.connection.items.addWidget(
             label(
-                "支持兼容 OpenAI Chat Completions 的服务。密钥从环境变量读取。图片共享需在选择窗口时单独开启。",
+                "支持兼容 OpenAI Chat Completions 的服务。只填写环境变量名，请勿粘贴密钥。",
                 "sub",
                 True,
             )
         )
         self.check = btn("发送一句问候检查连接", text="测试连接", kind="flat")
         self.check.clicked.connect(self.check_now)
-        models.addWidget(self.check)
+        test = box(gap=12)
+        test.addWidget(self.check)
+        test.addWidget(label("测试时只会发送一句问候。", "small", True), 1)
+        models.addLayout(test)
         models.addStretch()
         general = QWidget()
         self.tabs.addTab(general, "角色与语音")
@@ -206,12 +306,12 @@ class Preferences(Dialog):
             label("只打开可信的本地 Cubism 角色包，保留同目录下的模型、贴图和动作文件。", "sub", True)
         )
         prefs.addSpacing(12)
-        self.headphones = QCheckBox("使用耳机 · 跳过扬声器回声处理")
+        self.headphones = Switch("使用耳机 · 跳过扬声器回声处理")
         self.headphones.setChecked(cfg.headphones)
         prefs.addWidget(self.headphones)
         prefs.addWidget(
             label(
-                "开启麦克风后，朗读期间仍在听。外放时启用回声处理，使用耳机可勾选上方选项。普通协作只发送语音转写。原生音视频会持续发送声音及所选画面。",
+                "朗读时也可以插话。外放时请保留回声处理。实时协作使用语音转写，音视频通话会持续发送声音及所选画面。",
                 "sub",
                 True,
             )
@@ -221,6 +321,19 @@ class Preferences(Dialog):
             self.component_page(PATHS)
         self.populate(cfg.active)
         self.footer("保存并使用")
+        self.tabs.currentChanged.connect(lambda _: self.adjustSize())
+
+    def adjustSize(self):
+        """偏好窗口只为当前标签的可见表单分配高度。"""
+        page = self.tabs.currentWidget()
+        if page:
+            self.ensurePolished()
+            form = page.layout()
+            form.invalidate()
+            body = form.heightForWidth(self.width() - 92)
+            self.tabs.setFixedHeight(self.tabs.tabBar().sizeHint().height() + 6 +
+                                     (body if body >= 0 else form.sizeHint().height()))
+        super().adjustSize()
 
     def component_page(self, locations):
         """按同一安装组合列出选择和文件状态，展开详情时不启动模型。"""
@@ -260,12 +373,17 @@ class Preferences(Dialog):
         for field, value in zip(self.fields, [p.name, p.base_url, p.model, p.key_env], strict=True):
             field.setText(value)
         self.vision.setChecked(p.vision)
-        self.remove.setEnabled(i >= 3)
+        self.remove.setVisible(i >= 3)
         self.changed()
 
     def changed(self):
         self.info.hide()
         self.check.setEnabled(True)
+        model = self.fields[2].text().strip() or "还未填写模型 ID"
+        scope = "可接收文字和图片" if self.vision.isChecked() else "只接收文字"
+        self.service.setText(f"{model}  ·  {scope}\n{self.fields[1].text().strip()}")
+        if hasattr(self, "ok"):
+            self.adjustSize()
 
     def selected(self):
         p = Provider(*(f.text().strip() for f in self.fields), self.vision.isChecked())
@@ -279,6 +397,7 @@ class Preferences(Dialog):
         self.cfg.profiles.append(Provider("自定义", "", "", ""))
         self.choose.addItem("自定义")
         self.choose.setCurrentIndex(self.choose.count() - 1)
+        self.connection.toggle.setChecked(True)
         self.fields[0].setFocus()
         self.fields[0].selectAll()
 
@@ -293,6 +412,7 @@ class Preferences(Dialog):
         try:
             p = self.selected()
         except ProviderError as e:
+            self.connection.toggle.setChecked(True)
             self.note(str(e))
             return
         self.check.setEnabled(False)
@@ -310,6 +430,8 @@ class Preferences(Dialog):
             p = self.selected()
             validate_character(Path(self.file.text()) if self.file.text() else DEFAULT_MODEL)
         except ProviderError as e:
+            self.tabs.setCurrentIndex(0)
+            self.connection.toggle.setChecked(True)
             self.note(str(e))
             return
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -415,18 +537,13 @@ class PickWindow(SourceDialog):
         self.main.addWidget(label("选择要操作的范围", "option"))
         self.selector()
         self.windows = self.source
-        self.vision = QCheckBox("同时发送截图，识别图标和布局")
+        self.vision = Switch("共享截图，帮助识别图标和布局")
         self.main.addWidget(self.vision)
         self.notice = label("", "sub", True)
         self.main.addWidget(self.notice)
-        self.main.addWidget(
-            label(
-                f"发送任务后，所选范围的标题、控件文字及启用的画面将发给 {provider.name}（{provider.base_url}）。每一步都由你确认，最多 6 步，按 Esc 停止。",
-                "hint",
-                True,
-            )
-        )
-        self.footer("选择并继续")
+        self.footer("选择并继续", label(
+            f"接收方　{provider.name}  ·  {provider.base_url}\n"
+            "发送任务后才共享标题、控件文字和已开启的截图。逐步确认，最多 6 步。按 Esc 停止。", "hint", True))
         self.windows.currentIndexChanged.connect(self.changed)
         self.populate()
 
@@ -441,9 +558,9 @@ class PickWindow(SourceDialog):
         self.vision.setEnabled(self.provider.vision and not screen)
         self.vision.setChecked(screen)
         self.notice.setText(
-            "整屏可能包含通知和私人内容。只能操作可见的应用区域。"
+            "整屏可能包含通知和私人内容。确认后使用你的鼠标和键盘。"
             if screen
-            else ("执行时会使用鼠标和键盘。" if self.provider.vision else "当前模型仅接收控件文字。")
+            else ("确认后使用你的鼠标和键盘。" if self.provider.vision else "仅共享控件文字，确认后使用你的鼠标和键盘。")
         )
         self.ok.setEnabled(bool(item))
         self.adjustSize()
@@ -465,8 +582,10 @@ class SharedPicker(SourceDialog):
 
     def scope(self):
         self.selector()
+        self.browser = Disclosure(self, "打开独立协作浏览器")
+        self.main.addWidget(self.browser)
         row = box()
-        self.web_hint = label("独立协作浏览器 · 支持后台点击和填写", "small", True)
+        self.web_hint = label("支持后台点击和填写，不使用个人浏览器。", "small", True)
         row.addWidget(self.web_hint, 1)
         self.web_buttons = []
         for name, channel in [("Chrome", "chrome"), ("Edge", "msedge")]:
@@ -474,24 +593,24 @@ class SharedPicker(SourceDialog):
             button.clicked.connect(lambda _, key=channel: self.open_browser(key))
             self.web_buttons.append(button)
             row.addWidget(button)
-        self.main.addLayout(row)
+        self.browser.items.addLayout(row)
         self.web_timer = QTimer(self)
         self.web_timer.setInterval(125)
         self.web_timer.timeout.connect(self.browser_ready)
-        self.follow = QCheckBox("跟随所选窗口的弹窗和新开的子进程窗口")
+        self.follow = Switch("同时共享它的弹窗和新开的子窗口")
         self.follow.setToolTip("关闭弹窗后回到原窗口。切换时会共享新窗口的内容。")
         self.main.addWidget(self.follow)
         self.mode = Choice()
-        self.mode.setAccessibleName("连续处理")
+        self.mode.setAccessibleName("允许乌娜做什么")
         self.mode.addItems(
             [
-                "只观察和对话",
-                "逐步确认   ·   每一步由我批准",
-                "连续导航   ·   其他操作仍需批准",
-                "自主操作   ·   后台连续执行，无需批准",
+                "只读   ·   观察和回答问题",
+                "逐步确认   ·   每一步都先问我",
+                "连续导航   ·   自动浏览，其他操作先问我",
+                "自主操作   ·   后台执行，无需逐步确认",
             ]
         )
-        self.mode_label = label("连续处理", "option")
+        self.mode_label = label("允许乌娜做什么", "option")
         self.main.addWidget(self.mode_label)
         self.main.addWidget(self.mode)
         self.peers = [Sources(), Sources()]
@@ -601,7 +720,7 @@ class SharedPicker(SourceDialog):
             "只会回答问题和提醒你，不点击或输入。",
             "执行前先预览，确认后使用你的鼠标和键盘。",
             "自动滚动或切换视图，普通点击和输入会先询问。执行时会使用鼠标。",
-            "虚拟鼠标不占用真实鼠标。可打开或移动文件，每轮最多 12 步。按 Esc 结束。",
+            "不占用鼠标。可打开或移动文件，每轮最多 12 步。",
         )[mode]
         if src and self.peers[0].currentData():
             rule = f"已选 {2 + bool(self.peers[1].currentData())} 个窗口，可跨应用操作。" + rule
@@ -614,7 +733,7 @@ class SharedPicker(SourceDialog):
                     and not web_session.find(item[0])
                 ):
                     rule = (
-                        "普通浏览器可能抢走焦点。请先用上方 Chrome 或 Edge 打开独立协作窗口，再选择它。"
+                        "普通浏览器可能抢走焦点。请展开“打开独立协作浏览器”，用 Chrome 或 Edge 新建窗口后再选择。"
                     )
                     break
         if src and src[3]:
@@ -634,12 +753,12 @@ class LivePicker(SharedPicker):
         self.scope()
         self.rule = label("", "sub", True)
         self.main.addWidget(self.rule)
-        self.images = QCheckBox("共享画面 · 同时识别图标和布局")
-        self.voice = QCheckBox(
+        self.images = Switch("共享画面，帮助识别图标和布局")
+        self.voice = Switch(
             "开启双向语音 · 说话可随时打断" if cfg.read_aloud else "开启麦克风 · 点扬声器可恢复朗读"
         )
         self.voice.setChecked(panel.mic.isChecked())
-        self.alerts = QCheckBox("主动提醒 · 画面变化时交给模型判断")
+        self.alerts = Switch("画面变化时主动提醒我")
         for cb in (self.images, self.voice, self.alerts):
             self.main.addWidget(cb)
         self.topic = QLineEdit()
@@ -647,13 +766,12 @@ class LivePicker(SharedPicker):
         self.topic.setMaxLength(180)
         self.main.addWidget(self.topic)
         self.notice = label("", "hint", True)
-        self.main.addWidget(self.notice)
         self.source.currentIndexChanged.connect(self.source_changed)
         self.mode.currentIndexChanged.connect(self.update_info)
         self.alerts.toggled.connect(self.update_info)
         self.images.toggled.connect(self.update_info)
         self.voice.toggled.connect(self.update_info)
-        self.footer("开始协作")
+        self.footer("开始协作", self.notice)
         self.populate()
 
     def source_changed(self):
@@ -684,9 +802,9 @@ class LivePicker(SharedPicker):
             if self.alerts.isChecked()
             else "仅在提问或执行任务时发送。"
         )
-        self.notice.setText(
-            f"开启后在本机持续观察。{data}、问题和语音转写将发给 {provider.name}（{provider.base_url}）。{when}按 Esc 结束共享与拾音。"
-        )
+        voice = "和语音转写" if self.voice.isChecked() else ""
+        self.notice.setText(f"接收方　{provider.name}  ·  {provider.base_url}\n"
+                            f"共享{data}、问题{voice}。{when}按 Esc 结束。")
         self.adjustSize()
 
     def accept(self):
@@ -710,56 +828,66 @@ class DeepPicker(SharedPicker):
     show_monitors = True
 
     def __init__(self, panel, cfg):
-        super().__init__(panel, "实时双工")
+        super().__init__(panel, "语音对话")
         self.result_options = None
-        self.text_reply = QCheckBox("文字回复 · 只收音，不启动扬声器")
+        self.main.addWidget(label("回复方式", "option"))
+        replies = QFrame(objectName="segments")
+        segment = box(replies, gap=3, margins=(4, 4, 4, 4))
+        self.text_reply = ReplyButton(" 文字回复", "message")
+        self.spoken_reply = ReplyButton(" 语音回复", "deep")
+        for option in (self.text_reply, self.spoken_reply):
+            segment.addWidget(option, 1)
+        self.text_reply.toggled.connect(lambda on: self.spoken_reply.setChecked(not on))
+        self.spoken_reply.toggled.connect(lambda on: self.text_reply.setChecked(not on))
         self.text_reply.setChecked(True)
-        self.main.addWidget(self.text_reply)
+        self.main.addWidget(replies)
         self.models = Choice()
         self.models.setAccessibleName("文字回复服务")
+        names = Counter(p.name for p in cfg.profiles)
         for provider in cfg.profiles:
-            self.models.addItem(f"{provider.name}  ·  {provider.model}", provider)
+            title = provider.name if names[provider.name] == 1 else f"{provider.name}  ·  {provider.model}"
+            self.models.addItem(title, provider)
         if LOCAL_VISION not in cfg.profiles:
             self.models.addItem("本机 Qwen3-VL · 独立 GPU 会话", LOCAL_VISION)
-        self.models.addItem("仅本机 · 听写和控件指令，无模型请求", None)
+        self.models.addItem("仅本机 · 听写与控件指令", None)
         self.models.setCurrentIndex(cfg.active)
         self.main.addWidget(self.models)
         self.voices = Choice()
         self.voices.addItem("海星   ·   女声", "stella")
         self.voices.addItem("暗潮   ·   男声", "tide")
         self.main.addWidget(self.voices)
-        self.main.addWidget(label("共享范围   ·   可选", "option"))
+        self.main.addWidget(label("共享范围", "option"))
         self.scope()
         self.rule = label("", "sub", True)
         self.main.addWidget(self.rule)
-        self.text_only = QCheckBox("只共享窗口控件文字，不发送截图")
+        self.text_only = Switch("只共享窗口控件文字，不发送截图")
         self.main.addWidget(self.text_only)
         self.text_only.toggled.connect(self.update_info)
-        self.ocr = QCheckBox("本机 GPU 识字 · 只用于预览和定位")
+        self.ocr = Switch("本机 GPU 识字 · 只用于预览和定位")
         self.ocr.setEnabled(gpu_ocr.available())
         if not self.ocr.isEnabled():
-            self.ocr.setText("本机 GPU 识字 · 需先运行 install_ocr.ps1")
-        self.main.addWidget(self.ocr)
+            self.ocr.setText("本机识字 · 尚未安装")
+            self.ocr.setToolTip("可选组件，安装方法见项目说明中的本机识字。")
         self.ocr.toggled.connect(self.update_info)
-        self.adaptive = QCheckBox("智能插话 · 简短附和时继续讲，改口时停下")
+        self.adaptive = Switch("智能插话 · 简短附和时继续讲，改口时停下")
         self.adaptive.setChecked(True)
-        self.main.addWidget(self.adaptive)
-        self.early = QCheckBox("停顿时提前分析 · 可能增加请求")
+        self.early = Switch("停顿时提前分析 · 可能增加请求")
         self.early.setChecked(False)
-        self.main.addWidget(self.early)
-        self.fast = QCheckBox("提前合成语音 · 仅限只读，可能增加费用")
+        self.fast = Switch("提前合成语音 · 仅限只读，可能增加费用")
         self.fast.setChecked(True)
-        self.main.addWidget(self.fast)
-        self.alerts = QCheckBox("主动跟进画面变化 · 最多每 5 秒一次")
+        self.alerts = Switch("主动跟进画面变化 · 最多每 5 秒一次")
         self.main.addWidget(self.alerts)
         self.topic = QLineEdit()
         self.topic.setMaxLength(180)
         self.topic.setPlaceholderText("例如，出现报错就提醒我（可选）")
         self.main.addWidget(self.topic)
+        self.advanced = Disclosure(self, "更多对话选项")
+        for item in (self.ocr, self.adaptive, self.early, self.fast):
+            self.advanced.items.addWidget(item)
+        self.main.addWidget(self.advanced)
         self.notice = label("", "hint", True)
-        self.main.addWidget(self.notice)
         self.audible = cfg.read_aloud
-        self.footer("开始双工")
+        self.footer("开始对话", self.notice)
         self.source.currentIndexChanged.connect(self.source_changed)
         self.mode.currentIndexChanged.connect(self.update_info)
         self.alerts.toggled.connect(self.update_info)
@@ -796,6 +924,7 @@ class DeepPicker(SharedPicker):
         writing = self.text_reply.isChecked()
         p = self.provider()
         self.models.setVisible(writing)
+        self.models.setToolTip(escape(p.model) if p else "不调用对话模型")
         self.voices.setVisible(not writing)
         self.adaptive.setVisible(not writing)
         self.ocr.setVisible(bool(writing and src and not self.text_only.isChecked()))
@@ -806,10 +935,11 @@ class DeepPicker(SharedPicker):
         )
         self.ok.setEnabled(not (src and src[3] and p and not p.vision))
         self.rule.setText(
-            self.permission() if src else "说话时可以随时插话。选择窗口或屏幕后，还可以让桌宠动手。"
+            self.permission() if src else "可随时插话。需要一起看屏幕时，再选择窗口。"
         )
         self.topic.setVisible(self.alerts.isChecked())
         self.fast.setVisible(not writing and self.early.isChecked() and self.mode.currentIndex() == 0)
+        self.advanced.setVisible(any(not w.isHidden() for w in (self.ocr, self.adaptive, self.early, self.fast)))
         content = "转写文字"
         if can_prefetch and self.early.isChecked():
             content += "（含暂定转写）"
@@ -829,14 +959,16 @@ class DeepPicker(SharedPicker):
                 note += "仅可操作已核验的复选框。"
             note += "按 Esc 结束。"
         elif writing:
-            note = f"声音留在本机。{content}按需发给 {p.name}（{p.base_url}）。"
+            note = f"接收方　{p.name}  ·  {p.base_url}\n声音留在本机，按需发送{content}。"
             if p == LOCAL_VISION:
                 note += "小模型只回答问题，操作仅支持本机已核验的复选框。"
             if self.early.isChecked() and not self.mode.currentIndex():
                 note += "预览会随改口撤回。"
             note += "按 Esc 结束。"
         else:
-            note = f"麦克风声音在本机处理。{content}会发给 DeepSeek，回复由其合成语音。按调用量计费。关麦或按 Esc 结束。"
+            note = f"接收方　DeepSeek  ·  按调用量计费\n声音留在本机，发送{content}，由服务合成语音。关麦或按 Esc 结束。"
+            if self.early.isChecked():
+                note += "已开启提前分析" + ("和提前合成" if not self.mode.currentIndex() and self.fast.isChecked() else "") + "，可能增加费用。"
             if not self.audible:
                 note += "当前已静音，点扬声器开启语音。"
         self.notice.setText(note)
@@ -885,16 +1017,18 @@ class NativePicker(SharedPicker):
     show_monitors = True
 
     def __init__(self, panel, cfg):
-        super().__init__(panel, "原生音视频")
+        super().__init__(panel, "音视频通话")
         self.result_options = None
         self.read_aloud = cfg.read_aloud
-        self.main.addWidget(label("实时模型   ·   与普通聊天独立切换", "sub"))
+        self.main.addWidget(label("通话服务", "option"))
         self.engine = Choice()
         self.engine.addItems([e.name for e in ENGINES])
         self.engine.setCurrentIndex(cfg.native_engine)
         self.main.addWidget(self.engine)
         self.detail = label("", "sub", True)
         self.main.addWidget(self.detail)
+        self.access_options = Disclosure(self, "连接与临时凭证")
+        self.main.addWidget(self.access_options)
         credentials = box()
         self.secret = QLineEdit()
         self.secret.setEchoMode(QLineEdit.Password)
@@ -907,21 +1041,20 @@ class NativePicker(SharedPicker):
         for item in (self.secret, self.workspace):
             item.textEdited.connect(self.edited_credentials)
             credentials.addWidget(item, 2 if item is self.secret else 1)
-        self.main.addLayout(credentials)
+        self.access_options.items.addLayout(credentials)
         row = box()
         self.keys = label("", "small", True)
         row.addWidget(self.keys, 1)
         self.check = btn("仅握手，不发送声音和画面", text="检查连接", kind="flat")
         self.check.clicked.connect(self.probe)
         row.addWidget(self.check)
-        self.main.addLayout(row)
+        self.access_options.items.addLayout(row)
         self.main.addWidget(label("共享范围", "option"))
         self.scope()
         self.rules = label("", "sub", True)
         self.main.addWidget(self.rules)
         self.notice = label("", "hint", True)
-        self.main.addWidget(self.notice)
-        self.footer("连接并共享")
+        self.footer("连接并共享", self.notice)
         self.source.currentIndexChanged.connect(self.source_changed)
         self.mode.currentIndexChanged.connect(self.update_info)
         self.engine.currentIndexChanged.connect(self.changed)
@@ -964,17 +1097,21 @@ class NativePicker(SharedPicker):
             spec = "流式音视频与原声回复，支持语音打断和打字改口。密钥需匹配地域。"
         else:
             spec = "支持中文、语音打断和打字改口。采用轮流发言。"
-        self.detail.setText(engine.model + "\n" + spec)
+        self.detail.setText(spec)
+        self.engine.setToolTip(engine.model)
         try:
             engine.connection()
             status = "已读取本机凭证 · 未连接"
+            ready = True
         except LiveError:
+            ready = False
             status = (
                 engine.key
                 + ("\nDASHSCOPE_WORKSPACE_ID" if engine.workspace else "")
                 + "\n未配置 · 可在上方临时填写，不保存"
             )
         self.keys.setText(status)
+        self.access_options.toggle.setChecked(not ready)
         self.update_info()
 
     def update_info(self):

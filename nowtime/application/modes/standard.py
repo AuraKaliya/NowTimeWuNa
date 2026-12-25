@@ -116,9 +116,8 @@ class LiveLink:
         if frame and not s.options.native:
             if not s.source.vision:
                 mode += " · 文字"
-            c.panel.show_frame(frame, mode, s.sent, s.alerts)
-            if s.options.autonomous and s.collaboration.status():
-                c.panel.scope_text.setText(s.collaboration.status().split("。")[0][:26])
+            c.panel.show_frame(frame, mode, s.sent, s.alerts,
+                               collaboration=s.collaboration if s.options.autonomous else None)
         if s.deferred is not None and s.feed.latest(max_age=1.5):
             token, proposal, automatic = s.deferred
             if token != c.generation or c.pending is not proposal or c.stop.is_set():

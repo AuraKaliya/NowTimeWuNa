@@ -2,7 +2,7 @@ import base64
 from html import escape
 from weakref import ref
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QActionGroup,
     QColor,
@@ -13,12 +13,10 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
-    QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QApplication,
+    QBoxLayout,
     QFrame,
-    QGraphicsDropShadowEffect,
     QLabel,
     QMenu,
     QPlainTextEdit,
@@ -34,6 +32,25 @@ from nowtime.ui.pointer_overlay import Overlay
 from nowtime.adapters.settings import DEFAULT_MODEL
 from nowtime.paths import ROOT
 from nowtime.ui.style import box, btn, icon, label
+from nowtime.ui.glass import Glass
+
+
+def review_text(plan):
+    """仅在目标名称唯一时省略编号和像素位置，保留输入原文与完整动作歧义信息。"""
+    action = plan.action
+    if action.get("type") not in ("click", "type") or "id" not in action:
+        return plan.summary
+    snap = plan.snapshot
+    node = snap.controls[action["id"] - 1]
+    if not node.name or sum(n.name == node.name for n in snap.controls) != 1:
+        return plan.summary
+    header = f"窗口「{snap.title}」\n"
+    control = f"{node.kind}「{node.name}」"
+    if action["type"] == "type":
+        return f"{header}在{control}中输入\n{action['text']}"
+    if node.role == 50002 and type(node.checked) is bool:
+        return header + ("取消勾选" if node.checked else "勾选") + f"「{node.name}」"
+    return f"{header}点击{control}"
 
 
 def action_preview(plan, height, ratio):
@@ -98,24 +115,42 @@ class Greeting(QFrame):
         self._capture = QTimer(self)
         self._capture.setSingleShot(True)
         self._capture.timeout.connect(self._read_portrait)
-        layout = box(self, True, 3, (18, 16, 0, 17))
+        layout = box(self, True, 0, (10, 6, 0, 6))
+        layout.addStretch(2)
         self.title = label("", "hero")
         self.title.ensurePolished()
-        self.rename(name)
         layout.addWidget(self.title)
-        self.subtitle = label("边聊边看屏幕，随时可以插话", "light")
+        layout.addSpacing(5)
+        self.subtitle = label("今天想一起做点什么？", "light")
         layout.addWidget(self.subtitle)
-        layout.addStretch()
-        self.call = btn("本机听写、文字回复，支持切换到 DeepSeek 语音", "deep", " 实时双工", "deep")
-        self.call.setIcon(icon("deep", "#382F51"))
-        self.call.setFixedHeight(37)
+        layout.addSpacing(20)
+        self.before_call = layout.itemAt(layout.count() - 1)
+        self.call = btn("语音对话 · 选择文字或语音回复", "deep", " 语音对话", "deep")
+        self.call.setIcon(icon("deep", "#FFFFFF"))
+        self.call.setIconSize(QSize(21, 21))
+        self.call.setFixedHeight(42)
         layout.addWidget(self.call, 0, Qt.AlignLeft)
+        layout.addStretch(3)
+        self.rename(name)
 
     def rename(self, name):
-        short = self.title.fontMetrics().elidedText("你好，我是" + name, Qt.ElideRight, 195)
-        self.title.setText(short)
+        """角色名过长时保留完整悬停说明，给右侧的角色留出位置。"""
+        self.name = name
+        self.arrange(self.height(), self.width())
         self.title.setToolTip(escape(name))
         self.schedule()
+
+    def arrange(self, height, width):
+        """高度不足时将问候与语音入口放到同一行，长角色名按实际余量省略。"""
+        inline = height < 100
+        self.title.setProperty("compact", inline or width < 355)
+        self.title.style().unpolish(self.title)
+        self.title.style().polish(self.title)
+        limit = max(94, width - 163) if inline else int(width * 0.55)
+        self.title.setText(self.title.fontMetrics().elidedText("你好，我是" + self.name, Qt.ElideRight, limit))
+        self.subtitle.setVisible(height >= 138)
+        self.before_call.changeSize(0, 5 if height < 118 else 20)
+        self.layout().setDirection(QBoxLayout.LeftToRight if inline else QBoxLayout.TopToBottom)
 
     def attach(self, pet):
         self._pet = ref(pet)
@@ -149,81 +184,58 @@ class Greeting(QFrame):
             # A queued read can arrive after the GL surface was released.
             return
 
-    @staticmethod
-    def _star(p, x, y, radius):
-        star = QPainterPath()
-        star.moveTo(x, y - radius)
-        for a, b in ((1, 0), (0, 1), (-1, 0), (0, -1)):
-            star.quadTo(x, y, x + a * radius, y + b * radius)
-        p.drawPath(star)
-
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        w, h = self.width(), self.height()
-        clip = QPainterPath()
-        clip.addRoundedRect(QRectF(self.rect()), 17, 17)
-        p.setClipPath(clip)
-        bg = QLinearGradient(0, 20, w, h)
-        bg.setColorAt(0, QColor("#263059"))
-        bg.setColorAt(0.52, QColor("#404878"))
-        bg.setColorAt(1, QColor("#8885C9"))
-        p.fillRect(self.rect(), bg)
-        center = QPointF(w - 76, 76)
-        glow = QRadialGradient(center, 114)
-        glow.setColorAt(0, QColor(255, 204, 139, 150))
-        glow.setColorAt(1, QColor(251, 198, 215, 0))
-        p.fillRect(self.rect(), glow)
-        p.save()
-        p.translate(center)
-        p.rotate(-29)
-        p.setPen(QPen(QColor(255, 227, 177, 112), 0.85))
-        for rx, ry in ((112, 40), (127, 98), (89, 89), (95, 95)):
-            p.drawEllipse(QPointF(), rx, ry)
-        p.restore()
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFDD94"))
-        for x, y, r in [
-            (145, 30, 6),
-            (171, 105, 3),
-            (144, 120, 2),
-            (19, 39, 3),
-            (25, 103, 5),
-            (115, 78, 2),
-            (39, 14, 2),
-        ]:
-            self._star(p, w - x, y, r)
-        if self._portrait.isNull():
-            self._star(p, w - 76, 76, 44)
-        else:
-            # Keep the entire silhouette of unfamiliar models. Wuna's upper
-            # body and sun halo have a known layout in the default viewport.
-            raw = self._portrait
-            size = 222 if self._model == DEFAULT_MODEL else h
-            width = size * raw.width() / raw.height()
-            p.drawPixmap(QRectF(center.x() - width / 2, 0, width, size), raw, QRectF(raw.rect()))
-        p.end()
+        """角色模型就绪后用透明立绘覆盖星球，保留自定义角色的完整轮廓。"""
+        if self._portrait.isNull() or self.height() < 100:
+            return
+        raw = self._portrait
+        h = self.height()
+        size = min(282, h * 1.55) if self._model == DEFAULT_MODEL else h
+        width = size * raw.width() / raw.height()
+        room = int(self.width() * 0.44)
+        if self._model != DEFAULT_MODEL and width > room:
+            size *= room / width
+            width = room
+        dpi = self.devicePixelRatioF()
+        layer = QPixmap(round(room * dpi), round(h * dpi))
+        layer.setDevicePixelRatio(dpi)
+        layer.fill(Qt.transparent)
+        with QPainter(layer) as p:
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(QRectF((room - width) / 2, 0, width, size), raw, QRectF(raw.rect()))
+            if size > h:
+                fade = QLinearGradient(0, h * 0.81, 0, h)
+                fade.setColorAt(0, Qt.white)
+                fade.setColorAt(1, Qt.transparent)
+                p.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+                p.fillRect(QRectF(0, 0, room, h), fade)
+        with QPainter(self) as p:
+            p.drawPixmap(self.width() - room, 0, layer)
 
 
 def shortcut(title, purpose, glyph, ink, paper):
+    """使用同一个按钮承载名称和用途，整行都可点击和键盘聚焦。"""
     action = btn(title + " · " + purpose, kind="tile")
-    action.setFixedHeight(55)
     action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-    row = box(action, False, 10, (9, 0, 9, 0))
+    row = box(action, False, 13, (11, 0, 12, 0))
     symbol = QLabel()
-    symbol.setFixedSize(35, 35)
+    symbol.setObjectName("symbol")
+    symbol.setFixedSize(40, 40)
     symbol.setAlignment(Qt.AlignCenter)
-    symbol.setStyleSheet(f"background:{paper};border-radius:11px;")
-    symbol.setPixmap(icon(glyph, ink).pixmap(21, 21))
+    symbol.setStyleSheet(
+        f"background:qlineargradient(x1:0,y1:0,x2:0.8,y2:1,stop:0 #FFFFFF,stop:1 {paper});"
+        "border:1px solid white; border-radius:14px;"
+    )
+    symbol.setPixmap(icon(glyph, ink).pixmap(23, 23))
     row.addWidget(symbol)
-    heading = box(vertical=True, gap=1)
+    heading = box(vertical=True, gap=3)
     heading.addStretch()
     heading.addWidget(label(title, "option"))
     heading.addWidget(label(purpose, "purpose"))
     heading.addStretch()
     row.addLayout(heading, 1)
     arrow = QLabel()
-    arrow.setPixmap(icon("right", "#8792AF").pixmap(16, 16))
+    arrow.setPixmap(icon("right", "#7687AA").pixmap(17, 17))
     row.addWidget(arrow)
     for item in action.findChildren(QLabel):
         item.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -299,13 +311,13 @@ class Bubble(QTextEdit):
         self.ensurePolished()
         fm = self.fontMetrics()
         width = min(
-            309, max(46, max((fm.horizontalAdvance(t) for t in text.splitlines()), default=0) + 34)
+            321, max(46, max((fm.horizontalAdvance(t) for t in text.splitlines()), default=0) + 34)
         )
         self.setFixedWidth(width)
         self.setPlainText(text)
         # Account for stylesheet padding even when the layout is still pending.
-        self.document().setTextWidth(width - 29)
-        self.setFixedHeight(int(self.document().size().height() + 23))
+        self.document().setTextWidth(width - 30)
+        self.setFixedHeight(int(self.document().size().height() + 25))
         self.verticalScrollBar().setValue(0)
 
 
@@ -321,6 +333,9 @@ class Entry(QPlainTextEdit):
 
 
 class Panel(QWidget):
+    WIDTH = 452
+    HOME_HEIGHT = 656
+    LIVE_HEIGHT = 694
     dismiss = Signal()
     submit = Signal(str)
     interrupt = Signal()
@@ -333,37 +348,32 @@ class Panel(QWidget):
         self.setWindowTitle("NowTime · 对话")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setFixedSize(424, min(572, self.screen_height()))
+        self.setFixedSize(self.panel_size(False))
         body = box(self, True, 0, (16, 16, 16, 16))
-        card = QFrame(objectName="card")
-        body.addWidget(card)
-        shadow = QGraphicsDropShadowEffect(card)
-        shadow.setBlurRadius(28)
-        shadow.setOffset(0, 4)
-        shadow.setColor(QColor(22, 36, 87, 58))
-        card.setGraphicsEffect(shadow)
-        main = self.content = box(card, True, 10, (15, 14, 15, 14))
-        header = box(gap=3)
+        self.card = Glass("home")
+        body.addWidget(self.card)
+        main = self.content = box(self.card, True, 14, (18, 16, 18, 18))
+        header = box(gap=7)
         logo = QLabel()
-        logo.setPixmap(QIcon(str(ROOT / "assets/sun.svg")).pixmap(39, 39))
+        logo.setPixmap(QIcon(str(ROOT / "assets/sun.svg")).pixmap(32, 32))
         header.addWidget(logo)
-        header.addSpacing(7)
-        heading = box(vertical=True, gap=0)
+        header.addSpacing(1)
         self.title = label("NowTime", "name")
-        self.status = label("", "status")
+        self.status = label("就绪", "status")
+        self._activity = "就绪"
         self.status.setMinimumWidth(0)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        heading.addWidget(self.title)
+        header.addWidget(self.title)
+        header.addSpacing(3)
         state = box(gap=5)
-        dot = QLabel(objectName="dot")
-        dot.setFixedSize(6, 6)
-        state.addWidget(dot)
+        self.dot = QLabel(objectName="dot")
+        self.dot.setFixedSize(6, 6)
+        state.addWidget(self.dot)
         state.addWidget(self.status, 1)
-        heading.addLayout(state)
-        header.addLayout(heading, 1)
-        self.fresh = btn("新对话，清空本次聊天", "clear")
-        self.settings = btn("模型与偏好", "sliders")
-        self.collapse = btn("收起对话", "minus")
+        header.addLayout(state, 1)
+        self.fresh = btn("新对话，清空本次聊天", "clear", kind="header")
+        self.settings = btn("模型与偏好", "sliders", kind="header")
+        self.collapse = btn("收起对话", "minus", kind="header")
         self.collapse.clicked.connect(self.dismiss)
         for w in (self.fresh, self.settings, self.collapse):
             header.addWidget(w)
@@ -405,6 +415,7 @@ class Panel(QWidget):
         self._cursor_label = ""
         self._cursor_position = None
         self._waiting_frame = False
+        self._scope_note = self._scope_tip = self._scope_idle = ""
         self.overlay = Overlay(self)
         self.pointer_mode = cfg.pointer_mode
         self.pointer_menu = QMenu("虚拟鼠标", self)
@@ -426,7 +437,7 @@ class Panel(QWidget):
         self.scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget(objectName="history")
         self.scroller.setWidget(inner)
-        self.log = box(inner, True, 10, (0, 1, 0, 1))
+        self.log = box(inner, True, 12, (0, 1, 0, 1))
         self.log.setAlignment(Qt.AlignTop)
         self.scroll_lock = True
         scroll = self.scroller.verticalScrollBar()
@@ -443,21 +454,21 @@ class Panel(QWidget):
         self.log.addWidget(self.welcome)
         self.duplex = self.welcome.call
         self.quick = QFrame(objectName="shortcuts")
-        actions = box(self.quick, True, 0, (4, 4, 4, 4))
+        actions = box(self.quick, True, 0, (6, 5, 6, 5))
         self.cooperate = shortcut(
-            "实时协作", "一起看屏幕，或让桌宠在后台操作", "live", "#007970", "#DFF5F1"
+            "实时协作", "一起看屏幕，按需开启后台操作", "screen", "#3666CE", "#B9D9FF"
         )
         self.connect_model = shortcut(
-            "原生音视频", "与支持实时画面和语音的模型通话", "native", "#7247B7", "#F1EAFE"
+            "音视频通话", "和模型实时分享声音与画面", "native", "#8D4FC4", "#E1C5FF"
         )
         self.control = shortcut(
-            "单次操作", "选择窗口或屏幕，确认后执行", "pointer", "#3B55BE", "#E7EDFF"
+            "单次操作", "选好窗口，每一步都由你确认", "pointer", "#107D80", "#AEEAE9"
         )
-        for i, action in enumerate((self.cooperate, self.connect_model, self.control)):
+        for i, action in enumerate((self.cooperate, self.control, self.connect_model)):
             if i:
                 line = QFrame(objectName="divider")
                 line.setFixedHeight(1)
-                divider = box(margins=(55, 0, 9, 0))
+                divider = box(margins=(64, 0, 14, 0))
                 divider.addWidget(line)
                 actions.addLayout(divider)
             actions.addWidget(action)
@@ -505,36 +516,39 @@ class Panel(QWidget):
         main.addWidget(self.review)
 
         self.composer = QFrame(objectName="composer")
-        edit = box(self.composer, True, 2, (9, 7, 9, 8))
+        edit = box(self.composer, True, 2, (11, 9, 11, 10))
         self.entry = Entry(objectName="entry")
+        self.entry.document().setDocumentMargin(1)
         self.entry.setFixedHeight(48)
         self.entry.installEventFilter(self)
-        self.entry.setPlaceholderText("输入消息…")
+        self.entry.setPlaceholderText("想问什么，或需要我做什么？")
         self.entry.setTabChangesFocus(True)
         self.entry.setAccessibleName("消息，回车发送，Shift 加回车换行")
         self.entry.submit.connect(self.redirect)
         edit.addWidget(self.entry)
         bar = box(gap=2)
-        self.talk = self.mic = btn("双向语音，点击开启麦克风", "mic", "  和我说话", "mic", check=True)
+        self.talk = self.mic = btn("开启麦克风", "mic", " 麦克风", "mic", check=True)
         self.mic.toggled.connect(self.mic_state)
         self.sound = btn("朗读回复", "sound", " 朗读", "tool", check=True)
         self.sound.setChecked(cfg.read_aloud)
         self.screen = btn("选择窗口或屏幕进行单次操作", "screen")
         self.live = btn("实时协作 · 选择共享范围", "live", check=True)
-        self.native = btn("连接原生音视频模型", "native", check=True)
-        self.deep = btn("实时双工 · 本地听写和文字回复", "deep", check=True)
+        self.native = btn("音视频通话", "native", check=True)
+        self.deep = btn("语音对话 · 选择回复方式", "deep", check=True)
         self.more = btn("更多协作方式", "tools", " 更多", "tool")
         menu = QMenu(self.more)
         self.more.setMenu(menu)
         self.routes = []
-        for caption, glyph, button in (
-            ("实时双工", "deep", self.deep),
-            ("实时协作", "live", self.live),
-            ("原生音视频", "native", self.native),
-            ("单次操作", "pointer", self.screen),
-        ):
+        self.entries = (
+            ("语音对话", "deep", self.deep, self.duplex),
+            ("实时协作", "live", self.live, self.cooperate),
+            ("单次操作", "pointer", self.screen, self.control),
+            ("音视频通话", "native", self.native, self.connect_model),
+        )
+        for caption, glyph, button, home in self.entries:
             button.setParent(self)
             button.hide()
+            home.clicked.connect(button.click)
             action = menu.addAction(icon(glyph), caption)
             action.triggered.connect(button.click)
             self.routes.append((action, button))
@@ -546,7 +560,8 @@ class Panel(QWidget):
         self.revise.clicked.connect(self.redirect)
         self.entry.textChanged.connect(self.draft_changed)
         self.go = btn("发送", "send", kind="send")
-        self.go.setFixedSize(38, 36)
+        self.go.setFixedSize(38, 38)
+        self.go.setIconSize(QSize(21, 21))
         self.go.clicked.connect(self.send)
         for w in (self.mic, self.sound, self.more):
             bar.addWidget(w)
@@ -557,32 +572,51 @@ class Panel(QWidget):
         main.addWidget(self.composer)
         self.busy(False)
         self.messages = []
-        self.control.clicked.connect(self.screen.click)
-        self.cooperate.clicked.connect(self.live.click)
-        self.connect_model.clicked.connect(self.native.click)
-        self.duplex.clicked.connect(self.deep.click)
         self.sound.toggled.connect(self.update_sound)
         self.update_sound(cfg.read_aloud)
         self.last = None
         self._fit_intro()
 
     def _fit_intro(self):
+        """为标题、输入和停止键预留空间，紧凑高度下先缩短欢迎区。"""
         height = self.height()
-        compact = height < 563
-        small = height < 509
-        tight = height < 470
-        self.content.setSpacing(6 if tight else 10)
-        self.content.setContentsMargins(15, 8 if tight else 14, 15, 8 if tight else 14)
-        self.entry.setFixedHeight(34 if tight else 48)
-        self.thumbnail.setFixedSize(73, 34 if tight else 46)
+        compact = height < 614
+        tight = height < 522
+        brief = height < 472
+        gap = 6 if tight else 10 if compact else 14
+        margin = 8 if tight else 13 if compact else 18
+        lines = 32 if tight else 42 if compact else 48
+        tile = 37 if brief else 46 if tight else 56 if compact else 66
+        self.content.setSpacing(gap)
+        self.content.setContentsMargins(18, margin, 18, margin)
+        self.entry.setFixedHeight(lines)
+        self.thumbnail.setFixedSize(61 if tight else 71, 34 if tight else 46)
         self.scope.layout().setContentsMargins(11, 5 if tight else 9, 10, 5 if tight else 9)
         self.review.layout().setContentsMargins(12, 4 if tight else 10, 12, 4 if tight else 10)
         self.review.layout().setSpacing(3 if tight else 7)
-        self.welcome.setFixedHeight(95 if small else 116 if compact else 140)
-        self.welcome.subtitle.setVisible(not small)
-        self.welcome.layout().setContentsMargins(18, 9 if compact else 16, 0, 9 if compact else 17)
-        for tile in (self.cooperate, self.connect_model, self.control):
-            tile.setFixedHeight(41 if small else 46 if compact else 55)
+        for action in (self.cooperate, self.control, self.connect_model):
+            action.setFixedHeight(tile)
+            action.findChild(QLabel, "purpose").setVisible(not brief)
+            action.findChild(QLabel, "symbol").setFixedSize(QSize(30, 30) if brief else QSize(40, 40))
+        # 面板外阴影、标题、输入控件、卡片留白和分隔线均使用逻辑像素。
+        room = height - (32 + 34 + 61 + lines + 2 * (margin + gap) + 28 + 3 * tile)
+        self.welcome.setFixedHeight(max(56, room - 4))
+        self.welcome.arrange(self.welcome.height(), self.width() - 68)
+        self.detail.setFixedWidth(min(320, self.width() - 94))
+        self.welcome.layout().setContentsMargins(9, 2 if tight else 6, 0, 3 if tight else 6)
+        self.set_activity(self._activity)
+
+    def set_activity(self, text):
+        """短状态跟随会话，长状态留给辅助阅读和悬停说明。"""
+        self._activity = text
+        self.status.setAccessibleName(text)
+        room = max(55, self.width() - 340)
+        self.status.setText(self.status.fontMetrics().elidedText(text, Qt.ElideRight, room))
+        active = text != "就绪"
+        if self.dot.property("active") != active:
+            self.dot.setProperty("active", active)
+            self.dot.style().unpolish(self.dot)
+            self.dot.style().polish(self.dot)
 
     def preview_text(self, value):
         # Ephemeral, plain text only. Never insert drafts into the conversation log.
@@ -600,20 +634,22 @@ class Panel(QWidget):
         self.thumbnail.show()
         self._background = False
         self._waiting_frame = False
+        self._scope_note = self._scope_tip = self._scope_idle = ""
         self.virtual_cursor(None, "")
         self.scope_title.clear()
         self.scope_title.setToolTip("")
         self.scope_text.clear()
         self.scope_text.setToolTip("")
-        maxh = self.screen_height()
-        self.setFixedSize(424, min(650 if active else 572, maxh))
+        self.setFixedSize(self.panel_size(active))
         self._fit_intro()
         self._update_tools()
 
-    def screen_height(self):
-        return (
-            self.windowHandle().screen() if self.windowHandle() else QApplication.primaryScreen()
-        ).availableGeometry().height() - 12
+    def panel_size(self, active, area=None):
+        """使用所在显示器的可用逻辑尺寸。screen 按钮与 QWidget.screen 同名。"""
+        if area is None:
+            area = super().screen().availableGeometry()
+        return QSize(min(self.WIDTH, area.width()), min(self.LIVE_HEIGHT if active else self.HOME_HEIGHT,
+                                                       area.height() - 12))
 
     def wait_for_frame(self):
         """缺帧期间清除已经失效的图像，保留会话和用户停止入口。"""
@@ -625,10 +661,20 @@ class Panel(QWidget):
         self.scope_text.setText("画面暂时中断，正在恢复…")
         self.scope_text.setToolTip("等待所选显示器的新画面，已发出的操作不会自动重试。")
 
-    def show_frame(self, frame, mode, count, monitored):
+    def scope_status(self, message="", details=""):
+        """任务进展和操作条件优先于计时，完整进展与诊断仅在悬停时展开。"""
+        if self._waiting_frame:
+            return
+        text = self._scope_note or message or self._scope_idle
+        room = self.scope_text.width() if self.scope_text.width() > 100 else 174
+        self.scope_text.setText(self.scope_text.fontMetrics().elidedText(text, Qt.ElideRight, room))
+        tip = "\n".join(part for part in (self._scope_tip, message, details) if part)
+        self.scope_text.setToolTip(escape(tip))
+
+    def show_frame(self, frame, mode, count, monitored, *, collaboration=None):
+        """按共享范围更新缩略图和操作限度，切换窗口后不沿用上个插件的状态。"""
         recovered = self._waiting_frame
         self._waiting_frame = False
-        self.scope_text.setToolTip("")
         prefix = f"{mode}  ·  "
         metrics = self.scope_title.fontMetrics()
         room = max(177, self.scope_title.width()) - metrics.horizontalAdvance(prefix)
@@ -642,15 +688,25 @@ class Panel(QWidget):
             self.virtual_cursor(self.thumbnail.point, self._cursor_label)
         elif recovered:
             self.show_pointer(self._cursor_position)
+        snap = frame.snapshot
+        if collaboration and snap:
+            snap = collaboration.scoped(snap)
+        progress = collaboration.status() if collaboration else ""
+        self._scope_note = self._scope_tip = ""
         idle = "按需读取窗口文字" if "文字" in mode else "按需分析画面"
-        self.scope_text.setText(f"已主动提醒 {count} 次" if monitored else idle)
-        if frame.snapshot and frame.snapshot.capabilities:
-            caps = frame.snapshot.capabilities
-            activity = frame.snapshot.activity
+        self._scope_idle = f"已主动提醒 {count} 次" if monitored else idle
+        if snap and snap.capabilities:
+            caps = snap.capabilities
+            activity = snap.activity
             writable = any(key in cap.writes for cap in caps for key in cap.available(activity))
-            self.scope_text.setText("、".join(cap.provider for cap in caps) +
-                                    (" · 插件可操作" if writable else " · 插件可查询"))
-            self.scope_text.setToolTip(escape("\n".join(cap.state for cap in caps)))
+            self._scope_note = "插件可操作" if writable else "插件仅可查询"
+            if not writable and any(cap.writes for cap in caps):
+                self._scope_note = "写入已暂停，仍可查询"
+            self._scope_tip = "\n".join(f"{cap.provider} · {cap.state}" for cap in caps)
+        if progress:
+            self._scope_note = progress.split("。")[0]
+            self._scope_tip = "\n".join(filter(None, (progress, self._scope_tip)))
+        self.scope_status()
         pic = QPixmap()
         self._frame = None
         if frame.image and pic.loadFromData(base64.b64decode(frame.image)):
@@ -746,9 +802,18 @@ class Panel(QWidget):
         for action, button in self.routes:
             action.setEnabled(button.isEnabled())
 
+    def sync_entries(self):
+        """首页按钮跟随真实入口的可用性，不在视图复制业务判断。"""
+        for _, _, button, home in self.entries:
+            home.setEnabled(button.isEnabled())
+
     def mic_state(self, on):
+        """用于常规切换，也支持在会话切换时静默同步图标。"""
+        if self.mic.property("recording") == on:
+            return
+        self.mic.setProperty("recording", on)
         self.mic.setIcon(icon("mic", "#146957" if on else "#465373"))
-        self.mic.setText("  结束语音" if on else "  和我说话")
+        self.mic.setText(" 关麦" if on else " 麦克风")
         self.mic.setAccessibleName("关闭麦克风" if on else "开启麦克风")
 
     def draft_changed(self):
@@ -764,11 +829,11 @@ class Panel(QWidget):
             self.submit.emit(text)
 
     def update_sound(self, enabled):
-        self.sound.setIcon(icon("sound" if enabled else "mute"))
+        self.sound.setIcon(icon("sound" if enabled else "mute", "#4159BF" if enabled else "#465373"))
         self.sound.setToolTip("关闭朗读" if enabled else "开启朗读")
 
     def show_plan(self, plan, step):
-        self.proposal.setPlainText(plan.summary)
+        self.proposal.setPlainText(review_text(plan))
         self.proposal.ensurePolished()
         self.proposal.document().setTextWidth(324)
         needed = int(self.proposal.document().size().height()) + 5
@@ -786,7 +851,7 @@ class Panel(QWidget):
         self.partial.hide()
         self.composer.show()
         # On small work areas the confirmation takes the place of the chat.
-        self.scroller.setVisible(self.height() >= (484 if not self.scope.isHidden() else 414))
+        self.scroller.setVisible(self.height() >= (440 if not self.scope.isHidden() else 414))
         self.review.show()
         self._update_focus()
 
@@ -818,6 +883,7 @@ class Panel(QWidget):
             self.submit.emit(self.entry.toPlainText().strip())
 
     def add(self, text, kind="bubble"):
+        self.card.set_scene("chat")
         self.quick.hide()
         self.welcome.hide()
         self.scroll_lock = True
@@ -838,6 +904,7 @@ class Panel(QWidget):
         return msg
 
     def reset(self):
+        self.card.set_scene("home")
         for w in self.messages:
             w.hide()
             w.deleteLater()
@@ -850,9 +917,9 @@ class Panel(QWidget):
     def dock(self, pet):
         self.welcome.attach(pet)
         area = pet.screen().availableGeometry()
-        height = min(650 if not self.scope.isHidden() else 572, area.height() - 12)
-        if height != self.height():
-            self.setFixedHeight(height)
+        size = self.panel_size(not self.scope.isHidden(), area)
+        if size != self.size():
+            self.setFixedSize(size)
             self._fit_intro()
         right = pet.geometry().right() - 15
         left = pet.x() - self.width() + 15

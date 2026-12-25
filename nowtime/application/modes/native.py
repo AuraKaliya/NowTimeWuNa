@@ -332,12 +332,12 @@ class NativeHub:
         c = self.c
         w = c.panel
         if frame:
-            w.show_frame(frame, mode, 0, False)
+            w.show_frame(frame, mode, 0, False,
+                         collaboration=call.s.collaboration if call.s.options.autonomous else None)
             seconds = int(now - call.began)
-            w.scope_text.setText(
-                f"{seconds // 60:02d}:{seconds % 60:02d} · 上行 {call.wire.frames} 帧 · "
-                + ("双向音频" if c.listening else "连接中")
-            )
+            state = "通话中" if c.listening else "正在连接"
+            w.scope_status(f"{state} · {seconds // 60:02d}:{seconds % 60:02d}",
+                           f"已上传 {call.wire.frames} 帧画面")
         if call.request and call.request[1] == native_tools.READ:
             if not call.cancel.is_set() and not c.near and frame and frame.created > call.s.after:
                 try:

@@ -792,9 +792,7 @@ class DeepRoom:
             if self.s.feed and self.partial and not self.local.mark:
                 self.hint()
         if self.s.source is None:
-            w.scope_title.setText(
-                "● 本机听写 · 文字回复" if self.text_reply else "● 仅语音 · DeepSeek Flash"
-            )
+            w.scope_title.setText("仅麦克风 · 文字回复" if self.text_reply else "仅麦克风 · 语音回复")
         if (
             self.text_reply
             and self.preview
@@ -803,30 +801,28 @@ class DeepRoom:
         ):
             self.discard_preview()
         secs = int(now - self.started)
-        status = f"{secs // 60:02d}:{secs % 60:02d}"
+        elapsed = f"{secs // 60:02d}:{secs % 60:02d}"
+        status = "语音对话"
+        diagnostics = []
         if self.s.source:
-            status += f" · 采样 {self.s.latest_version}"
+            diagnostics.append(f"采样 {self.s.latest_version}")
             if self.s.alerts:
-                status += f" · 跟进 {self.s.sent}"
+                status = f"已提醒 {self.s.sent} 次"
         if self.analysis and self.analysis.active:
-            status += " · 后台分析中"
+            status = "后台分析中"
         elif self.preview:
-            status += " · 提前分析中"
-        elif self.text_reply and self.voice_start and self.first_token:
-            status += f" · 首字 {max(0, self.first_token - self.voice_start) * 1000:.0f} ms"
+            status = "正在预览"
         elif self.floor.waiting:
-            status += " · 边听边说"
-        elif self.first_pcm and self.voice_start and self.first_pcm >= self.voice_start:
-            status += f" · 首音 {self.first_pcm - self.voice_start:.1f}s"
-        else:
-            status += " · 本机转写"
-        w.scope_text.setText(status)
+            status = "边听边说"
         if self.text_reply:
-            w.scope_text.setToolTip(
-                f"首字从指令定稿开始计算。预判命中 {self.reused} 次，主动跟进 {self.s.sent} 次。"
+            if self.voice_start and self.first_token:
+                diagnostics.append(f"定稿至首字 {max(0, self.first_token - self.voice_start) * 1000:.0f} ms")
+            diagnostics.append(f"预判命中 {self.reused} 次，主动跟进 {self.s.sent} 次。")
+        else:
+            if self.first_pcm and self.voice_start and self.first_pcm >= self.voice_start:
+                diagnostics.append(f"定稿至首音 {self.first_pcm - self.voice_start:.1f}s")
+            diagnostics.append(
+                f"分析 {self.sent} 次，预判命中 {self.reused} 次，合成连接复用 {self.audio_hits} 次，主动跟进 {self.s.sent} 次。\n"
+                f"识别附和 {self.floor.kept} 次，主动让话 {self.floor.yielded} 次，衔接停顿 {self.joins} 次。"
             )
-            return
-        w.scope_text.setToolTip(
-            f"分析 {self.sent} 次，预判命中 {self.reused} 次，合成连接复用 {self.audio_hits} 次，主动跟进 {self.s.sent} 次。\n"
-            f"识别附和 {self.floor.kept} 次，主动让话 {self.floor.yielded} 次，衔接停顿 {self.joins} 次。首音从最终指令到收到首个音频包。"
-        )
+        w.scope_status(f"{status} · {elapsed}", "\n".join(diagnostics))

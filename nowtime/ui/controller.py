@@ -101,9 +101,11 @@ class Companion(QObject):
         self.menu = QMenu()
         self.menu.setWindowFlag(Qt.WindowStaysOnTopHint)
         self.menu.addAction("打开对话", self.open)
-        self.menu.addAction("实时双工", self.choose_deep)
-        self.menu.addAction("原生音视频", self.open_native)
-        self.menu.addAction("实时协作", self.open_live)
+        self.tray_routes = []
+        for caption, _, button, _ in w.entries:
+            # 托盘的实时协作入口在共享期间仅唤回面板，不中断正在进行的任务。
+            action = self.menu.addAction(caption, self.open_live if button is w.live else button.click)
+            self.tray_routes.append((action, button))
         self.menu.addAction("模型与偏好", self.preferences)
         self.menu.addMenu(w.pointer_menu)
         self.menu.addAction("停止任务和语音", self.silence)
@@ -277,7 +279,7 @@ class Companion(QObject):
         elif view.action_id and operations.autonomous(self):
             state = "正在后台操作…"
         elif view.action_id:
-            state = "即将导航" if self.panel.step.text() == "即将导航" else "请确认窗口操作"
+            state = "即将导航" if self.panel.step.text() == "即将导航" else "等待确认"
         elif native and self.speaking:
             state = "正在说话"
         elif self.narrating and not (self.deep and self.busy and not self.speaking):
@@ -286,51 +288,44 @@ class Companion(QObject):
             state = "等待任务"
         elif self.session and self.session.notice_stop:
             state = "正在判断变化…"
-        if native:
-            tag = "千问" if native.engine.region else ("Duplex" if native.engine.duplex else "Live 1")
-            state = tag + " · " + (state or "边看边听")
+        if not state:
+            state = "正在听" if self.listening else "正在连接" if native or self.deep else "就绪"
+        w.set_activity(state)
+        if self.deep and self.deep.text_reply:
+            provider = self.session.options.provider
+            service = (provider.model if provider else "仅本机") + " · 本机听写 · 文字回复"
         elif self.deep:
-            state = ("文字双工 · " if self.deep.text_reply else "DeepSeek · ") + (state or "正在听")
-        elif self.listening:
-            state = ("双向语音 · " + state) if state else "双向语音 · 正在听"
-        state = state or "就绪"
-        title = f"{self.cfg.provider.name[:11]}  ·  {state}"
-        if native or self.deep or w.status.fontMetrics().horizontalAdvance(title) > 174:
-            title = state
-        w.status.setText(title)
-        w.status.setToolTip(
-            escape(
-                (self.session.options.provider.model if self.session.options.provider else "仅本机")
-                + " · 本机听写 · 文字回复"
-            )
-            if self.deep and self.deep.text_reply
-            else "DeepSeek Flash · 本机听音 · DeepSeek 语音"
-            if self.deep
-            else native.engine.model
-            if native
-            else escape(f"{self.cfg.provider.name} / {self.cfg.provider.model}")
-        )
+            service = "DeepSeek Flash · 本机听音 · DeepSeek 语音"
+        elif native:
+            service = native.engine.model
+        else:
+            service = f"{self.cfg.provider.name} / {self.cfg.provider.model}"
+        w.status.setToolTip(escape(f"{state}\n{service}"))
         self.pet.ear = self.listening and (self.near or not self.speaking)
         w.busy(self.busy or self.narrating or bool(native and native.engine.duplex))
         w.native.setEnabled(bool(native) or (not self.busy and not self.session))
         w.screen.setEnabled(not self.busy and not self.session)
         w.deep.setEnabled(bool(self.deep) or (not self.session and not self.busy))
         w.live.setEnabled(not native and not self.deep and (bool(self.session) or not self.busy))
+        w.sync_entries()
+        for action, button in self.tray_routes:
+            action.setEnabled(button.isEnabled())
         w.settings.setEnabled(not self.working)
         w.fresh.setEnabled(not self.working)
         w.mic.setEnabled(True)
+        # 双工与音视频启动时会阻断麦克风信号，显示只跟随实际开关状态。
+        w.mic_state(w.mic.isChecked())
         w.mic.setToolTip("关闭麦克风" if w.mic.isChecked() else "双向语音 · 朗读和操作时都可以打断")
         w.approve.setEnabled(not self.near and not operations.autonomous(self))
-        w.talk.setText("  结束语音" if w.mic.isChecked() else "  和我说话")
         w.target.setVisible(bool(self.target and not self.pending))
         if native:
-            w.mic.setToolTip("关闭麦克风并结束原生音视频")
+            w.mic.setToolTip("关闭麦克风并结束音视频通话")
             if native.engine.duplex:
-                w.entry.setPlaceholderText("直接说话改口 · 停止键暂停输出和操作\n按 Esc 结束共享")
+                w.entry.setPlaceholderText("直接说话改口，按 Esc 结束共享")
             else:
                 w.entry.setPlaceholderText("随时说话，或输入修改后的要求…")
         elif self.deep:
-            w.mic.setToolTip("关闭麦克风并结束实时双工")
+            w.mic.setToolTip("关闭麦克风并结束语音对话")
             w.entry.setPlaceholderText("可随时说话或打字改口，Esc 结束…")
         elif self.busy or self.narrating:
             w.entry.setPlaceholderText("可随时改指令，回车发送…")
@@ -341,7 +336,7 @@ class Companion(QObject):
                 else "问问当前画面，或比较刚才的变化…"
             )
         else:
-            w.entry.setPlaceholderText("描述要在窗口中做的事…" if self.target else "输入消息…")
+            w.entry.setPlaceholderText("描述要在窗口中做的事…" if self.target else "想问什么，或需要我做什么？")
 
     def dock(self):
         self.panel.dock(self.pet)
