@@ -186,7 +186,8 @@ class IntentTests(unittest.TestCase):
     def test_receipt_cannot_follow_a_mutated_action_dict(self):
         hit = request("勾选自动换行", snapshot(BOX, OTHER))
         after = monotonic() - 0.2
-        hit.plan.action["id"] = 2
+        with self.assertRaises(TypeError):
+            hit.plan.action["id"] = 2
         wrong = frame(snapshot(BOX, replace(OTHER, checked=True), age=0.1), 2)
         self.assertIn("未能确认", hit.verify(wrong, after=after))
 

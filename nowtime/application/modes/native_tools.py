@@ -6,7 +6,7 @@ import json
 import secrets
 from time import monotonic
 
-from nowtime.adapters.windows import foreground as desktop
+from nowtime.core import observation as desktop
 from nowtime.application.conversation import turns
 
 READ = "read_window"

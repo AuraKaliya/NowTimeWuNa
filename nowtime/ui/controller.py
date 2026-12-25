@@ -13,12 +13,15 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from nowtime.adapters.windows import foreground as desktop
+from nowtime.application.api import SessionCommands
+from nowtime.application.ports import settings as preferences, models
+from nowtime.application import coordination
 from nowtime.application.actions import dispatch as operations
 from nowtime.adapters.models import compatible as providers
 from nowtime.application import session as realtime
 from nowtime.application.conversation import turns
 from nowtime.application.modes.duplex import VoiceTurns
-from nowtime.ui.dialogs import NativePicker, PickWindow, Preferences
+from nowtime.ui.dialogs import NativePicker, PickWindow, Preferences, DeepPicker, LivePicker
 from nowtime.application.modes.standard import LiveLink
 from nowtime.application.modes.native import NativeHub
 from nowtime.adapters.models.live.protocol import Engine, LiveError
@@ -43,10 +46,10 @@ class Companion(QObject):
         self.modal = None
         self.probe = None
         self.history = []
-        self.generation = 0
+        self.commands = SessionCommands(self)
         self.stop = threading.Event()
         self.busy = self.speaking = self.listening = False
-        self.target = self.pending = self.reply = None
+        self.target = self.reply = None
         self.steps = []
         self.activity = self.question = self.text = ""
         self.input_hidden = self.working = self.muted_turn = False
@@ -76,11 +79,11 @@ class Companion(QObject):
         self.voice = Voice(self.receive_audio)
         self.voice.set_barge_in(cfg.headphones)
         w.dismiss.connect(self.dismiss)
-        w.submit.connect(self.input)
+        w.submit.connect(self.submit)
         w.interrupt.connect(self.manual_hold)
         w.drafting.connect(self.drafting)
-        w.deep.clicked.connect(self.link.choose_deep)
-        w.live.clicked.connect(self.link.choose)
+        w.deep.clicked.connect(self.choose_deep)
+        w.live.clicked.connect(self.choose_live)
         w.native.clicked.connect(self.open_native)
         w.end_live.clicked.connect(self.disarm)
         w.mic.toggled.connect(self.listen)
@@ -90,14 +93,15 @@ class Companion(QObject):
         w.settings.clicked.connect(self.preferences)
         w.target.clicked.connect(self.disarm)
         w.fresh.clicked.connect(self.reset)
-        w.approve.clicked.connect(self.execute)
-        w.reject.clicked.connect(self.reject_step)
+        for button, decide in ((w.approve, self.commands.approve), (w.reject, self.commands.reject)):
+            button.pressed.connect(lambda b=button: b.setProperty("action_id", self.commands.snapshot().action_id))
+            button.clicked.connect(lambda checked=False, b=button, call=decide: call(b.property("action_id")))
         self.tray = QSystemTrayIcon(QIcon(str(ROOT / "assets/nowtime.ico")), self)
         self.tray.setToolTip("NowTime · 点击打开对话")
         self.menu = QMenu()
         self.menu.setWindowFlag(Qt.WindowStaysOnTopHint)
         self.menu.addAction("打开对话", self.open)
-        self.menu.addAction("实时双工", self.link.choose_deep)
+        self.menu.addAction("实时双工", self.choose_deep)
         self.menu.addAction("原生音视频", self.open_native)
         self.menu.addAction("实时协作", self.open_live)
         self.menu.addAction("模型与偏好", self.preferences)
@@ -119,13 +123,69 @@ class Companion(QObject):
         self.refresh()
 
     @property
+    def generation(self):
+        """沿用工作线程的原有代次查询入口。"""
+        return self.commands.generation
+
+    @property
+    def pending(self):
+        """所有模式共用一个待审批动作。"""
+        return self.commands.pending
+
+    @pending.setter
+    def pending(self, item):
+        """提议更换时撤销旧动作的恢复资格。"""
+        if self.commands.pending is not item and self.session:
+            self.session.deferred = None
+        self.commands.pending = item
+
+    @property
     def session(self):
         return self.link.current
+
+    def choose_live(self):
+        c = self
+        c.panel.live.setChecked(bool(self.session))
+        if c.modal or c.working:
+            return
+        if self.session:
+            c.disarm()
+            return
+        c.open()
+        # No microphone or screen feed whilst the consent dialog is open.
+        had_mic = c.panel.mic.isChecked()
+        c.silence()
+        c.modal = dlg = LivePicker(c.panel, c.cfg)
+        dlg.voice.setChecked(had_mic)
+        accepted = dlg.exec()
+        c.modal = None
+        if accepted and not c.closing:
+            self.commands.start(dlg.result_options)
+        elif had_mic and not c.closing:
+            c.panel.mic.setChecked(True)
+        dlg.deleteLater()
+
+    def choose_deep(self):
+        c = self
+        c.panel.deep.setChecked(bool(c.deep))
+        if c.modal or c.working or c.closing:
+            return
+        if self.session:
+            c.disarm()
+            return
+        c.open()
+        c.silence()
+        c.modal = dlg = DeepPicker(c.panel, c.cfg)
+        accepted = dlg.exec()
+        c.modal = None
+        if accepted and not c.closing:
+            self.commands.start(dlg.result_options)
+        dlg.deleteLater()
 
     def open_live(self):
         self.open()
         if not self.session:
-            self.link.choose()
+            self.choose_live()
 
     def open_native(self):
         self.panel.native.setChecked(bool(self.native.call))
@@ -150,7 +210,7 @@ class Companion(QObject):
         if accepted and not self.closing:
             self.cfg.native_engine = dlg.engine.currentIndex()
             self.save()
-            self.link.begin(dlg.result_options)
+            self.commands.start(dlg.result_options)
         dlg.deleteLater()
 
     def receive_audio(self, kind, value):
@@ -203,19 +263,20 @@ class Companion(QObject):
         self.cfg.size = self.pet.height()
         self.cfg.pos = [self.pet.x(), self.pet.y()]
         try:
-            self.cfg.save(self.prefs_path)
+            preferences.save(self.cfg, self.prefs_path)
         except OSError:
             self.panel.add("无法保存偏好，请确认项目 data 目录可写。", "alert")
 
     def refresh(self):
+        view = self.commands.publish()
         w = self.panel
         native = self.native.call
         state = self.activity
         if self.near:
             state = "听你说…"
-        elif self.pending and operations.autonomous(self):
+        elif view.action_id and operations.autonomous(self):
             state = "正在后台操作…"
-        elif self.pending:
+        elif view.action_id:
             state = "即将导航" if self.panel.step.text() == "即将导航" else "请确认窗口操作"
         elif native and self.speaking:
             state = "正在说话"
@@ -428,26 +489,8 @@ class Companion(QObject):
         self.refresh()
 
     def direct(self, text):
-        intent = realtime.command(text)
-        if self.deep and self.stop.is_set() and (self.busy or self.working or self.pending):
-            # A weak final can cancel an action before a queued onset/partial
-            # ever runs. Clear its UI even for an out-of-band command.
-            self.hold()
-        if intent == "end":
-            self.disarm()
-        elif intent == "hold":
-            if self.deep and self.deep.analysis:
-                self.deep.analysis.cancel()
-            self.hold()
-            self.panel.add("已暂停，可以继续说。", "hint")
-        elif self.native.call:
-            self.native.typed(text)
-        elif self.deep and self.deep.analysis and self.deep.analysis.handle(text):
-            return
-        else:
-            if self.busy or self.pending or self.narrating:
-                self.hold()
-            self.start(text)
+        """处理暂停、改口与正式指令。"""
+        return coordination.direct(self, text)
 
     def supersede_voice(self):
         if self.deep:
@@ -477,29 +520,8 @@ class Companion(QObject):
         self.hold()
 
     def hold(self):
-        if self.native.call:
-            self.native.abort(manual=True)
-            return
-        # Interrupting a turn must not revoke the user's selected source, nor
-        # implicitly authorize a replacement action.
-        target = self.target
-        if self.session:
-            self.session.pause(self.steps, self.working, self.pending, self.text)
-            self.session.after = monotonic()
-        elif self.busy and self.question:
-            if target:
-                self.single_correction = self.question[-800:]
-            elif self.reply:
-                self.history += [
-                    {"role": "user", "content": self.question},
-                    {"role": "assistant", "content": self.text[:800] + "（被打断，按新指令继续）"},
-                ]
-                self.history = self.history[-16:]
-        self.cancel()
-        if target:
-            self.target = target
-            self.label_target()
-            self.refresh()
+        """撤销本轮并保留共享范围。"""
+        return coordination.hold(self)
 
     def silence(self):
         self.link.end()
@@ -529,33 +551,18 @@ class Companion(QObject):
             self.panel.add("已停止共享。", "hint")
 
     def cancel(self):
-        # Discard late callbacks even when HTTP has already emitted the next chunk.
-        self.stop.set()
-        if self.session:
-            self.session.deferred = None
-        self.generation += 1
-        self.voice.stop()
-        if self.deep:
-            self.deep.cancel()
-        if self.reply and not self.text:
-            self.reply.setText("已停止。")
-        self.reply = None
-        self.busy = False
-        if not self.native.call or not self.native.call.io.pending:
-            self.speaking = False
-            self.pet.level = 0.0
-        self.activity = ""
-        self.target = self.pending = None
-        self.panel.target.setText(" ")
-        self.panel.target.setToolTip("取消窗口共享")
-        self.steps = []
-        self.panel.close_plan()
-        self.panel.partial.hide()
-        self.panel.virtual_cursor(None, "")
-        if self.working:
-            self.working = False
-            self.restore_windows()
-        self.refresh()
+        """终止当前工作并使旧回调失效。"""
+        return coordination.cancel(self)
+
+    def submit(self, text):
+        """将面板正式输入交给当前会话，草稿走单独的撤销路径。"""
+        if text and len(text) <= 4000:
+            state = self.commands.snapshot()
+            self.supersede_voice()
+            self.panel.entry.clear()
+            self.commands.submit(state.session_id, text)
+        else:
+            self.input(text)
 
     def input(self, text):
         if text:
@@ -591,140 +598,16 @@ class Companion(QObject):
         self.launch(task)
 
     def start(self, text):
-        if self.working or self.pending:
-            return
-        target = self.target
-        self.cancel()
-        self.stop = threading.Event()
-        self.busy = True
-        self.muted_turn = False
-        self.target = target
-        if target:
-            self.label_target()
-        self.question = text
-        self.panel.add(text, "user")
-        self.text = ""
-        if self.session:
-            self.session.begin(text)
-            if not self.session.options.operate and not self.session.options.text_reply:
-                self.reply = self.panel.add("…")
-            self.analyze()
-        elif target:
-            if self.single_correction:
-                self.question = (
-                    "之前的任务已中断，请以最新指令为准，重新检查状态。原要求："
-                    + self.single_correction
-                    + "。最新指令："
-                    + text
-                )
-                self.single_correction = ""
-            self.analyze()
-        else:
-            self.activity = "正在想…"
-            self.reply = self.panel.add("…")
-            self.refresh()
-            messages = turns.conversation(self.cfg.name, self.history, text)
-            provider = self.cfg.provider
-            self.work(lambda stop, post: turns.chat(provider, messages, stop, post))
+        """开始一轮正式对话或桌面操作。"""
+        return coordination.start(self, text)
 
     def analyze(self):
-        self.activity = "正在读取窗口…"
-        self.refresh()
-        if self.session:
-            self.link.request()
-            return
-        args = self.cfg.provider, self.target, self.question, self.steps.copy()
-        self.work(lambda stop, post: turns.plan(*args, stop, post))
+        """按作用范围发起分析。"""
+        return coordination.analyze(self)
 
     def on_message(self, token, kind, value):
-        if self.closing or token != self.generation or self.stop.is_set():
-            return
-        outcome = None
-        if kind == "pointer":
-            if self.working:
-                self.panel.show_pointer(value)
-            return
-        if kind == "file_result":
-            item, outcome = value
-            self.working = False
-            if item.direct:
-                kind, value = "result", outcome
-            else:
-                kind, value = "executed", item.summary
-        if self.native.call:
-            if kind in ("executed", "error"):
-                self.native.completed(kind, value, outcome=outcome)
-            return
-        if kind == "chunk":
-            self.text += value
-            self.reply.setText(self.text)
-            if self.activity != "回复中":
-                self.activity = "回复中"
-                self.refresh()
-            return
-        if kind == "say":
-            if self.cfg.read_aloud and not self.muted_turn:
-                self.voice.say(value)
-                self.refresh()
-            return
-        if kind == "status":
-            self.activity = value
-        elif kind == "finish":
-            if self.steps:
-                self.panel.virtual_cursor(None, "")
-            if self.session:
-                self.session.complete(value, self.steps)
-            else:
-                self.history.extend(
-                    [
-                        {"role": "user", "content": self.question},
-                        {"role": "assistant", "content": value},
-                    ]
-                )
-                self.history = self.history[-16:]
-            self.reply = None
-            self.busy = False
-            self.activity = ""
-        elif kind == "proposal":
-            if operations.queue(self, value, len(self.steps) + 1):
-                QTimer.singleShot(
-                    operations.pause_before_step(self), lambda: self.auto_step(token, value)
-                )
-        elif kind == "executed":
-            self.working = False
-            self.restore_windows()
-            self.steps.append(value)
-            self.panel.add(outcome or operations.receipt(value), "hint")
-            if outcome and self.session:
-                self.session.remember("assistant", outcome)
-            limit = 12 if self.session else 6
-            if len(self.steps) >= limit:
-                if self.session:
-                    self.session.complete("本轮到达步骤上限，请用户核实。")
-                self.cancel()
-                self.panel.add(f"本轮已执行 {limit} 步，请核对结果。", "hint")
-            else:
-                if self.session:
-                    self.session.after = monotonic()
-                if self.deep:
-                    self.text = ""
-                self.analyze()
-        elif kind == "result":
-            active = self.session
-            if active:
-                active.complete(value, self.steps)
-            self.cancel()
-            self.panel.add(value)
-            if active and self.cfg.read_aloud and not self.muted_turn:
-                self.voice.say(turns.speakable(value))
-            elif not active:
-                self.panel.add("已停止共享。", "hint")
-        elif kind == "error":
-            if self.session:
-                self.session.pause(self.steps, self.working)
-            self.cancel()
-            self.panel.add(value, "alert")
-        self.refresh()
+        """按代次核对工作结果并决定是否继续。"""
+        return coordination.on_message(self, token, kind, value)
 
     def auto_step(self, token, proposal):
         if (
@@ -790,7 +673,7 @@ class Companion(QObject):
                         self.checked.emit(stop, provider, "")
                     return
                 msg = [{"role": "user", "content": "只回复 OK"}]
-                answer = "".join(providers.stream(provider, msg, stop))
+                answer = models.probe(provider, msg, stop)
                 error = "" if answer.strip() else "没有收到回复。"
             except (providers.ProviderError, LiveError) as exc:
                 error = str(exc)

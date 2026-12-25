@@ -1,0 +1,240 @@
+"""会话轮次的开始、中止、动作回执和结束，只通过宿主提供的能力更新视图。"""
+
+import threading
+from time import monotonic
+
+from nowtime.application.actions import dispatch as operations
+from nowtime.application.conversation import turns
+from nowtime.application.ports.runtime import schedule
+from nowtime.application import session as realtime
+
+
+def direct(self, text):
+    """处理暂停、改口与正式指令。"""
+    intent = realtime.command(text)
+    if self.deep and self.stop.is_set() and (self.busy or self.working or self.pending):
+        # A weak final can cancel an action before a queued onset/partial
+        # ever runs. Clear its UI even for an out-of-band command.
+        self.hold()
+    if intent == "end":
+        self.disarm()
+    elif intent == "hold":
+        if self.deep and self.deep.analysis:
+            self.deep.analysis.cancel()
+        self.hold()
+        self.panel.add("已暂停，可以继续说。", "hint")
+    elif self.native.call:
+        self.native.typed(text)
+    elif self.deep and self.deep.analysis and self.deep.analysis.handle(text):
+        return
+    else:
+        if self.busy or self.pending or self.narrating:
+            self.hold()
+        self.start(text)
+
+def hold(self):
+    """撤销本轮并保留共享范围。"""
+    if self.native.call:
+        self.native.abort(manual=True)
+        return
+    # Interrupting a turn must not revoke the user's selected source, nor
+    # implicitly authorize a replacement action.
+    target = self.target
+    if self.session:
+        self.session.pause(self.steps, self.working, self.pending, self.text)
+        self.session.after = monotonic()
+    elif self.busy and self.question:
+        if target:
+            self.single_correction = self.question[-800:]
+        elif self.reply:
+            self.history += [
+                {"role": "user", "content": self.question},
+                {"role": "assistant", "content": self.text[:800] + "（被打断，按新指令继续）"},
+            ]
+            self.history = self.history[-16:]
+    self.cancel()
+    if target:
+        self.target = target
+        self.label_target()
+        self.refresh()
+
+def cancel(self):
+    """终止当前工作并使旧回调失效。"""
+    # Discard late callbacks even when HTTP has already emitted the next chunk.
+    self.stop.set()
+    if self.session:
+        self.session.deferred = None
+    self.commands.generation += 1
+    self.voice.stop()
+    if self.deep:
+        self.deep.cancel()
+    if self.reply and not self.text:
+        self.reply.setText("已停止。")
+    self.reply = None
+    self.busy = False
+    if not self.native.call or not self.native.call.io.pending:
+        self.speaking = False
+        self.pet.level = 0.0
+    self.activity = ""
+    self.target = self.pending = None
+    self.panel.target.setText(" ")
+    self.panel.target.setToolTip("取消窗口共享")
+    self.steps = []
+    self.panel.close_plan()
+    self.panel.partial.hide()
+    self.panel.virtual_cursor(None, "")
+    if self.working:
+        self.working = False
+        self.restore_windows()
+    self.refresh()
+
+def start(self, text):
+    """开始一轮正式对话或桌面操作。"""
+    if self.working or self.pending:
+        return
+    target = self.target
+    self.cancel()
+    self.stop = threading.Event()
+    self.busy = True
+    self.muted_turn = False
+    self.target = target
+    if target:
+        self.label_target()
+    self.question = text
+    self.panel.add(text, "user")
+    self.text = ""
+    if self.session:
+        self.session.begin(text)
+        if not self.session.options.operate and not self.session.options.text_reply:
+            self.reply = self.panel.add("…")
+        self.analyze()
+    elif target:
+        if self.single_correction:
+            self.question = (
+                "之前的任务已中断，请以最新指令为准，重新检查状态。原要求："
+                + self.single_correction
+                + "。最新指令："
+                + text
+            )
+            self.single_correction = ""
+        self.analyze()
+    else:
+        self.activity = "正在想…"
+        self.reply = self.panel.add("…")
+        self.refresh()
+        messages = turns.conversation(self.cfg.name, self.history, text)
+        provider = self.cfg.provider
+        self.work(lambda stop, post: turns.chat(provider, messages, stop, post))
+
+def analyze(self):
+    """按作用范围发起分析。"""
+    self.activity = "正在读取窗口…"
+    self.refresh()
+    if self.session:
+        self.link.request()
+        return
+    args = self.cfg.provider, self.target, self.question, self.steps.copy()
+    self.work(lambda stop, post: turns.plan(*args, stop, post))
+
+def on_message(self, token, kind, value):
+    """按代次核对工作结果并决定是否继续。"""
+    if self.closing or token != self.generation or self.stop.is_set():
+        return
+    outcome = None
+    if kind == "pointer":
+        if self.working:
+            self.panel.show_pointer(value)
+        return
+    if kind == "action_result":
+        item, result = value
+        if result is not self.action_fence.last or result.action_id != item.action_id or not self.working:
+            return
+        self.working = False
+        if result.error:
+            kind, value = "error", result.error
+            self.restore_windows()
+        elif result.message:
+            kind, value = "file_result", (item, result.message)
+        else:
+            kind, value = "executed", item.summary
+    if kind == "file_result":
+        item, outcome = value
+        self.working = False
+        if item.direct:
+            kind, value = "result", outcome
+        else:
+            kind, value = "executed", item.summary
+    if self.native.call:
+        if kind in ("executed", "error"):
+            self.native.completed(kind, value, outcome=outcome)
+        return
+    if kind == "chunk":
+        self.text += value
+        self.reply.setText(self.text)
+        if self.activity != "回复中":
+            self.activity = "回复中"
+            self.refresh()
+        return
+    if kind == "say":
+        if self.cfg.read_aloud and not self.muted_turn:
+            self.voice.say(value)
+            self.refresh()
+        return
+    if kind == "status":
+        self.activity = value
+    elif kind == "finish":
+        if self.steps:
+            self.panel.virtual_cursor(None, "")
+        if self.session:
+            self.session.complete(value, self.steps)
+        else:
+            self.history.extend(
+                [
+                    {"role": "user", "content": self.question},
+                    {"role": "assistant", "content": value},
+                ]
+            )
+            self.history = self.history[-16:]
+        self.reply = None
+        self.busy = False
+        self.activity = ""
+    elif kind == "proposal":
+        if operations.queue(self, value, len(self.steps) + 1):
+            schedule(
+                operations.pause_before_step(self), lambda: self.auto_step(token, value)
+            )
+    elif kind == "executed":
+        self.working = False
+        self.restore_windows()
+        self.steps.append(value)
+        self.panel.add(outcome or operations.receipt(value), "hint")
+        if outcome and self.session:
+            self.session.remember("assistant", outcome)
+        limit = 12 if self.session else 6
+        if len(self.steps) >= limit:
+            if self.session:
+                self.session.complete("本轮到达步骤上限，请用户核实。")
+            self.cancel()
+            self.panel.add(f"本轮已执行 {limit} 步，请核对结果。", "hint")
+        else:
+            if self.session:
+                self.session.after = monotonic()
+            if self.deep:
+                self.text = ""
+            self.analyze()
+    elif kind == "result":
+        active = self.session
+        if active:
+            active.complete(value, self.steps)
+        self.cancel()
+        self.panel.add(value)
+        if active and self.cfg.read_aloud and not self.muted_turn:
+            self.voice.say(turns.speakable(value))
+        elif not active:
+            self.panel.add("已停止共享。", "hint")
+    elif kind == "error":
+        if self.session:
+            self.session.pause(self.steps, self.working)
+        self.cancel()
+        self.panel.add(value, "alert")
+    self.refresh()

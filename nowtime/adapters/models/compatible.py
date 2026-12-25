@@ -14,7 +14,7 @@ import httpx
 from nowtime.core.profiles import Provider, ProviderError
 
 
-LOCAL_VISION = Provider("本机 Qwen3-VL", "http://127.0.0.1:18327/v1", "Qwen3-VL-2B-Instruct", "", True)
+from nowtime.core.profiles import LOCAL_VISION
 
 PRESETS = [
     Provider("DeepSeek", "https://api.deepseek.com", "deepseek-flash", "DEEPSEEK_API_KEY", True),
@@ -70,6 +70,11 @@ def _headers(provider: Provider) -> dict[str, str]:
             raise ProviderError("密钥含有无效字符，请检查环境变量。")
         headers["Authorization"] = "Bearer " + key
     return headers
+
+
+def check_credentials(provider):
+    """验证凭据可用性，界面无需接触请求头。"""
+    _headers(provider)
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[str]:

@@ -6,15 +6,15 @@ from collections import deque
 from threading import Event
 from time import monotonic
 
-from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
+from nowtime.application.ports.runtime import mailbox, QSignalBlocker
 
 from nowtime.application.conversation import awareness
-from nowtime.adapters.windows import foreground as desktop
+from nowtime.core import observation as desktop
 from nowtime.application.modes import native_tools
 from nowtime.application.actions import dispatch as operations
 from nowtime.application import session as realtime
-from nowtime.adapters.audio.pcm import NativeAudio
-from nowtime.adapters.models.live.wire import Wire
+from nowtime.application.ports.audio import NativeAudio
+from nowtime.application.ports.models import Wire
 
 
 class Call:
@@ -88,14 +88,12 @@ class Call:
         self.wire.wait_closed()
 
 
-class NativeHub(QObject):
-    update = Signal(object, int, str, object)
+class NativeHub:
 
     def __init__(self, owner):
-        super().__init__(owner)
         self.c = owner
         self.call = None
-        self.update.connect(self.deliver, Qt.QueuedConnection)
+        self.update = mailbox(self.deliver)
 
     def begin(self, s):
         c = self.c

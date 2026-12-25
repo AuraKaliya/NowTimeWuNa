@@ -1,0 +1,42 @@
+"""资源管理器指令、拖放和文件结果核验。"""
+
+from nowtime.application.ports.actions import Match
+from nowtime.adapters.apps.explorer import controls, file_tasks
+from nowtime.adapters.windows import displays
+from nowtime.adapters.windows.handler import WindowHandler
+
+
+class ExplorerHandler(WindowHandler):
+    """独立处理文件任务和资源管理器中的选中动作。"""
+
+    parse_final = staticmethod(file_tasks.direct_plan)
+    convert = staticmethod(file_tasks.from_drag)
+
+    def capabilities(self):
+        """声明资源管理器的后台动作。"""
+        return ("open", "move", "click")
+
+    def match(self, request, snapshot):
+        """拒绝把文件目标转交前台鼠标或普通控件。"""
+        if request.plan.action["type"] in ("open", "move"):
+            return Match.OWNED if request.autonomous else Match.BLOCKED
+        if request.autonomous:
+            window, _ = displays.bind(snapshot, request.plan.action)
+            if controls.explorer(window):
+                return Match.OWNED
+        return Match.MISS
+
+    def bind(self, request, snapshot):
+        """跨帧重新定位相同文件来源与目标。"""
+        if request.plan.action["type"] == "click":
+            return super().bind(request, snapshot)
+        return file_tasks.rebind(request.plan, snapshot)
+
+    def execute(self, request, context):
+        """文档打开只判断受理，目录导航和移动须回读对象。"""
+        if request.plan.action["type"] == "click":
+            return super().execute(request, context)
+        from nowtime.adapters.apps.explorer import files
+
+        message, verified = files.execute(request.plan, context, with_evidence=True)
+        return context.accepted(message, verified=verified)

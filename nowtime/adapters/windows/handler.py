@@ -1,0 +1,83 @@
+"""窗口操作适配。目标归属与真实写入分两次核对。"""
+
+from dataclasses import replace
+
+import win32gui
+
+from nowtime.application.ports.actions import Match
+from nowtime.adapters.windows import foreground as desktop, background, displays
+from nowtime.core.observation import DesktopError, Group
+
+
+def verify_scene(plan, new):
+    """核对单窗、整屏或多窗口中的原控件，不按显示名称替换对象。"""
+    old = plan.snapshot
+    if (old.hwnd, old.pid, old.title, old.rect) != (new.hwnd, new.pid, new.title, new.rect):
+        return False
+    if not displays.same_binding(old, new, plan.action):
+        return False
+    if "id" in plan.action:
+        index = plan.action["id"] - 1
+        return 0 <= index < len(new.controls) and old.controls[index] == new.controls[index]
+    return True
+
+
+def preview(plan):
+    """只读计算指针预览坐标与所在协作窗口。"""
+    snap, action = plan.snapshot, plan.action
+    pos, location = None, ""
+    if point := background.point(snap, action):
+        left, top, right, bottom = snap.rect
+        pos = ((point[0] - left) / max(1, right-left-1), (point[1] - top) / max(1, bottom-top-1))
+    if isinstance(snap, Group) and "id" in action:
+        slot, _ = snap.owners[action["id"] - 1]
+        location = f"窗口 {slot + 1} · "
+    return pos, location
+
+
+def prepare(request, stop, windows):
+    """仅在原有前台授权下激活并返回需要避让的目标。"""
+    if request.autonomous:
+        return None
+    plan = request.plan
+    window, action = displays.bind(plan.snapshot, plan.action)
+    try:
+        if request.automatic and win32gui.GetForegroundWindow() not in {
+            desktop.foreground_root(window.hwnd), *windows
+        }:
+            raise DesktopError("焦点已切换，已暂停连续导航。")
+        desktop.activate(window, stop)
+    except (win32gui.error, OSError) as exc:
+        raise DesktopError("无法访问目标窗口。") from exc
+    return replace(plan, snapshot=window, action=action)
+
+
+class WindowHandler:
+    """公共控件和明确授权的前台输入。"""
+
+    def capabilities(self):
+        """声明普通窗口可执行的动作。"""
+        return ("click", "type", "key", "scroll", "drag")
+
+    def match(self, request, snapshot):
+        """通用处理器仅在专用处理器均未认领后使用。"""
+        return Match.OWNED
+
+    def bind(self, request, snapshot):
+        """确认原始快照与当前目标一致。"""
+        if not verify_scene(request.plan, snapshot):
+            raise DesktopError("画面或控件已改变，已撤销本步。请告诉我新的要求。")
+        return request.plan
+
+    def execute(self, request, context):
+        """在实际窗口线程复核绑定，并按原授权选择输入方式。"""
+        plan = request.plan
+        window, action = displays.bind(plan.snapshot, plan.action)
+        snap = displays.materialize(plan.snapshot, window, action, context)
+        desktop._checkpoint(context)
+        if request.autonomous:
+            background.execute(snap, action, stop=context)
+        else:
+            desktop.execute(snap, action, stop=context, require_focus=True,
+                            auto=request.automatic or request.exact_toggle)
+        return context.accepted()

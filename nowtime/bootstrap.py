@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from nowtime.paths import ROOT
 from nowtime.adapters.settings import Settings
+from nowtime.application.ports import settings
 from nowtime.ui.style import STYLE
 
 
@@ -44,7 +45,7 @@ def run():
     from nowtime.ui.pet import live2d
 
     try:
-        cfg = Settings.load()
+        cfg = settings.load()
     except ValueError as exc:
         QMessageBox.warning(None, "NowTime", str(exc) + "\n本次以默认偏好启动。")
         cfg = Settings()

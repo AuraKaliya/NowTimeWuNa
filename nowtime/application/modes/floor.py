@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from time import monotonic
 
-from PySide6.QtCore import Qt, QTimer
+from nowtime.application.ports.runtime import QTimer
 
 from nowtime.application.modes.interruptions import classify
-from nowtime.adapters.audio.turn_audio import TurnAudio
+from nowtime.application.ports.audio import TurnAudio
 
 
 class Floor:
@@ -23,7 +23,6 @@ class Floor:
         self.kept = self.yielded = self.muted_steps = 0
         self.restore = QTimer(room)
         self.restore.setSingleShot(True)
-        self.restore.setTimerType(Qt.PreciseTimer)
         self.restore.timeout.connect(self._timeout)
         self.detector = (
             TurnAudio(lambda cue: room.signal.emit(None, "acoustic", cue)) if self.enabled else None

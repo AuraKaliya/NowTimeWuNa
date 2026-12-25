@@ -159,6 +159,7 @@ def select(s, node, control, stop):
             ):
                 raise d.DesktopError("文件视图或选中状态已变，已暂停。")
             uia.guard(s, stop, view_handle)
+            d.begin_input(stop)
             doc.SelectItem(item, 0x40000005)
             if not pattern.CurrentIsSelected:
                 raise d.DesktopError("资源管理器没有确认选中，请核对当前窗口。")

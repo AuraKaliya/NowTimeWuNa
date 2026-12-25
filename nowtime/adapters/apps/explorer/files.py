@@ -185,6 +185,7 @@ def _drop(source, folder, point, stop, check):
     d._checkpoint(stop)
     progress(1, False)
     try:
+        d.begin_input(stop)
         operation.PerformOperations()
         if operation.GetAnyOperationsAborted():
             raise d.DesktopError(_UNKNOWN)
@@ -225,6 +226,7 @@ def move(source, folder, stop, check, *, drop_point=None):
             _drop(source, folder, drop_point, stop, ready)
         else:
             # 不使用 REPLACE_EXISTING。跨卷由 Windows 完成复制与源项移除。
+            d.begin_input(stop)
             win32api.MoveFileEx(str(source), str(target), 0x02 | 0x08)
     except (OSError, gui.error) as exc:
         if getattr(exc, "winerror", None) in (80, 183):
@@ -253,6 +255,7 @@ def _open(entry, stop):
     path = entry.path
     d._checkpoint(stop)
     if path.is_dir():
+        d.begin_input(stop)
         entry.window.Navigate2(str(path))
         deadline = monotonic() + 5
         while monotonic() < deadline:
@@ -266,13 +269,14 @@ def _open(entry, stop):
     if _dangerous(path.suffix):
         raise d.DesktopError("Windows 将此类型标为潜在危险项目，请在资源管理器中确认打开。")
     try:
+        d.begin_input(stop)
         os.startfile(str(path), "open", show_cmd=wc.SW_SHOWNOACTIVATE)
     except OSError as exc:
         raise d.DesktopError("系统未能打开该文档，请检查文件关联和访问权限。") from exc
     return "系统已接收打开文档的请求，尚未核实应用中的内容。"
 
 
-def execute(plan, stop):
+def execute(plan, stop, *, with_evidence=False):
     """在一个 STA 工作线程内完成绑定、操作和结果核对，不传递 COM 对象给界面。"""
     snap, action = plan.snapshot, plan.action
     d.describe(snap, action)
@@ -300,9 +304,12 @@ def execute(plan, stop):
             source = entries[0]
             if action["type"] == "open":
                 check()
-                return _open(source, stop)
+                directory = source.path.is_dir()
+                message = _open(source, stop)
+                return (message, directory) if with_evidence else message
             folder = entries[1].path if len(entries) == 2 else source.folder / action["folder"]
             point = entries[1].control.center if plan.demonstrate else None
-            return move(source.path, folder, stop, check, drop_point=point)
+            message = move(source.path, folder, stop, check, drop_point=point)
+            return (message, True) if with_evidence else message
     finally:
         d._actions.release()

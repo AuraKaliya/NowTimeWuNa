@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from nowtime.adapters.windows import foreground as d
+from nowtime.core import observation as d
 
 from nowtime.core.actions import Position
 

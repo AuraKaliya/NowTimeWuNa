@@ -287,6 +287,8 @@ class Browser:
                     ):
                         raise d.DesktopError("网页已变化，已暂停。")
                     input_focus.require_background(self.hwnd)
+                    d._checkpoint(stop)
+                    d.begin_input(stop.stop)
 
                 web_actions.invoke(page, plane, control, action, stop, before_apply=recheck)
                 page.wait_for_timeout(45)
@@ -313,6 +315,8 @@ class Browser:
             self.requests.put_nowait((snap, renderer, control, action, job, result))
         except queue.Full:
             raise d.DesktopError("网页仍在执行上一步，请稍后重试。") from None
+        if hasattr(stop, "follow"):
+            stop.follow(result)
         while not job.is_set():
             try:
                 return result.result(timeout=0.04)

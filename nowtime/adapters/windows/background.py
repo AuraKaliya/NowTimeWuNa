@@ -6,6 +6,7 @@ retry with physical input when an application does not expose a background path.
 """
 
 from __future__ import annotations
+from types import MappingProxyType
 
 from nowtime.adapters.windows import controls as uia
 import ctypes
@@ -77,6 +78,7 @@ def _button(s, node, h, control, stop):
         if _message(h, wc.BM_GETCHECK, 0, 0) != expected:
             raise d.DesktopError(uia.CHANGED)
         uia.guard(s, stop, h)
+        d.begin_input(stop)
         _message(h, wc.BM_SETCHECK, 1 - expected, 0)
         if _message(h, wc.BM_GETCHECK, 0, 0) != 1 - expected:
             raise d.DesktopError("应用未接受新的勾选状态。")
@@ -86,6 +88,7 @@ def _button(s, node, h, control, stop):
     if gui.GetParent(h) != parent or gui.GetDlgItem(parent, ident) != h:
         raise d.DesktopError(uia.CHANGED)
     d._checkpoint(stop)
+    d.begin_input(stop)
     _message(parent, wc.WM_COMMAND, ident | (wc.BN_CLICKED << 16), h)
 
 
@@ -104,12 +107,14 @@ def _fill(s, node, h, cls, text, stop):
             raise d.DesktopError(uia.CHANGED)
         data = ctypes.create_unicode_buffer(text)
         d._checkpoint(stop)
+        d.begin_input(stop)
         if not _message(h, wc.WM_SETTEXT, 0, ctypes.addressof(data)):
             raise d.DesktopError("编辑框拒绝后台填写。")
     else:
         if value.CurrentValue != "":
             raise d.DesktopError(uia.CHANGED)
         d._checkpoint(stop)
+        d.begin_input(stop)
         value.SetValue(text)
 
 
@@ -154,6 +159,7 @@ def _apply(s, node, control, a, stop):
         if control.selected:
             raise d.DesktopError("该项目已选中，不需要再次点击。")
     uia.guard(s, stop, h)
+    d.begin_input(stop)
     getattr(provider, method)()
 
 
@@ -187,6 +193,7 @@ def _drag(s, h, start, end, controls, stop):
     pid = win32process.GetWindowThreadProcessId(h)[1]
     uia.guard(s, stop, h)
     try:
+        d.begin_input(stop)
         _message(h, wc.WM_LBUTTONDOWN, wc.MK_LBUTTON, last)
         progress(0, True)
         for index, p in enumerate(path[1:], 1):
@@ -263,6 +270,7 @@ def _coordinates(s, a, api, root, stop):
         amount = d._UI.ScrollAmount_SmallDecrement if steps > 0 else d._UI.ScrollAmount_SmallIncrement
         for _ in range(abs(steps)):
             uia.guard(s, stop, h)
+            d.begin_input(stop)
             scroller.Scroll(d._UI.ScrollAmount_NoAmount, amount)
     else:
         # DefWindowProc may forward wheel events to the native parent.
@@ -270,13 +278,14 @@ def _coordinates(s, a, api, root, stop):
             raise d.DesktopError("此子窗口不支持独立后台滚动。")
         if uia.recipient(s, start, stop) != h:
             raise d.DesktopError(uia.CHANGED)
+        d.begin_input(stop)
         _message(h, wc.WM_MOUSEWHEEL, ((steps * wc.WHEEL_DELTA) & 65535) << 16, _packed(*start))
 
 
 def execute(snapshot: d.Snapshot, action: dict, stop=None) -> None:
     """Perform one local step on a worker and leave result verification to the next frame."""
     d._checkpoint(stop)
-    if not isinstance(action, dict):
+    if not isinstance(action, (dict, MappingProxyType)):
         raise d.DesktopError("无效操作。")
     a = action.copy()
     s = snapshot
@@ -303,4 +312,9 @@ def execute(snapshot: d.Snapshot, action: dict, stop=None) -> None:
                 _coordinates(s, a, api, root, stop)
             input_focus.verify(before, input_focus.current(), root_window)
     finally:
-        d._actions.release()
+        # 所属网页线程若仍在执行，不能提前释放整个进程的输入许可。
+        try:
+            if hasattr(stop, "drain"):
+                stop.drain()
+        finally:
+            d._actions.release()

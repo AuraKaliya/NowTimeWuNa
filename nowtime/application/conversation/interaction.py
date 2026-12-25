@@ -2,9 +2,9 @@
 
 from time import monotonic
 
-from nowtime.adapters.vision.ocr import gpu_ocr
+from nowtime.application.ports.vision import reader
 from nowtime.application.conversation import local_intent
-from nowtime.adapters.models import compatible as providers
+from nowtime.core import profiles as providers
 from nowtime.application.conversation.local_intent import Match
 
 
@@ -33,7 +33,7 @@ class Interaction:
 
     def __init__(self, session):
         self.session = session
-        self.reader = gpu_ocr.Worker() if session.options.ocr else None
+        self.reader = reader() if session.options.ocr else None
         self.failed = False
         self.mark = None
         self.until = 0

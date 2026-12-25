@@ -1,11 +1,10 @@
 """One action at a time, bound to the session's selected input path."""
 
 import re
-from dataclasses import replace
-
-import win32gui
-
-from nowtime.adapters.windows import background, foreground as desktop, displays
+from nowtime.core.observation import DesktopError
+from nowtime.application.ports.registry import resolve
+from nowtime.application.ports.actions import ActionRequest
+from nowtime.application.actions.execution import ExecutionContext
 from nowtime.application.conversation import turns
 from nowtime.application.actions import pointer as virtual_pointer
 
@@ -46,24 +45,16 @@ def queue(c, plan, step):
     if autonomous(c):
         w.close_plan()
         s, a = plan.snapshot, plan.action
-        pos = None
-        if point := background.point(s, a):
-            x, y = point
-            left, t, r, b = s.rect
-            pos = ((x - left) / max(1, r - left - 1), (y - t) / max(1, b - t - 1))
+        pos, location = resolve("actions").preview(plan)
         verb = {"click": "点击", "scroll": "滚动", "type": "填写", "drag": "拖动",
                 "key": "按键", "open": "打开", "move": "拖放" if plan.demonstrate else "移动"}.get(
             a["type"], "操作"
         )
-        location = ""
-        if isinstance(s, displays.Group) and "id" in a:
-            slot, _ = s.owners[a["id"] - 1]
-            location = f"窗口 {slot + 1} · "
         w.virtual_cursor(pos, f"{location}第 {step} 步 · 后台{verb}")
         w.show_pointer(virtual_pointer.route(plan)[0])
         return True
     w.show_plan(plan, step)
-    if c.session and c.session.options.auto and desktop.auto_allowed(plan.snapshot, plan.action):
+    if c.session and c.session.options.auto and resolve("observation").auto_allowed(plan.snapshot, plan.action):
         w.step.setText("即将导航")
         return True
     return False
@@ -87,35 +78,26 @@ def execute(c, automatic):
         session.feed.refresh()
         return
     c.pending = None
-    file_task = item.action["type"] in ("open", "move")
+    exact_toggle = bool(
+        c.deep and c.deep.text_reply and c.deep.active and c.deep.active.local
+        and c.deep.active.local.plan is item
+    )
+    dispatcher = resolve("actions")
     try:
-        desktop.describe(item.snapshot, item.action)
-        if file_task:
-            from nowtime.adapters.apps.explorer.file_tasks import rebind
-
-            if not virtual:
-                raise desktop.DesktopError("文件任务需要启用自主操作。")
+        dispatcher.describe(item.snapshot, item.action)
+        snapshot = item.snapshot
+        if session:
             frame = session.feed.latest(max_age=1.5)
             if not frame or not frame.snapshot or not session.owns(frame.snapshot):
-                raise desktop.DesktopError("未取得当前文件视图，请重新观察。")
-            item = rebind(item, frame.snapshot)
-        else:
-            window, action = displays.bind(item.snapshot, item.action)
-        if c.session and not c.session.same_scene(item):
-            raise desktop.DesktopError("画面或控件已改变，已撤销本步。请告诉我新的要求。")
-        if not virtual:
-            if automatic and win32gui.GetForegroundWindow() not in {
-                desktop.foreground_root(window.hwnd),
-                int(c.panel.winId()),
-                int(c.pet.winId()),
-            }:
-                raise desktop.DesktopError("焦点已切换，已暂停连续导航。")
-            desktop.activate(window, c.stop)
-    except (desktop.DesktopError, win32gui.error, OSError) as exc:
+                raise DesktopError("未取得当前授权画面，请重新观察。")
+            snapshot = frame.snapshot
+        handler, request = dispatcher.bind(ActionRequest(item, virtual, automatic, exact_toggle), snapshot)
+        item = request.plan
+        windows = () if virtual else (int(c.panel.winId()), int(c.pet.winId()))
+        target = dispatcher.prepare(request, c.stop, windows)
+    except (DesktopError, OSError) as exc:
         c.hold()
-        c.panel.add(
-            str(exc) if isinstance(exc, desktop.DesktopError) else "无法访问目标窗口。", "alert"
-        )
+        c.panel.add(str(exc) if isinstance(exc, DesktopError) else "无法访问目标窗口。", "alert")
         return
     c.working = True
     c.activity = "正在后台操作…" if virtual else "正在操作…"
@@ -127,51 +109,37 @@ def execute(c, automatic):
         else:
             c.voice.say(turns.narrate(item))
     c.refresh()
-    if not virtual:
-        c.avoid_overlap(replace(item, snapshot=window, action=action))
-    # Even after manual approval require the exact UIA checkbox identity and
-    # original state for local toggles. Never fall back to moving the pointer.
-    exact_toggle = bool(
-        c.deep
-        and c.deep.text_reply
-        and c.deep.active
-        and c.deep.active.local
-        and c.deep.active.local.plan is item
-    )
+    if target:
+        c.avoid_overlap(target)
     fence = c.action_fence
-    fence.start()
+    fence.start(item.action_id)
 
     def confirmed(stop, post):
-        result = None
+        """仅执行已批准的实例，先等嵌套执行实际退出再交付结果。"""
+        context = ExecutionContext(item.action_id, stop, post)
         try:
             if not virtual and stop.wait(0.10):
-                return
+                raise DesktopError("本步已取消。")
             if virtual:
                 with virtual_pointer.tracking(item, post) as mouse:
-                    if file_task:
-                        from nowtime.adapters.apps.explorer.files import execute as execute_file
-
-                        result = execute_file(item, stop)
-                        mouse.at(1, False)
-                    else:
-                        snap = displays.materialize(item.snapshot, window, action, stop)
-                        desktop._checkpoint(stop)
-                        if action["type"] == "click":
-                            mouse.at(0, True)
-                        background.execute(snap, action, stop=stop)
+                    if item.action["type"] == "click":
+                        mouse.at(0, True)
+                    result = handler.execute(request, context)
+                    mouse.at(1, False)
             else:
-                snap = displays.materialize(item.snapshot, window, action, stop)
-                desktop._checkpoint(stop)
-                desktop.execute(
-                    snap, action, stop=stop, require_focus=True, auto=automatic or exact_toggle
-                )
-            if not exact_toggle and stop.wait(0.18):
-                return
+                result = handler.execute(request, context)
+            if not exact_toggle:
+                stop.wait(0.18)
+        except Exception as exc:
+            result = context.failed(exc)
         finally:
-            fence.finish()
-        if result is not None:
-            post("file_result", (item, result))
-        else:
-            post("executed", item.summary)
+            context.drain()
+            fence.finish(result)
+        post("action_result", (item, result))
 
-    c.work(confirmed, always_run=True)
+    try:
+        c.work(confirmed, always_run=True)
+    except Exception as exc:
+        result = ExecutionContext(item.action_id, c.stop, None).failed(exc)
+        fence.finish(result)
+        c.on_message(c.generation, "error", result.error)

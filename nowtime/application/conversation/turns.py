@@ -5,9 +5,11 @@ import re
 import threading
 from collections.abc import Callable
 
+from nowtime.application.ports.registry import resolve as service
 from nowtime.application.conversation import awareness
-from nowtime.adapters.windows import foreground as desktop
-from nowtime.adapters.models import compatible as providers
+from nowtime.core import observation as desktop
+from nowtime.application.ports import models as providers
+from nowtime.application.ports.observation import observe
 from nowtime.application.conversation.awareness import context as context
 from nowtime.core.profiles import Provider
 
@@ -20,12 +22,10 @@ def proposal(snap, action, *, autonomous=False):
         raise desktop.DesktopError("文件任务需要启用自主操作。")
     if "folder" in action:
         raise desktop.ActionParameterError("请按当前画面的 to_id 指定目标目录。")
-    plan = Plan(snap, action, desktop.describe(snap, action))
-    if autonomous and action["type"] == "drag":
-        from nowtime.adapters.apps.explorer.file_tasks import from_drag
+    plan = Plan(snap, action, service("actions").describe(snap, action))
+    from nowtime.application.ports.registry import resolve
 
-        return from_drag(plan)
-    return plan
+    return resolve("actions").propose(plan, autonomous)
 
 
 def conversation(name, history, question, *, text_reply=False):
@@ -130,16 +130,7 @@ def plan(
 ):
     if stop.is_set():
         return
-    if target.monitor:
-        from nowtime.adapters.windows import monitors, watch
-
-        scope = watch.Source(monitor=target.monitor, vision=target.vision, interactive=True)
-        with desktop._session() as api:
-            snap = watch._screen(api, scope, monitors.monitor(scope.monitor)[0], stop, 1).snapshot
-    else:
-        snap = desktop.observe(target.hwnd, target.vision)
-        if snap.pid != target.pid or not desktop.same_title(snap.title, target.title):
-            raise ValueError("窗口标题或进程已变化，未发送窗口内容。请重新选择。")
+    snap = observe(target, stop)
     if stop.is_set():
         return
     post("status", "正在分析窗口…")
@@ -152,7 +143,7 @@ def plan(
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + snap.image}},
         ]
     messages = [
-        {"role": "system", "content": desktop.ACTION_PROMPT},
+        {"role": "system", "content": service("observation").ACTION_PROMPT},
         {"role": "user", "content": content},
     ]
     _proposal(provider, messages, snap, steps, stop, post)

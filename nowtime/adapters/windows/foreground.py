@@ -6,6 +6,7 @@ Run observe() and execute() on workers, never on the Qt event loop.
 """
 
 from __future__ import annotations
+from types import MappingProxyType
 
 import base64
 import ctypes as c
@@ -344,7 +345,7 @@ def observe(hwnd: int, vision: bool = False) -> Snapshot:
 def describe(snapshot: Snapshot, action: dict) -> str:
     """Validate the whole command, producing a plain-text confirmation string."""
     s, a = snapshot, action
-    if not isinstance(a, dict):
+    if not isinstance(a, (dict, MappingProxyType)):
         raise DesktopError("模型没有返回操作对象。")
     if time.monotonic() - s.created > 120:
         raise DesktopError("观察已过期，请重新请求。")
@@ -485,9 +486,17 @@ def _key(vk, flags=0, scan=0):
     return _Input(1, _Body(keyboard=_Keyboard(vk, scan, flags)))
 
 
+def begin_input(stop):
+    """首个写入边界占用许可，后续同一步的输入仍逐次检查取消。"""
+    _checkpoint(stop)
+    if hasattr(stop, "before_write"):
+        stop.before_write()
+
+
 def _send(*events, stop=None):
     batch = (_Input * len(events))(*events)
     _checkpoint(stop)
+    begin_input(stop)
     if _user.SendInput(len(events), batch, c.sizeof(_Input)) != len(events):
         raise DesktopError("Windows 拒绝输入，请检查权限或手动操作。")
 
@@ -628,6 +637,7 @@ def _drag(s, start, end, stop=None):
             if gui.GetCursorPos() != last:
                 raise DesktopError("鼠标已被接管，已终止拖动。")
             _checkpoint(stop)
+            begin_input(stop)
             win32api.SetCursorPos(point)
             last = point
     finally:
@@ -662,7 +672,7 @@ def execute(
     if not _actions.acquire(blocking=False):
         raise DesktopError("上一动作尚未结束。")
     try:
-        if not isinstance(action, dict):
+        if not isinstance(action, (dict, MappingProxyType)):
             raise DesktopError("无效操作。")
         s, a = snapshot, action.copy()
         describe(s, a)
@@ -718,6 +728,7 @@ def execute(
                     raise DesktopError("勾选状态已改变，请重新观察。")
                 _guard(s, point)
                 _checkpoint(stop)
+                begin_input(stop)
                 toggle.Toggle()
                 return
             if not expected:
@@ -727,6 +738,7 @@ def execute(
                 _compare_points(s, points)
                 _guard(s, point)
             _checkpoint(stop)
+            begin_input(stop)
             win32api.SetCursorPos(point)
             _checkpoint(stop, 0.035)
             hit = _check_hit(api, point, expected, exact=auto)

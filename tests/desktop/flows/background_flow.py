@@ -198,7 +198,7 @@ def test(live=False):
                     dlg.mode.setCurrentIndex(3)
                     assert dlg.selected_source(True).interactive
                     if cls is DeepPicker:
-                        with patch("nowtime.ui.dialogs._headers", return_value={}):
+                        with patch("nowtime.ui.dialogs.check_credentials", return_value={}):
                             dlg.accept()
                         assert dlg.result_options.autonomous and not dlg.result_options.fast
                         dlg.show()

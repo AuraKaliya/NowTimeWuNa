@@ -6,7 +6,8 @@ import re
 from dataclasses import dataclass, field, replace
 from time import monotonic
 
-from nowtime.adapters.windows import foreground as desktop, displays, watch
+from nowtime.application.ports.registry import resolve as service
+from nowtime.core import observation as watch
 from nowtime.application.conversation import turns
 
 _CHECKBOX = 50002
@@ -104,10 +105,10 @@ def _find(snap, name, *, checkbox):
 def _identity(snap, action, *, read_only=False, after=0.0):
     """Rebind the global control on this frame. Local indices may be reordered."""
     try:
-        target = desktop._control(snap, action)
-        window, local = displays.bind(snap, action)
-        node = desktop._control(window, local)
-    except (desktop.DesktopError, IndexError):
+        target = watch._control(snap, action)
+        window, local = service("displays").bind(snap, action)
+        node = watch._control(window, local)
+    except (watch.DesktopError, IndexError):
         return None
     # Window groups translate boxes into the combined preview, but must keep
     # every other property of the mapped client control intact.
@@ -116,14 +117,14 @@ def _identity(snap, action, *, read_only=False, after=0.0):
         or not window.pid
         or window.created <= after
         or replace(node, box=target.box) != target
-        or not displays.contained(target.box, snap.rect)
-        or not displays.contained(node.box, window.rect)
+        or not service("displays").contained(target.box, snap.rect)
+        or not service("displays").contained(node.box, window.rect)
     ):
         return None
     if not read_only and (
         node.role != _CHECKBOX
         or type(node.checked) is not bool
-        or not desktop.auto_allowed(window, local)
+        or not service("observation").auto_allowed(window, local)
     ):
         return None
     return (
@@ -160,7 +161,7 @@ class Match:
         expected = _identity(old, action)
         if expected is None:
             return _UNKNOWN
-        before = desktop._control(old, action)
+        before = watch._control(old, action)
         hits = _find(new, _compact(before.name), checkbox=True)
         if len(hits) != 1:
             return _UNKNOWN
@@ -209,7 +210,7 @@ def resolve(
         return Match("当前已勾选。" if node.checked else "当前未勾选。", pos)
     if operate is not True:
         return Match("当前只读，未更改勾选状态。", pos)
-    if desktop.auto_allowed(snap, action) and _identity(snap, action) is not None:
-        plan = turns.Plan(snap, action, desktop.describe(snap, action))
+    if service("observation").auto_allowed(snap, action) and _identity(snap, action) is not None:
+        plan = turns.Plan(snap, action, service("observation").describe(snap, action))
         return Match("已定位复选框。", pos, plan, frame.version, i)
     return Match("未能核验可操作的显示选项，请手动处理。", pos)

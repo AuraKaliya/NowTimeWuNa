@@ -3,9 +3,9 @@
 import re
 from threading import Event, Lock
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from nowtime.application.ports.registry import resolve as service
+from nowtime.application.ports.runtime import mailbox, QTimer
 
-from nowtime.adapters.models import tool_calls as deep_model
 
 
 def parse(text):
@@ -18,13 +18,11 @@ def parse(text):
     return None
 
 
-class Analysis(QObject):
+class Analysis:
     """A task survives foreground turns but never a scope change or an explicit stop."""
 
-    done = Signal(object, str, str)
 
     def __init__(self, room):
-        super().__init__(room)
         self.room = room
         self.active = None
         self._lock = Lock()
@@ -33,7 +31,7 @@ class Analysis(QObject):
         self.deadline = QTimer(self)
         self.deadline.setSingleShot(True)
         self.deadline.timeout.connect(self.expire)
-        self.done.connect(self.deliver, Qt.QueuedConnection)
+        self.done = mailbox(self.deliver)
 
     def expire(self):
         if self.active:
@@ -96,7 +94,7 @@ class Analysis(QObject):
                             return
                         frame, history = packet
                     if not token.is_set() and not r.closed.is_set():
-                        deep_model.run(
+                        service("tool_calls").run(
                             frame, history, prompt, dialogue, [], False, token, post, channel=r.channel
                         )
                 except Exception:

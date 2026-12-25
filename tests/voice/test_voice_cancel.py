@@ -132,8 +132,7 @@ class DeepCancellation(TestCase):
         self.room.io.pending = True
         # Explicitly drain the same signal packets a delayed Qt event loop would receive.
         self.events = []
-        self.room.signal.disconnect(self.room.accept)
-        self.room.signal.connect(lambda *args: self.events.append(args), Qt.DirectConnection)
+        self.room.signal.emit = lambda *args: self.events.append(args)
 
     def deliver(self):
         while self.events:

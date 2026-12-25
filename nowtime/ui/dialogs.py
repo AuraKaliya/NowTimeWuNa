@@ -26,7 +26,7 @@ from nowtime.adapters.vision.ocr import gpu_ocr
 from nowtime.adapters.vision import local_vision
 from nowtime.application import session as realtime
 from nowtime.adapters.models.live.protocol import ENGINES, Access, LiveError
-from nowtime.adapters.models.compatible import LOCAL_VISION, PRESETS, _headers, validate
+from nowtime.adapters.models.compatible import LOCAL_VISION, PRESETS, check_credentials, validate
 from nowtime.core.profiles import Provider, ProviderError
 from nowtime.adapters.settings import DEFAULT_MODEL, validate_rig
 from nowtime.ui.style import box, btn, icon, label
@@ -306,7 +306,8 @@ class Sources(Choice):
         self.blockSignals(True)
         self.clear()
         self.addItem("请选择窗口或显示器" if screens else "请选择窗口", None)
-        items = desktop.list_windows()
+        from nowtime.application.ports.observation import list_sources
+        items = list_sources()
         counts = Counter(title for _, title in items)
         for hwnd, title in items:
             try:
@@ -467,7 +468,8 @@ class SharedPicker(SourceDialog):
     def open_browser(self, channel):
         if self.web_timer.isActive():
             return
-        self.opening = web_session.Browser(channel).start()
+        from nowtime.application.ports.observation import open_browser
+        self.opening = open_browser(channel)
         self.web_hint.setText("正在打开独立窗口…")
         for button in self.web_buttons:
             button.setEnabled(False)
@@ -809,7 +811,7 @@ class DeepPicker(SharedPicker):
         try:
             if p:
                 validate(p)
-                _headers(p)
+                check_credentials(p)
                 if p == LOCAL_VISION and not local_vision.available():
                     self.note("请先运行 tools/install_local_vision.ps1 安装本机模型。")
                     return

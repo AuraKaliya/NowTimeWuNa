@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import re
+from uuid import uuid4
 from dataclasses import dataclass, field, replace
 from threading import Event
+from nowtime.application.actions.execution import ActionFence
+from nowtime.application.ports.registry import resolve
+from nowtime.application.ports.actions import ActionRequest
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from nowtime.adapters.windows import foreground as desktop, watch
+from nowtime.core import observation as watch
+from nowtime.application.ports.observation import open_feed
 
 if TYPE_CHECKING:
-    from nowtime.adapters.models.live.protocol import Engine
+    from typing import Any as Engine
     from nowtime.core.profiles import Provider
     from nowtime.core.actions import Plan
 
@@ -100,7 +105,7 @@ class Options:
         if not self.text_reply and (self.provider is not None or self.ocr):
             raise ValueError("仅文字回复会话可选择模型和本机识字。")
         if self.text_reply:
-            from nowtime.adapters.models.compatible import LOCAL_VISION
+            from nowtime.core.profiles import LOCAL_VISION
 
             if self.provider == LOCAL_VISION and self.alerts:
                 raise ValueError("本机小模型暂不支持自动提醒。")
@@ -126,33 +131,18 @@ class Options:
             raise ValueError("连续导航需要选择一个操作窗口。")
 
 
-class ActionFence:
-    """A retired input worker may have outlived the turn that launched it."""
-
-    def __init__(self):
-        self.released = Event()
-        self.finished_at = 0.0
-        self.released.set()
-
-    def start(self):
-        self.released.clear()
-
-    def finish(self):
-        self.finished_at = monotonic()
-        self.released.set()
-
-
 class Session:
     """One explicit scope. Closing it invalidates all notices, frames and context."""
 
     interval = 10.0
 
     def __init__(self, options, notify, factory=None):
+        self.session_id = uuid4().hex
         self.options = options
         self.source = options.source
         self.notify = notify
         self.closed = Event()
-        self.feed = (factory or watch.Watch)(self.source, self.receive) if self.source else None
+        self.feed = (factory or open_feed)(self.source, self.receive) if self.source else None
         if options.deep:
             self.interval = 5.0
         self.dialogue = []
@@ -346,30 +336,17 @@ class Session:
             # Snapshots only enter this feed through the family's validated sampler.
             latest = self.feed.latest(max_age=1.5)
             return bool(latest and latest.snapshot is snap and snap.hwnd and snap.pid)
-        return (snap.hwnd, snap.pid) == (src.hwnd, src.pid) and desktop.same_title(
+        return (snap.hwnd, snap.pid) == (src.hwnd, src.pid) and resolve("observation").same_title(
             snap.title, src.title
         )
 
     def same_scene(self, plan: Plan):
-        from nowtime.adapters.windows.displays import same_binding
-
+        """用认领计划的处理器核对同一对象，不能切换为另一种执行方式。"""
         frame = self.feed.latest(max_age=1.5)
         if frame is None or frame.snapshot is None or not self.owns(frame.snapshot):
             return False
-        old, new = plan.snapshot, frame.snapshot
-        if plan.action["type"] in ("move", "open"):
-            from nowtime.adapters.apps.explorer.file_tasks import rebind
-
-            try:
-                rebind(plan, new)
-                return self.options.autonomous
-            except desktop.DesktopError:
-                return False
-        if (old.hwnd, old.pid, old.title, old.rect) != (new.hwnd, new.pid, new.title, new.rect):
+        try:
+            resolve("actions").bind(ActionRequest(plan, self.options.autonomous), frame.snapshot)
+            return True
+        except watch.DesktopError:
             return False
-        if not same_binding(old, new, plan.action):
-            return False
-        if "id" in plan.action:
-            i = plan.action["id"] - 1
-            return i < len(new.controls) and old.controls[i] == new.controls[i]
-        return True

@@ -4,65 +4,23 @@ from __future__ import annotations
 
 from time import monotonic
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from nowtime.application.ports.registry import resolve as service
+from nowtime.application.ports.runtime import mailbox, QTimer
 
-from nowtime.adapters.models import tool_calls as deep_model
 from nowtime.application.conversation import turns
 from nowtime.application.modes.duplex import DeepRoom
-from nowtime.ui.dialogs import DeepPicker, LivePicker
 from nowtime.application.session import Session
 
 
-class LiveLink(QObject):
-    update_ready = Signal(object, str, object)
+class LiveLink:
 
     def __init__(self, owner):
-        super().__init__(owner)
         self.owner = owner
         self.current = None
-        self.update_ready.connect(self.deliver)
+        self.update_ready = mailbox(self.deliver)
         self.timer = QTimer(self)
         self.timer.setInterval(160)
         self.timer.timeout.connect(self.tick)
-
-    def choose(self):
-        c = self.owner
-        c.panel.live.setChecked(bool(self.current))
-        if c.modal or c.working:
-            return
-        if self.current:
-            c.disarm()
-            return
-        c.open()
-        # No microphone or screen feed whilst the consent dialog is open.
-        had_mic = c.panel.mic.isChecked()
-        c.silence()
-        c.modal = dlg = LivePicker(c.panel, c.cfg)
-        dlg.voice.setChecked(had_mic)
-        accepted = dlg.exec()
-        c.modal = None
-        if accepted and not c.closing:
-            self.begin(dlg.result_options)
-        elif had_mic and not c.closing:
-            c.panel.mic.setChecked(True)
-        dlg.deleteLater()
-
-    def choose_deep(self):
-        c = self.owner
-        c.panel.deep.setChecked(bool(c.deep))
-        if c.modal or c.working or c.closing:
-            return
-        if self.current:
-            c.disarm()
-            return
-        c.open()
-        c.silence()
-        c.modal = dlg = DeepPicker(c.panel, c.cfg)
-        accepted = dlg.exec()
-        c.modal = None
-        if accepted and not c.closing:
-            self.begin(dlg.result_options)
-        dlg.deleteLater()
 
     def begin(self, options):
         c = self.owner
@@ -147,6 +105,7 @@ class LiveLink(QObject):
         if s.closed.is_set() or (s.stale and not s.source.monitor):
             self.fail("采样中断，未使用旧画面。")
             return
+        c.commands.publish()
         if s.stale:
             if c.deep:
                 c.deep.tick(now, None)
@@ -194,7 +153,7 @@ class LiveLink(QObject):
         provider = (
             s.options.provider
             if s.options.text_reply
-            else (deep_model.FLASH if c.deep else c.cfg.provider)
+            else (service("tool_calls").FLASH if c.deep else c.cfg.provider)
         )
         if provider is None:
             s.stop_notice()
@@ -262,9 +221,7 @@ class LiveLink(QObject):
             if packet is not None and not (stop.is_set() or s.closed.is_set()):
                 frame, history = packet
                 if frame.autonomous and not steps:
-                    from nowtime.adapters.apps.explorer.file_tasks import direct_plan
-
-                    plan = direct_plan(frame, goal)
+                    plan = service("actions").resolve_local(frame, goal)
                     if plan:
                         post("proposal", plan)
                         return

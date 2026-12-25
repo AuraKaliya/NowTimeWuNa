@@ -16,3 +16,6 @@ class Provider:
 
 class ProviderError(RuntimeError):
     """An error safe to display to the user. Never include credentials or response bodies."""
+
+
+LOCAL_VISION = Provider("本机 Qwen3-VL", "http://127.0.0.1:18327/v1", "Qwen3-VL-2B-Instruct", "", True)

@@ -6,15 +6,16 @@ from dataclasses import dataclass, field
 from threading import Event, Lock
 from time import monotonic
 
-from PySide6.QtCore import QObject, QSignalBlocker, Qt, QTimer, Signal
+from nowtime.application.ports.registry import resolve as service
+from nowtime.application.ports.runtime import mailbox, QTimer, QSignalBlocker
 
-from nowtime.adapters.models import tool_calls as deep_model, compatible as providers
+from nowtime.core import profiles as providers
 from nowtime.application.conversation import delegation, interaction, turns
-from nowtime.adapters.windows import foreground as desktop
-from nowtime.adapters.vision import local_vision
+from nowtime.core import observation as desktop
+from nowtime.application.ports.vision import server
 from nowtime.application import session as realtime
-from nowtime.adapters.audio.streaming_asr import DeepAudio
-from nowtime.adapters.models.deepseek.speech import DeepSpeaker
+from nowtime.application.ports.audio import DeepAudio
+from nowtime.application.ports.audio import DeepSpeaker
 from nowtime.application.modes.floor import Floor
 
 
@@ -89,17 +90,15 @@ class VoiceTurns:
         return stamp
 
 
-class DeepRoom(QObject):
+class DeepRoom:
     """One room per explicit share. No hidden fallback to an ASR upload or a text-only agent."""
 
-    signal = Signal(object, str, object)
 
     def __init__(self, c, session):
-        super().__init__()
         self.c = c
         self.s = session
         self.closed = Event()
-        self.signal.connect(self.accept, Qt.QueuedConnection)
+        self.signal = mailbox(self.accept)
         self.active = self.preview = self.reserved = None
         self.settle = QTimer(self)
         self.settle.setSingleShot(True)
@@ -131,18 +130,18 @@ class DeepRoom(QObject):
         self.local = interaction.Interaction(session) if self.text_reply else None
         self.analysis = delegation.Analysis(self) if self.text_reply else None
         self.vision = (
-            local_vision.Managed()
+            server()
             if self.text_reply and session.options.provider == providers.LOCAL_VISION
             else None
         )
         self.channel = None
         if self.text_reply:
             if session.options.provider:
-                self.channel = deep_model.FlashSession(
+                self.channel = service("tool_calls").FlashSession(
                     session.options.provider, text_reply=True, local_server=self.vision
                 )
         elif session.options.early:
-            self.channel = deep_model.FlashSession()
+            self.channel = service("tool_calls").FlashSession()
         self.floor = Floor(self)
         self.io = DeepAudio(
             self.hear,
@@ -365,9 +364,7 @@ class DeepRoom(QObject):
                 if job.stop.is_set() or self.closed.is_set():
                     return
                 if not tentative and not steps and frame and frame.autonomous:
-                    from nowtime.adapters.apps.explorer.file_tasks import direct_plan
-
-                    plan = direct_plan(frame, job.words)
+                    plan = service("actions").resolve_local(frame, job.words)
                     if plan:
                         post("proposal", plan)
                         return
@@ -403,7 +400,7 @@ class DeepRoom(QObject):
                             post("error", "画面已更新，请按当前画面重新提问。")
                             return
                         frame = job.frame = latest
-                deep_model.run(
+                service("tool_calls").run(
                     frame,
                     history,
                     job.words,

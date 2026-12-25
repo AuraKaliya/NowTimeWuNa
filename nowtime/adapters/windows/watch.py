@@ -342,3 +342,20 @@ class Watch:
             self._fail(str(exc))
         except Exception:
             self._fail("无法继续观察，请重新选择共享范围。")
+
+
+def observe_target(target, stop):
+    """单次任务读取选中窗口或显示器，拒绝同名窗口替换。"""
+    from nowtime.adapters.windows import foreground as desktop
+
+    if target.monitor:
+        from nowtime.adapters.windows import monitors
+
+        scope = Source(monitor=target.monitor, vision=target.vision, interactive=True)
+        with desktop._session() as api:
+            snap = _screen(api, scope, monitors.monitor(scope.monitor)[0], stop, 1).snapshot
+    else:
+        snap = desktop.observe(target.hwnd, target.vision)
+        if snap.pid != target.pid or not desktop.same_title(snap.title, target.title):
+            raise ValueError("窗口标题或进程已变化，未发送窗口内容。请重新选择。")
+    return snap

@@ -320,7 +320,7 @@ def setup(c, mode, windows):
     with (
         patch.object(d, "list_windows", return_value=[(s.hwnd, s.title) for s in windows]),
         patch.object(watch, "list_monitors", return_value=[]),
-        patch("nowtime.ui.dialogs._headers", return_value={}),
+        patch("nowtime.ui.dialogs.check_credentials", return_value={}),
     ):
         dlg = (LivePicker if mode == "live" else DeepPicker)(c.panel, c.cfg)
         dlg.setAttribute(Qt.WA_ShowWithoutActivating)
