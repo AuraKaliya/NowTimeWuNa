@@ -16,7 +16,7 @@ def main():
     from nowtime.adapters.vision.ocr import gpu_ocr
 
     cache = root / "build" / "ocr-cache"
-    cache.mkdir(exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
     dlls = gpu_ocr._runtime()
     if dlls is None:
         raise RuntimeError("Incomplete OCR runtime.")
