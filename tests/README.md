@@ -33,6 +33,12 @@
 
 脚本统一位于 `run/`，扩展名为 `.ps1`。各类 `test_*.py` 保留可发现的 unittest 方法。`fixtures/` 管理本类别对象与恢复，`flows/` 管理集成操作。跨类别的无业务判定辅助放在 `support/`。直接运行独立流程使用包名，例如 `python -B -X utf8 -m tests.voice.fixtures.real_speech --help`。不得在导入阶段开始真实操作。
 
+### 桌面界面离屏检查
+
+`.\tests\run\RunSession.ps1` 会在独立 Qt 离屏进程使用 100%、150%、200% 缩放，检查首页与更多菜单、权限重置、进度和诊断信息、输入草稿、停止、确认目标和对话框按钮。使用合成窗口与默认偏好，不枚举真实桌面、不连接服务、不启动设备。
+
+需要对照外观时，在项目根运行 `.\build\venv\Scripts\python.exe -B -X utf8 -m tests.session.flows.panel_preview --save`，查看 `build/界面-*.png`。离屏预览显示角色模型尚未就绪时的插画，未加载实际 Live2D、窗口管理器及显示设备。
+
 ### 同机协作与软件插件
 
 - `.\tests\run\RunActions.ps1 -Case COOP-001` 使用合成窗口检查用户接管、相同画面的不同焦点、独立任务继续、依赖改变、取消和复查。完整类别还验证延迟完成只更新进展、重复动作保护、授权失效与状态隔离。
