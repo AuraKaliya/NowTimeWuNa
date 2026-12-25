@@ -6,7 +6,7 @@ import win32gui
 
 from nowtime.application.ports.actions import Match
 from nowtime.adapters.windows import foreground as desktop, background, displays
-from nowtime.core.observation import DesktopError, Group
+from nowtime.core.observation import DesktopError, Group, Takeover
 
 
 def verify_scene(plan, new):
@@ -70,7 +70,7 @@ class WindowHandler:
             win, _ = displays.bind(original, request.plan.action)
             if ((original.activity and original.activity.blocks(win.hwnd, original.created))
                     or snapshot.activity.blocks(win.hwnd, original.created)):
-                raise DesktopError("目标窗口可能正被使用或输入状态不明，已让出操作，请核对当前状态。")
+                raise Takeover("目标窗口可能正被使用或输入状态不明，已让出操作，请核对当前状态。")
         if not verify_scene(request.plan, snapshot):
             raise DesktopError("画面或控件已改变，已撤销本步。请告诉我新的要求。")
         return request.plan

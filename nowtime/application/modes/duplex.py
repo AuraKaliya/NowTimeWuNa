@@ -597,6 +597,12 @@ class DeepRoom:
             waiting = self.s.source and self.s.source.monitor and not self.s.feed.latest(max_age=1.5)
             if (kind == "proposal" and not isinstance(value, Worklist) and not waiting
                     and not self.s.same_scene(value)):
+                if (self.s.options.autonomous and self.channel and not job.local and not value.direct
+                        and self.s.collaboration.yielded(value)):
+                    self.say("", end=True)
+                    c.reply = None
+                    c.on_message(job.token, "check_activity", None)
+                    return
                 c.on_message(job.token, "error", "窗口发生变化，未执行旧操作。请按当前画面重新说明。")
                 return
             if not spoken:

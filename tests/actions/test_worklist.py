@@ -61,6 +61,13 @@ class WorklistTests(TestCase):
         self.assertFalse(task.complete)
         self.assertIn("让出", task.status())
 
+    def test_no_input_during_uncertain_routing_then_recheck(self):
+        f = scene()
+        task = checklist(f, "分别勾选显示行号、自动换行")
+        missed = replace(f, snapshot=replace(f.snapshot, activity=Activity(False)))
+        self.assertIsNone(task.choose(missed))
+        self.assertEqual(task.choose(scene(sequence=2)).action["id"], 1)
+
     def test_do_not_reissue_or_rebind_to_replacement(self):
         f = scene()
         task = checklist(f, "依次勾选显示行号、自动换行")
@@ -143,3 +150,70 @@ class WorkflowTests(TestCase):
         dispatch.execute(self.owner, True)
         self.execute.assert_not_called()
         self.assertIsNone(self.owner.session.worklist)
+
+    def test_dependency_changed_while_awaiting_second_step(self):
+        self.start = scene((True, False))
+        self.feed.latest.return_value = self.start
+        task = checklist(self.start, "依次勾选显示行号、自动换行")
+        self.owner.on_message(1, "proposal", task)
+        self.assertEqual(self.owner.pending.action["id"], 2)
+        self.feed.latest.return_value = scene((False, False), sequence=2)
+        dispatch.execute(self.owner, True)
+        self.execute.assert_not_called()
+
+    def test_dependency_changed_inside_worker(self):
+        self.start = scene((True, False))
+        self.feed.latest.return_value = self.start
+        task = checklist(self.start, "依次勾选显示行号、自动换行")
+        self.owner.on_message(1, "proposal", task)
+        commits = []
+
+        def change_first(snap, action, stop):
+            self.feed.latest.return_value = scene((False, False), sequence=2)
+            stop.before_write()
+            commits.append(action)
+
+        self.execute.side_effect = change_first
+        dispatch.execute(self.owner, True)
+        self.assertFalse(commits)
+        self.assertEqual(self.owner.action_fence.last.submission, "未发出")
+
+    def test_late_user_completion_only_updates_observation(self):
+        initial = scene(held=1)
+        self.feed.latest.return_value = initial
+        self.feed.history.return_value = ()
+        task = checklist(initial, "依次勾选显示行号、自动换行")
+        c = self.owner
+        c.on_message(1, "proposal", task)
+        task.after -= 5
+        self.sample(held=1, sequence=2)
+        self.assertIs(c.session.review, task)
+        self.feed.latest.return_value = scene((True, False), sequence=3)
+        c.session.sample(monotonic())
+        self.assertIn("1/2", c.session.collaboration.status())
+        self.feed.latest.return_value = scene((True, True), sequence=4)
+        c.session.sample(monotonic())
+        self.assertIn("2/2", c.session.collaboration.status())
+        self.assertIsNone(c.session.review)
+        self.schedule.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_model_takes_fresh_look_and_cannot_return_to_previously_held_window(self):
+        session = self.owner.session
+        task = checklist(self.start, "分别勾选显示行号、自动换行")
+        plan = task.choose(self.start)
+        self.owner.pending = plan
+        self.feed.latest.return_value = scene(held=1, sequence=2)
+        dispatch.execute(self.owner, True)
+        self.execute.assert_not_called()
+        self.owner.analyze.assert_called_once()
+        self.assertTrue(session.collaboration.yielded(plan))
+        latest = scene(sequence=3)
+        summary = session.collaboration.summary(latest.snapshot)
+        self.assertEqual(summary["本轮已让出控件"], [1])
+        with self.assertRaisesRegex(DesktopError, "让出"):
+            session.collaboration.guard(replace(plan, snapshot=latest.snapshot))
+        other = replace(plan, snapshot=latest.snapshot, action={"type": "click", "id": 2})
+        session.collaboration.guard(other)
+        session.begin("重选第一项")
+        session.collaboration.guard(plan)

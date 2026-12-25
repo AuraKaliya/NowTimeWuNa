@@ -1,0 +1,13 @@
+{
+  "id": "BLENDER-001",
+  "revision": 1,
+  "scope": "RealApps",
+  "goal": "在 Blender 独立出厂场景内核实专业插件的观察、统计开关和用户优先",
+  "targets": [
+    "tests.apps.flows.blender_flow"
+  ],
+  "checks": [
+    "使用后台模式，不打开用户工程，模拟 Windows 窗口身份",
+    "核对活动物体不变、模式切换、视口统计实际结果、取消、过期和只读拒绝"
+  ]
+}

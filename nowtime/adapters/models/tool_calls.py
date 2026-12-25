@@ -100,7 +100,8 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
         if len(question) <= 256:
             messages[-1]["content"].append({"type": "text", "text": "用户问题：" + question})
     if operate:
-        commands = tuple(key for cap in frame.snapshot.capabilities for key in cap.commands)
+        active = frame.snapshot.activity
+        commands = tuple(key for cap in frame.snapshot.capabilities for key in cap.available(active))
         body.update(tools=[_tool(bool(frame.image), frame.autonomous, commands)], tool_choice="auto")
     return body
 

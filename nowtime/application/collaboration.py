@@ -45,6 +45,7 @@ class Collaboration:
         self._message = ""
         self._expected = None
         self._retired = set()
+        self._yielded = set()
         self._after = 0.0
 
     def begin(self):
@@ -53,6 +54,7 @@ class Collaboration:
             self._checks = 0
             self._message = ""
             self._retired.clear()
+            self._yielded.clear()
 
     def close(self):
         """停止接收旧执行结果，并清除本轮所有摘要。"""
@@ -62,13 +64,35 @@ class Collaboration:
             self._message = ""
             self._expected = None
             self._retired.clear()
+            self._yielded.clear()
+
+    def yield_window(self, plan):
+        """用户可能接管后，本轮不因窗口失去焦点而自动续写该窗口。"""
+        win, _ = resolve("displays").bind(plan.snapshot, plan.action)
+        with self.lock:
+            if not self._closed:
+                self._yielded.add((win.hwnd, win.pid))
+                self._message = "已让出冲突窗口。只可处理原要求中的独立目标，不能改用坐标重试。"
 
     def guard(self, plan):
         """同一轮已发出或用户改过的勾选不再自动翻转，防止模型换编号重试。"""
         target = _toggle(plan.snapshot, plan.action)
+        win = None
+        if not plan.object_action and plan.action["type"] not in ("move", "open"):
+            win, _ = resolve("displays").bind(plan.snapshot, plan.action)
         with self.lock:
+            if win and (win.hwnd, win.pid) in self._yielded:
+                raise DesktopError("本轮已让出该窗口，请明确交还后重新操作。")
             if self._closed or (target and target[0] in self._retired):
                 raise DesktopError("这项设置已操作或状态改变，已保留现场，请重新指定。")
+
+    def yielded(self, plan):
+        """对照提议当时的对象判断是否需要告知模型局部让出。"""
+        if plan.object_action or plan.action["type"] in ("move", "open"):
+            return False
+        win, _ = resolve("displays").bind(plan.snapshot, plan.action)
+        with self.lock:
+            return (win.hwnd, win.pid) in self._yielded
 
     def observe(self, snap):
         """只核实退出后对同一控件的回读，场景不明或用户正在操作时继续等待。"""
@@ -141,6 +165,7 @@ class Collaboration:
             if self._closed:
                 return {}
             last, note, count = self._last, self._message, self._checks
+            yielded = self._yielded.copy()
         activity = snap.activity
         known = activity is not None and activity.known
         info = {
@@ -148,8 +173,19 @@ class Collaboration:
                      "目标窗口可能正被使用" if activity.occupied else "未发现目标被占用"),
             "依据": sorted({signal for _, signal in activity.occupied}) if known else [],
             "占用控件": list(activity.controls) if known else [],
+            "窗口内有焦点的控件": [i for i, node in enumerate(snap.controls, 1)
+                                 if known and node.focused and i in activity.controls],
             "复查次数": count,
         }
+        if yielded:
+            info["本轮已让出控件"] = []
+            for i in range(1, len(snap.controls) + 1):
+                try:
+                    win, _ = resolve("displays").bind(snap, {"type": "click", "id": i})
+                except DesktopError:
+                    continue
+                if (win.hwnd, win.pid) in yielded:
+                    info["本轮已让出控件"].append(i)
         if last:
             info["乌娜最近动作"] = {
                 "操作": last.kind, "提交": last.submission, "效果": last.effect, "已退出": last.exited,
@@ -158,7 +194,8 @@ class Collaboration:
             info["任务进展"] = note
         if snap.capabilities:
             info["专业软件"] = [
-                {"软件": cap.provider, "当前状态": cap.state, "可用操作": list(cap.commands)}
+                {"软件": cap.provider, "当前状态": cap.state,
+                 "可用操作": list(cap.available(activity))}
                 for cap in snap.capabilities
             ]
         return info

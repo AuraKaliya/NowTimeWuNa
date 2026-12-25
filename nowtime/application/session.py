@@ -141,6 +141,7 @@ class Session:
         self.session_id = uuid4().hex
         self.collaboration = Collaboration()
         self.worklist = None
+        self.review = None
         self.options = options
         self.source = options.source
         self.notify = notify
@@ -183,6 +184,7 @@ class Session:
         self.closed.set()
         self.collaboration.close()
         self.worklist = None
+        self.review = None
         self.deferred = None
         self.stop_notice()
         if self.feed:
@@ -213,6 +215,7 @@ class Session:
 
     def begin(self, text):
         self.silence()
+        self.review = None
         self.collaboration.begin()
         self.last_user = text
         self.interrupted = False
@@ -285,6 +288,13 @@ class Session:
             return None
         self.latest_version = frame.version
         self.sampled = frame.created
+        if (self.review and self.options.autonomous and frame.snapshot and self.owns(frame.snapshot)
+                and frame.created > self.after):
+            # 交还后仍能发现用户自行完成的结果。这里只更新进度，不调用任何执行入口。
+            status = self.review.review(frame)
+            self.collaboration.note(status)
+            if self.review.complete:
+                self.review = None
         changes = self.feed.history()
         change = frame if frame.changed else (changes[-1] if changes else None)
         if change is not None and (
@@ -356,5 +366,8 @@ class Session:
         try:
             resolve("actions").bind(ActionRequest(plan, self.options.autonomous), frame.snapshot)
             return True
+        except watch.Takeover:
+            self.collaboration.yield_window(plan)
+            return False
         except watch.DesktopError:
             return False

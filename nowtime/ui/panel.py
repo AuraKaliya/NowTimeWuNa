@@ -646,8 +646,10 @@ class Panel(QWidget):
         self.scope_text.setText(f"已主动提醒 {count} 次" if monitored else idle)
         if frame.snapshot and frame.snapshot.capabilities:
             caps = frame.snapshot.capabilities
+            activity = frame.snapshot.activity
+            writable = any(key in cap.writes for cap in caps for key in cap.available(activity))
             self.scope_text.setText("、".join(cap.provider for cap in caps) +
-                                    (" · 可后台操作" if any(cap.writes for cap in caps) else " · 仅查询"))
+                                    (" · 插件可操作" if writable else " · 插件可查询"))
             self.scope_text.setToolTip(escape("\n".join(cap.state for cap in caps)))
         pic = QPixmap()
         self._frame = None

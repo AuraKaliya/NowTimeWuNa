@@ -1,7 +1,7 @@
 """One action at a time, bound to the session's selected input path."""
 
 import re
-from nowtime.core.observation import DesktopError
+from nowtime.core.observation import DesktopError, Takeover
 from nowtime.application.ports.registry import resolve
 from nowtime.application.ports.actions import ActionRequest
 from nowtime.application.actions.execution import ExecutionContext
@@ -84,6 +84,7 @@ def execute(c, automatic):
         and c.deep.active.local.plan is item
     )
     dispatcher = resolve("actions")
+    task = session.worklist if virtual else None
     try:
         dispatcher.describe(item.snapshot, item.action)
         snapshot = item.snapshot
@@ -94,6 +95,8 @@ def execute(c, automatic):
             snapshot = frame.snapshot
         if virtual:
             session.collaboration.guard(item)
+            if task:
+                task.validate(session, item)
         handler, request = dispatcher.bind(ActionRequest(item, virtual, automatic, exact_toggle), snapshot)
         item = request.plan
         windows = () if virtual else (int(c.panel.winId()), int(c.pet.winId()))
@@ -104,6 +107,14 @@ def execute(c, automatic):
 
             after_step(c, submitted=False)
             return
+        if virtual and isinstance(exc, Takeover):
+            session.collaboration.yield_window(item)
+            if not c.native.call and not item.direct and not exact_toggle and (
+                    not c.deep or c.deep.channel is not None):
+                c.panel.virtual_cursor(None, "")
+                c.panel.add(str(exc), "hint")
+                c.on_message(c.generation, "check_activity", None)
+                return
         if virtual and isinstance(exc, DesktopError):
             session.collaboration.note("未发出，需核对用户活动和当前目标")
         c.hold()
@@ -112,7 +123,7 @@ def execute(c, automatic):
     c.working = True
     c.activity = "正在后台操作…" if virtual else "正在操作…"
     c.panel.close_plan()
-    if c.session and not c.native.call and c.cfg.read_aloud and not c.muted_turn:
+    if c.session and not item.object_action and not c.native.call and c.cfg.read_aloud and not c.muted_turn:
         if c.deep:
             if not c.text:
                 c.deep.say(turns.narrate(item), end=True)
@@ -129,7 +140,8 @@ def execute(c, automatic):
 
     def confirmed(stop, post):
         """仅执行已批准的实例，先等嵌套执行实际退出再交付结果。"""
-        context = ExecutionContext(item.action_id, stop, post, collaboration=facts)
+        context = ExecutionContext(item.action_id, stop, post, collaboration=facts,
+                                   validate=(lambda: task.validate(session, item)) if task else None)
         try:
             if not virtual and stop.wait(0.10):
                 raise DesktopError("本步已取消。")

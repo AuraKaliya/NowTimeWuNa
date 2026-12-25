@@ -13,6 +13,8 @@ from unittest.mock import Mock, patch
 
 from nowtime.adapters.windows import background as bg
 from nowtime.adapters.apps.browser import controls as browser
+from nowtime.adapters.apps.browser.handler import BrowserChecklist
+from nowtime.application.actions.execution import ExecutionContext
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows.input_focus import Routing
 
@@ -125,3 +127,26 @@ class ChromiumControls(unittest.TestCase):
         with patch.object(browser, "is_browser", return_value=False):
             self.assertFalse(self.dispatch())
         self.lookup.assert_not_called()
+
+    def test_only_managed_sessions_offer_checklist(self):
+        check = BrowserChecklist()
+        self.session.closed.is_set.return_value = False
+        self.session.stalled = False
+        self.session.ready.is_set.return_value = True
+        boxes = tuple(replace(self.control, role=50002, checked=value, runtime_id=(i,))
+                      for i, value in enumerate((True, True, False, None)))
+        snap = replace(self.snap, controls=boxes)
+        cap = check.inspect(snap)
+        self.assertEqual(cap.writes, ())
+        cmd = check.command("检查协作窗口勾选状态")
+        context = ExecutionContext("read", self.stop, None)
+        result = check.apply(snap, cap, cmd, context)
+        self.assertEqual(result.submission, "未发出")
+        self.assertIn("已勾选 2 个，未勾选 1 个，状态未知 1 个", result.message)
+        self.session.invoke.assert_not_called()
+        with self.assertRaises(d.DesktopError):
+            check.apply(replace(snap, controls=boxes[1:]), cap, cmd, context)
+        self.session.closed.is_set.return_value = True
+        self.assertIsNone(check.inspect(snap))
+        self.lookup.return_value = None
+        self.assertIsNone(check.inspect(snap))

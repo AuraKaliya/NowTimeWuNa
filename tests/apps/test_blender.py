@@ -73,6 +73,8 @@ class BlenderTests(TestCase):
 
     def test_taken_view_remains_readable_but_not_writable(self):
         snap = replace(self.snap, activity=Activity(True, ((self.snap.hwnd, "前台"),)))
+        self.assertEqual(self.cap.available(snap.activity), (handler.READ,))
+        self.assertEqual(self.cap.available(None), (handler.READ,))
         plan = self.router.resolve_local(self.frame, "开启 Blender 视口统计")
         with self.assertRaisesRegex(DesktopError, "让出"):
             self.router.bind(ActionRequest(plan, True), snap)

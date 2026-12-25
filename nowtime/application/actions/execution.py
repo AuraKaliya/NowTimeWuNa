@@ -42,16 +42,19 @@ class ActionFence:
 class ExecutionContext:
     """一次提交许可。子任务可以晚于调用方返回，仍归原动作。"""
 
-    def __init__(self, action_id, stop, post, *, collaboration=None):
+    def __init__(self, action_id, stop, post, *, collaboration=None, validate=None):
         """限定可用的停止信号、动作标识及进度回调。"""
         self.action_id, self.stop, self.post = action_id, stop, post
         self.collaboration = collaboration
+        self._validate = validate
         self._lock = Lock()
         self.submission = "未发出"
         self._children = []
 
     def commit(self):
         """在资源线程最终校验后占用一次许可，取消不能撤销已提交事实。"""
+        if self._validate and not self.stop.is_set():
+            self._validate()
         with self._lock:
             if self.stop.is_set() or self.submission != "未发出":
                 raise DesktopError("本步已取消或已经提交。")

@@ -68,6 +68,7 @@ def cancel(self):
     if self.session:
         self.session.deferred = None
         self.session.worklist = None
+        self.session.review = None
     self.commands.generation += 1
     self.voice.stop()
     if self.deep:
@@ -145,6 +146,7 @@ def on_message(self, token, kind, value):
     if self.closing or token != self.generation or self.stop.is_set():
         return
     outcome = None
+    remember_outcome = False
     if kind == "proposal" and isinstance(value, worklist.Worklist):
         if not operations.autonomous(self) or self.native.call or self.session.worklist:
             return
@@ -194,6 +196,7 @@ def on_message(self, token, kind, value):
                 outcome = operations.receipt(value) + "，正在核对结果。"
     if kind == "file_result":
         item, outcome = value
+        remember_outcome = True
         self.working = False
         if item.direct:
             kind, value = "result", outcome
@@ -243,7 +246,7 @@ def on_message(self, token, kind, value):
         self.restore_windows()
         self.steps.append(value)
         self.panel.add(outcome or operations.receipt(value), "hint")
-        if outcome and self.session and not outcome.endswith("正在核对结果。"):
+        if remember_outcome and self.session:
             self.session.remember("assistant", outcome)
         limit = 12 if self.session else 6
         if len(self.steps) >= limit:

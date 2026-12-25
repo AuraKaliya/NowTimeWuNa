@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from time import monotonic
 from typing import Protocol
 
 from nowtime.application.ports.registry import resolve
@@ -18,6 +19,7 @@ class Assessment:
     satisfied: bool = False
     plan: Plan | None = None
     reason: str = ""
+    waiting: bool = False
 
 
 class Goal(Protocol):
@@ -58,7 +60,7 @@ class Checkbox:
             return Assessment(reason="目标身份改变")
         activity = snap.activity
         if not activity or not activity.known:
-            return Assessment(reason="输入状态未知")
+            return Assessment(reason="等待输入状态稳定", waiting=True)
         if any(hwnd == identity[0] for hwnd, _ in activity.occupied):
             return Assessment(reason="让出窗口")
         if checked == self.checked:
@@ -112,6 +114,22 @@ class Worklist:
         self.current.reason = "让出目标"
         self.current = self.plan = None
 
+    def validate(self, session, item):
+        """预告后和提交前分别确认原对象及所有前置结果，不在工作线程改动任务。"""
+        frame = session.feed.latest(max_age=1.5)
+        step = self.current
+        if (session.worklist is not self or not step or not self.plan or item.action_id != self.plan.action_id
+                or not frame or frame.version < self.version or not frame.snapshot
+                or session.closed.is_set() or not session.owns(frame.snapshot)):
+            raise DesktopError("当前任务或授权现场已改变。")
+        frame = replace(frame, autonomous=True)
+        for index in step.requires:
+            if not self.steps[index].goal.inspect(frame).satisfied:
+                raise DesktopError("前置结果已改变，后续操作已暂停。")
+        current = step.goal.inspect(frame)
+        if current.plan is None or current.plan.action != item.action:
+            raise DesktopError("目标已被接管、满足或改变，请重新核对。")
+
     def choose(self, frame):
         """操作后核实所有依赖。已交还的目标只允许只读更新。"""
         if (self.current is not None or not frame.autonomous or not frame.snapshot
@@ -124,14 +142,15 @@ class Worklist:
                 result = step.goal.inspect(frame)
             except DesktopError:
                 result = Assessment(reason="待重新定位")
-            if step.satisfied and not result.satisfied:
+            if step.satisfied:
                 step.retired = True
             step.satisfied = result.satisfied
             step.reason = result.reason
             if result.satisfied:
                 continue
             if result.reason:
-                step.retired = True
+                if not result.waiting:
+                    step.retired = True
             elif step.issued:
                 step.reason = "已提交，效果待核对"
             elif step.retired:
@@ -147,6 +166,19 @@ class Worklist:
         count = sum(s.satisfied for s in self.steps)
         left = "，".join(f"「{s.goal.label}」{s.reason}" for s in self.steps if not s.satisfied and s.reason)
         return f"已核实 {count}/{len(self.steps)} 项" + ("。" + left if left else "。")
+
+    def review(self, frame):
+        """等待较久时归还交互权，此后只能更新结果，不能恢复旧动作。"""
+        if frame.version > self.version and frame.created > self.after:
+            self.version = frame.version
+            for step in self.steps:
+                try:
+                    result = step.goal.inspect(frame)
+                except DesktopError:
+                    result = Assessment(reason="目标已改变")
+                step.satisfied = result.satisfied
+                step.reason = "" if result.satisfied else (result.reason or "保留当前状态")
+        return self.status()
 
 
 def checklist(frame, text):
@@ -166,10 +198,9 @@ def checklist(frame, text):
         steps.append(Step(goal, tuple(range(i)) if hit[1] == "依次" else ()))
     return Worklist(steps)
 
+
 def advance(owner, frame, now):
     """只由会话主线程推进，从预告到读回始终共用原代次和停止标志。"""
-    from dataclasses import replace
-
     session = owner.session
     task = session.worklist if session else None
     if not task or not frame or not frame.snapshot or owner.stop.is_set() or owner.near or owner.modal:
@@ -190,6 +221,8 @@ def advance(owner, frame, now):
     if task.complete or (task.after and now - task.after > 3.5):
         session.worklist = None
         owner.on_message(owner.generation, "result", status)
+        if not task.complete and owner.session is session and not session.closed.is_set():
+            session.review = task
         return
     if not task.after:
         task.after = now
@@ -199,8 +232,6 @@ def advance(owner, frame, now):
 
 def after_step(owner, *, submitted):
     """停止重复提交，留给下一次新采样核对。"""
-    from time import monotonic
-
     task = owner.session.worklist
     if submitted:
         task.submitted()

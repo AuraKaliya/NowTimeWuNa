@@ -205,6 +205,7 @@ class Watch:
 
     def __init__(self, source: Source, on_event: Callable):
         self.source = source
+        self._observe_input = False
         self._inspect = None
         self._emit = on_event
         self._lock = threading.Lock()
@@ -217,7 +218,8 @@ class Watch:
         self._timer = threading.Thread(target=self._watchdog, name="Observer timeout", daemon=True)
 
     def inspect_objects(self, inspect):
-        """仅在获准的单窗自主会话启用专业对象观察。"""
+        """所有自主会话核对输入，只在单窗启用专用对象观察。"""
+        self._observe_input = True
         if not self.source.monitor and not self.source.peers and not self.source.follow:
             self._inspect = inspect
 
@@ -315,7 +317,7 @@ class Watch:
                     version += 1
                     if self._stop.is_set():
                         return
-                    if frame.snapshot is not None:
+                    if frame.snapshot is not None and self._observe_input:
                         prior = previous.snapshot.activity if previous and previous.snapshot else None
                         activity = input_focus.activity(frame.snapshot, prior)
                         snapshot = replace(frame.snapshot, activity=activity)

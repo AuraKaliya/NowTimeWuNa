@@ -184,6 +184,7 @@ def _scan(api, hwnd, rect, vision):
         "Name",
         "BoundingRectangle",
         "IsEnabled",
+        "HasKeyboardFocus",
         "IsPassword",
         "RuntimeId",
         "ToggleToggleState",
@@ -255,6 +256,7 @@ def _scan(api, hwnd, rect, vision):
                 bool(_RISK.search(name)),
                 checked,
                 selected,
+                focused=obj.GetCachedPropertyValueEx(_UI.UIA_HasKeyboardFocusPropertyId, True) is True,
             )
         )
     if vision and nodes.Length > 1400:

@@ -30,6 +30,10 @@ class DesktopError(RuntimeError):
     pass
 
 
+class Takeover(DesktopError):
+    """目标的输入权限有冲突，不能作普通定位失败重新尝试。"""
+
+
 class FrameMoved(DesktopError):
     """Discard a moving or partially updated window frame and sample again."""
 
@@ -51,6 +55,7 @@ class Control:
     selected: bool | None = None
     # 资源管理器名称单元格相对整行的位置，拼接多个窗口时保留偏移量。
     name_cell: tuple[int, int, int, int] | None = None
+    focused: bool = field(default=False, kw_only=True, repr=False, compare=False)
 
     @property
     def hit_box(self):
@@ -94,6 +99,12 @@ class Capability:
     state: str
     commands: tuple[str, ...]
     writes: tuple[str, ...] = ()
+
+    def available(self, activity):
+        """工具声明、协作状态和面板统一按现场过滤，执行时仍须完整复核。"""
+        if activity and activity.known and not activity.occupied:
+            return self.commands
+        return tuple(key for key in self.commands if key not in self.writes)
 
 
 @dataclass(frozen=True)

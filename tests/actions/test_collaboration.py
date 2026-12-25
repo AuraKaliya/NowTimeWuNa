@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from nowtime.adapters.windows import input_focus as focus
+from nowtime.adapters.windows import watch
 from nowtime.adapters.models import tool_calls
 from nowtime.application.actions.execution import ExecutionContext
 from nowtime.application.collaboration import recheck
@@ -56,6 +57,47 @@ class ActivityTests(TestCase):
             with self.assertRaises(DesktopError):
                 focus.require_background(5)
             self.assertFalse(focus.activity(frame(1).snapshot).known)
+
+    def test_watcher_filters_focus_and_plugin_scope(self):
+        received = Event()
+        samples = []
+
+        def callback(kind, data):
+            """只取首帧，无真实画面。"""
+            if kind == "frame" and not received.is_set():
+                samples.append(data)
+                received.set()
+
+        f = frame(1)
+        snap = replace(f.snapshot, controls=(replace(f.snapshot.controls[0], focused=True),))
+        for authorized in (False, True):
+            received.clear()
+            samples.clear()
+            feed = watch.Watch(SRC, callback)
+            inspect = Mock(return_value=())
+            if authorized:
+                feed.inspect_objects(inspect)
+            with (patch.object(focus.d, "_session"),
+                  patch.object(watch, "_sample", return_value=replace(f, snapshot=snap)),
+                  patch.object(focus, "current", return_value=focus.Routing(5, 5, 0)) as routing):
+                feed.start()
+                try:
+                    self.assertTrue(received.wait(2))
+                finally:
+                    feed.close()
+                    self.assertTrue(feed.wait_closed())
+                self.assertEqual(routing.called, authorized)
+                self.assertEqual(inspect.called, authorized)
+                data = self.session.collaboration.summary(samples[0].snapshot)
+                self.assertEqual(data["窗口内有焦点的控件"], [1] if authorized else [])
+
+    def test_group_and_display_do_not_enable_professional_discovery(self):
+        group = replace(SRC, peers=(replace(SRC, hwnd=123),))
+        for src in (group, watch.Source(monitor=1), replace(SRC, follow=True)):
+            feed = watch.Watch(src, Mock())
+            feed.inspect_objects(Mock())
+            self.assertTrue(feed._observe_input)
+            self.assertIsNone(feed._inspect)
 
     def test_equal_is_not_new(self):
         f = frame(1)
