@@ -119,6 +119,9 @@ class _Narrator:
         stream.Format = fmt
         self._voice.AllowAudioOutputFormatChangesOnNextSet = False
         self._voice.AudioOutputStream = stream
+        # 部分 Windows 语音引擎拒绝空请求。保持已配置的内存输出，不向设备发声。
+        if not text.strip():
+            return b""
         self._voice.Speak(text, 16)  # SVSFIsNotXML. Never interpret model text as SSML.
         return bytes(stream.GetData())
 

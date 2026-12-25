@@ -203,6 +203,18 @@ class VoiceTests(unittest.TestCase):
         self.assertTrue(any(k == "error" and "模型缺失" in t for k, t in self.events))
         load.assert_called_once()
 
+    def test_empty_narration_does_not_speak(self):
+        """空白旁白不调用合成，正常文本仍使用内存流和纯文本标志。"""
+        from unittest.mock import Mock
+
+        engine = voice._Narrator.__new__(voice._Narrator)
+        engine._voice, engine._dispatch = Mock(), Mock()
+        engine._dispatch.return_value.GetData.return_value = b"pcm"
+        self.assertEqual(engine.render("  "), b"")
+        engine._voice.Speak.assert_not_called()
+        self.assertEqual(engine.render("示例"), b"pcm")
+        engine._voice.Speak.assert_called_once_with("示例", 16)
+
     @unittest.skipUnless(os.name == "nt", "Windows SAPI only")
     def test_sapi_memory_stream_configuration(self):
         engine = voice._Narrator()
