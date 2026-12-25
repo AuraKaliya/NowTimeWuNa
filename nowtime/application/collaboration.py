@@ -8,18 +8,41 @@ from threading import Lock
 from time import monotonic
 
 from nowtime.application.ports.registry import resolve
-from nowtime.core.observation import DesktopError, _control
+from nowtime.core.observation import DesktopError, _control, _point, inside
 
 
 def _toggle(snap, action):
     """将勾选动作绑定到原窗口和稳定控件，不保存输入内容或屏幕。"""
-    if action.get("type") != "click" or "id" not in action:
+    if action.get("type") != "click":
         return None
     window, local = resolve("displays").bind(snap, action)
-    node = _control(window, local)
+    if "id" in local:
+        node = _control(window, local)
+    else:
+        point = _point(window, local)
+        hits = [n for n in window.controls if n.role == 50002 and inside(point, n.box)]
+        if len(hits) != 1:
+            return None
+        node = hits[0]
     if node.role == 50002 and type(node.checked) is bool and node.runtime_id:
         return (window.hwnd, window.pid, window.title, node.runtime_id, node.name), node.checked
     return None
+
+
+def _write_targets(plan):
+    """只读命令无写目标。跨窗口文件操作要分别核对两个端点。"""
+    snap, action = plan.snapshot, plan.action
+    if plan.object_action:
+        if any(action["type"] in cap.writes for cap in snap.capabilities):
+            return {(snap.hwnd, snap.pid)}
+        return set()
+    bind = resolve("displays").bind
+    if action["type"] in ("move", "open"):
+        windows = [bind(snap, {"type": "open", "id": action[key]})[0]
+                   for key in ("id", "to_id") if key in action]
+    else:
+        windows = [bind(snap, action)[0]]
+    return {(win.hwnd, win.pid) for win in windows}
 
 
 @dataclass(frozen=True)
@@ -66,33 +89,37 @@ class Collaboration:
             self._retired.clear()
             self._yielded.clear()
 
-    def yield_window(self, plan):
+    def yield_window(self, plan, windows=()):
         """用户可能接管后，本轮不因窗口失去焦点而自动续写该窗口。"""
-        win, _ = resolve("displays").bind(plan.snapshot, plan.action)
+        targets = windows or _write_targets(plan)
         with self.lock:
             if not self._closed:
-                self._yielded.add((win.hwnd, win.pid))
+                self._yielded.update(targets)
                 self._message = "已让出冲突窗口。只可处理原要求中的独立目标，不能改用坐标重试。"
 
     def guard(self, plan):
         """同一轮已发出或用户改过的勾选不再自动翻转，防止模型换编号重试。"""
         target = _toggle(plan.snapshot, plan.action)
-        win = None
-        if not plan.object_action and plan.action["type"] not in ("move", "open"):
-            win, _ = resolve("displays").bind(plan.snapshot, plan.action)
+        targets = _write_targets(plan)
         with self.lock:
-            if win and (win.hwnd, win.pid) in self._yielded:
+            if self._yielded.intersection(targets):
                 raise DesktopError("本轮已让出该窗口，请明确交还后重新操作。")
             if self._closed or (target and target[0] in self._retired):
                 raise DesktopError("这项设置已操作或状态改变，已保留现场，请重新指定。")
 
     def yielded(self, plan):
         """对照提议当时的对象判断是否需要告知模型局部让出。"""
-        if plan.object_action or plan.action["type"] in ("move", "open"):
-            return False
-        win, _ = resolve("displays").bind(plan.snapshot, plan.action)
+        targets = _write_targets(plan)
         with self.lock:
-            return (win.hwnd, win.pid) in self._yielded
+            return not self._yielded.isdisjoint(targets)
+
+    def scoped(self, snap):
+        """模型工具和只读摘要遵守本轮让出，不修改观察器保存的软件事实。"""
+        if snap.capabilities:
+            with self.lock:
+                if (snap.hwnd, snap.pid) in self._yielded:
+                    return replace(snap, capabilities=tuple(replace(c, yielded=True) for c in snap.capabilities))
+        return snap
 
     def observe(self, snap):
         """只核实退出后对同一控件的回读，场景不明或用户正在操作时继续等待。"""
@@ -196,7 +223,7 @@ class Collaboration:
             info["专业软件"] = [
                 {"软件": cap.provider, "当前状态": cap.state,
                  "可用操作": list(cap.available(activity))}
-                for cap in snap.capabilities
+                for cap in self.scoped(snap).capabilities
             ]
         return info
 

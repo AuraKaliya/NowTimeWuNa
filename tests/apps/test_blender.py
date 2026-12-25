@@ -90,6 +90,28 @@ class BlenderTests(TestCase):
         self.assertNotIn(self.cap.identity, str(body))
         self.assertIn("3 个物体", str(body))
 
+    def test_yielded_window_stays_read_only_even_after_focus_leaves(self):
+        facts = Collaboration()
+        write = self.router.resolve_local(self.frame, "开启 Blender 视口统计")
+        read = self.router.resolve_local(self.frame, "检查 Blender 视口")
+        facts.yield_window(write)
+        self.assertTrue(facts.yielded(write))
+        with self.assertRaisesRegex(DesktopError, "让出"):
+            facts.guard(write)
+        facts.guard(read)
+        self.assertEqual(facts.summary(self.snap)["专业软件"][0]["可用操作"], [handler.READ])
+        scoped = facts.scoped(self.snap)
+        body = tool_calls._payload(replace(self.frame, snapshot=scoped, collaboration=facts.encode(scoped)),
+                                   (), "检查视口", [], [], True)
+        names = body["tools"][0]["function"]["parameters"]["properties"]["type"]["enum"]
+        self.assertIn(handler.READ, names)
+        self.assertNotIn(handler.ON, names)
+        self.router.bind(ActionRequest(replace(read, snapshot=scoped), True), self.snap)
+        with self.assertRaisesRegex(DesktopError, "让出"):
+            self.router.bind(ActionRequest(replace(write, snapshot=scoped), True), self.snap)
+        facts.begin()
+        facts.guard(write)
+
     def test_unknown_fields_expiry_and_permissions(self):
         for fields in ({"at": perf_counter() - 3}, {"stats": 1}, {"count": -1}, {"mode": {}},
                        {"identity": "other"}, {"revision": True}):

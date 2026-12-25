@@ -161,6 +161,19 @@ class ActivityTests(TestCase):
         self.assertFalse(released.blocks(5, snap.created + 1))
         self.assertFalse(released.blocks(6, snap.created - 1))
 
+    def test_coordinates_and_id_cannot_repeat_the_same_toggle(self):
+        snap = replace(frame(1).snapshot, image="fixture")
+        numbered = Plan(snap, {"type": "click", "id": 1}, "")
+        point = Plan(snap, {"type": "click", "x": 15, "y": 60}, "")
+        for first, repeat in ((numbered, point), (point, numbered)):
+            facts = self.session.collaboration
+            facts.begin()
+            facts.preparing(first)
+            facts.submitted(first.action_id)
+            with self.assertRaises(DesktopError):
+                facts.guard(repeat)
+            facts.guard(Plan(snap, {"type": "click", "x": 450, "y": 460}, ""))
+
     def test_only_fresh_verified_target_counts_and_old_click_cannot_return(self):
         facts = self.session.collaboration
         src = frame(1).snapshot

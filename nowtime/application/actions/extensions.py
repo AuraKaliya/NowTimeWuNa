@@ -7,7 +7,7 @@ from time import monotonic
 
 from nowtime.application.ports.actions import ObjectPlugin
 from nowtime.core.actions import Plan
-from nowtime.core.observation import DesktopError, Group, Screen
+from nowtime.core.observation import DesktopError, Group, Screen, Takeover
 
 
 class Objects:
@@ -81,9 +81,9 @@ class Objects:
                 or before != after or not request.autonomous):
             raise DesktopError("软件对象或编辑状态已变，已保留现场。")
         if (plan.action["type"] in before.writes and
-                (not old.activity or not snapshot.activity or old.activity.blocks(old.hwnd, old.created)
+                (before.yielded or not old.activity or not snapshot.activity or old.activity.blocks(old.hwnd, old.created)
                  or snapshot.activity.blocks(old.hwnd, old.created))):
-            raise DesktopError("目标正被使用或输入状态不明，已让出控制。")
+            raise Takeover("目标正被使用或输入状态不明，已让出控制。")
         return replace(plan, snapshot=snapshot)
 
     def execute(self, request, context):

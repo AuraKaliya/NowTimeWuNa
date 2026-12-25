@@ -18,6 +18,10 @@ from nowtime.adapters.apps.explorer import (
     file_tasks,
 )
 from nowtime.application.modes import native_tools
+from nowtime.application.collaboration import Collaboration
+from nowtime.application.ports.actions import ActionRequest
+from nowtime.application.ports.registry import resolve
+from nowtime.core.observation import Activity, Takeover
 from nowtime.application.conversation import turns
 from nowtime.adapters.windows import watch, workspace
 
@@ -112,6 +116,38 @@ class FilePlanTests(unittest.TestCase):
             turns.proposal(self.s, plan.action)
         with self.assertRaisesRegex(d.ActionParameterError, "整数"):
             turns.proposal(self.s, dict(plan.action, id="1"), autonomous=True)
+
+    def test_takeover_of_destination_keeps_source_independent(self):
+        """同一轮不能通过文件命令重新进入已经让出的目标窗口。"""
+        left = replace(self.s, controls=self.s.controls[:1], image=None)
+        right = replace(self.s, hwnd=2, controls=self.s.controls[1:], image=None)
+        source = watch.Source(1, left.title, left.pid, False, peers=(watch.Source(2, right.title, right.pid, False),))
+        group = replace(workspace.combine(source, [left, right], monotonic()), activity=Activity(True))
+        plan = file_tasks.direct_plan(replace(self.frame, snapshot=group), "拖到示例")
+        fresh = replace(group, activity=Activity(True, ((2, "前台"),)))
+        with self.assertRaises(Takeover) as conflict:
+            resolve("actions").bind(ActionRequest(plan, True), fresh)
+        facts = Collaboration()
+        facts.yield_window(plan, conflict.exception.windows)
+        with self.assertRaisesRegex(d.DesktopError, "让出"):
+            facts.guard(plan)
+        facts.guard(replace(plan, action={"type": "open", "id": 1}))
+
+    def test_actor_rechecks_routing_before_directory_navigation(self):
+        """预告结束后的接管仍可阻止文件工作线程改变用户的标签页。"""
+        snap = replace(self.s, activity=Activity(True))
+        plan = file_tasks.direct_plan(replace(self.frame, snapshot=snap), "打开示例")
+        entry = Mock(snap=snap)
+        with (patch.object(explorer_controls, "apartment"), patch.object(d, "_session"),
+              patch.object(explorer_files, "_entry", return_value=entry),
+              patch.object(d, "foreground_root", return_value=snap.hwnd),
+              patch.object(explorer_files.input_focus, "require_background",
+                           side_effect=d.DesktopError("用户正在操作")) as check,
+              patch.object(explorer_files, "_open") as navigate):
+            with self.assertRaisesRegex(d.DesktopError, "用户正在操作"):
+                explorer_files.execute(plan, Event())
+        check.assert_called_once_with(snap.hwnd)
+        navigate.assert_not_called()
 
     def test_correct_before_dispatch(self):
         """未发出的错误动作可修正一次，排队的只有纠正后的有效提议。"""

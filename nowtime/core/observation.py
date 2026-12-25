@@ -33,6 +33,11 @@ class DesktopError(RuntimeError):
 class Takeover(DesktopError):
     """目标的输入权限有冲突，不能作普通定位失败重新尝试。"""
 
+    def __init__(self, message, *, windows=()):
+        """跨窗口动作只交还实际受影响的窗口，单窗口由原提议定位。"""
+        super().__init__(message)
+        self.windows = tuple(windows)
+
 
 class FrameMoved(DesktopError):
     """Discard a moving or partially updated window frame and sample again."""
@@ -99,10 +104,11 @@ class Capability:
     state: str
     commands: tuple[str, ...]
     writes: tuple[str, ...] = ()
+    yielded: bool = field(default=False, kw_only=True, compare=False)
 
     def available(self, activity):
         """工具声明、协作状态和面板统一按现场过滤，执行时仍须完整复核。"""
-        if activity and activity.known and not activity.occupied:
+        if not self.yielded and activity and activity.known and not activity.occupied:
             return self.commands
         return tuple(key for key in self.commands if key not in self.writes)
 

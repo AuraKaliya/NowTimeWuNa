@@ -4,6 +4,7 @@ from nowtime.application.ports.actions import Match
 from nowtime.adapters.apps.explorer import controls, file_tasks
 from nowtime.adapters.windows import displays
 from nowtime.adapters.windows.handler import WindowHandler
+from nowtime.core.observation import Takeover
 
 
 class ExplorerHandler(WindowHandler):
@@ -30,6 +31,15 @@ class ExplorerHandler(WindowHandler):
         """跨帧重新定位相同文件来源与目标。"""
         if request.plan.action["type"] == "click":
             return super().bind(request, snapshot)
+        old = request.plan.snapshot
+        if request.autonomous and snapshot.activity:
+            blocked = {
+                (win.hwnd, win.pid) for win, _ in file_tasks.endpoints(old, request.plan.action)
+                if snapshot.activity.blocks(win.hwnd, old.created)
+                or (old.activity and old.activity.blocks(win.hwnd, old.created))
+            }
+            if blocked:
+                raise Takeover("文件来源或目标窗口可能正被使用，已让出相关操作。", windows=blocked)
         return file_tasks.rebind(request.plan, snapshot)
 
     def execute(self, request, context):

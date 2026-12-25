@@ -267,7 +267,8 @@ class Session:
                 history = tuple(f for f in self.feed.history() if f.version < frame.version)
                 if not (stop.is_set() or self.closed.is_set()):
                     if self.options.autonomous and frame.snapshot:
-                        frame = replace(frame, autonomous=True, collaboration=self.collaboration.encode(frame.snapshot))
+                        snap = self.collaboration.scoped(frame.snapshot)
+                        frame = replace(frame, snapshot=snap, autonomous=True, collaboration=self.collaboration.encode(snap))
                     return frame, history
             if since != requested and hasattr(self.feed, "refresh"):
                 requested = since
@@ -366,8 +367,8 @@ class Session:
         try:
             resolve("actions").bind(ActionRequest(plan, self.options.autonomous), frame.snapshot)
             return True
-        except watch.Takeover:
-            self.collaboration.yield_window(plan)
+        except watch.Takeover as exc:
+            self.collaboration.yield_window(plan, exc.windows)
             return False
         except watch.DesktopError:
             return False

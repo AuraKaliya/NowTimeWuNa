@@ -16,7 +16,7 @@ import win32con as wc
 import win32gui as gui
 
 from nowtime.adapters.windows import foreground as d
-from nowtime.adapters.windows import displays, monitors
+from nowtime.adapters.windows import displays, input_focus, monitors
 from nowtime.adapters.apps.explorer import controls as explorer_controls, file_tasks
 
 _CHANGED = "资源管理器的位置、标签或文件已改变，请重新核对。"
@@ -300,6 +300,9 @@ def execute(plan, stop, *, with_evidence=False):
                         ):
                             raise d.DesktopError("文件项目被遮挡或显示器已改变。")
                     entry.check(api, stop)
+                if snap.activity:
+                    for entry in entries:
+                        input_focus.require_background(d.foreground_root(entry.snap.hwnd))
 
             source = entries[0]
             if action["type"] == "open":

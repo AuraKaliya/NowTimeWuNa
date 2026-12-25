@@ -108,7 +108,7 @@ def execute(c, automatic):
             after_step(c, submitted=False)
             return
         if virtual and isinstance(exc, Takeover):
-            session.collaboration.yield_window(item)
+            session.collaboration.yield_window(item, exc.windows)
             if not c.native.call and not item.direct and not exact_toggle and (
                     not c.deep or c.deep.channel is not None):
                 c.panel.virtual_cursor(None, "")
