@@ -1,7 +1,8 @@
 """安装脚本和应用共用的本机模型与第三方库目录。"""
 
 import json
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -69,6 +70,33 @@ def locations(root=ROOT):
                      "NowTime.Installed." + scope, tuple(selection["features"]), True)
 
 
-PATHS = locations()
+def work_paths(paths, expected, current, console):
+    """仅本进程所在的非控制台会话可选择隔离配置。编号不能用来跨会话操作。"""
+    if (type(current) is not int or not 0 < current < 0xFFFFFFFF or str(current) != expected
+            or console in (0, 0xFFFFFFFF, current)):
+        raise ValueError("工作桌面编号不符或仍在主桌面，已停止启动。")
+    suffix = f"workspace-{current}"
+    return replace(paths, data=paths.data / suffix, cache=paths.cache / suffix,
+                   instance=paths.instance + "." + suffix)
+
+
+def active_paths(paths, args):
+    """没有显式工作会话选项时沿用原有单实例和目录，不查询桌面。"""
+    if "--work-session" not in args:
+        return paths
+    if len(args) != 2 or args[0] != "--work-session":
+        raise ValueError("请在工作桌面指定 --work-session 和会话编号。")
+    import ctypes
+    import os
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.WTSGetActiveConsoleSessionId.restype = ctypes.c_uint32
+    session = ctypes.c_uint32()
+    if not kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+        raise ValueError("无法读取本进程的会话编号。")
+    return work_paths(paths, args[1], session.value, kernel.WTSGetActiveConsoleSessionId())
+
+
+PATHS = active_paths(locations(), sys.argv[1:])
 MODEL_ROOT, LIBRARY_ROOT = PATHS.models, PATHS.libraries
 VERSION = (ROOT / "VERSION").read_text("utf-8-sig").strip()
