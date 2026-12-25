@@ -2,11 +2,16 @@
 /data/
 /models/
 /dist/
+/NowTime.exe
+/assets/sherpa-onnx-*/
+/本地正式发布/
 /本地开发记录/
 /本地发布测试/
 __pycache__/
 *.py[cod]
 *.log
 *.env
+.env.*
+!.env.example
 .pytest_cache/
 .ruff_cache/
