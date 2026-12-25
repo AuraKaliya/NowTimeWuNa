@@ -4,12 +4,13 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from nowtime.paths import PATHS
 from nowtime.paths import ROOT as ROOT
 from nowtime.adapters.models.compatible import PRESETS, validate
 from nowtime.core.profiles import Provider, ProviderError
 
 DEFAULT_MODEL = ROOT / "assets" / "Wuna" / "Wuna.model3.json"
-PREFS = ROOT / "data" / "settings.json"
+PREFS = PATHS.data / "settings.json"
 
 
 @dataclass

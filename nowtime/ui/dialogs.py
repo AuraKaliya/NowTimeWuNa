@@ -28,7 +28,8 @@ from nowtime.application import session as realtime
 from nowtime.adapters.models.live.protocol import ENGINES, Access, LiveError
 from nowtime.adapters.models.compatible import LOCAL_VISION, PRESETS, check_credentials, validate
 from nowtime.core.profiles import Provider, ProviderError
-from nowtime.adapters.settings import DEFAULT_MODEL, validate_rig
+from nowtime.adapters.settings import DEFAULT_MODEL
+from nowtime.application.ports.settings import validate_character
 from nowtime.ui.style import box, btn, icon, label
 from nowtime.core.actions import Target
 
@@ -129,7 +130,11 @@ class Preferences(Dialog):
     test = Signal(object)
 
     def __init__(self, panel, cfg):
-        super().__init__(panel, "模型与偏好")
+        from nowtime.paths import VERSION, PATHS
+        title = "模型与偏好"
+        if PATHS.installed:
+            title += "  ·  " + VERSION
+        super().__init__(panel, title)
         self.cfg = replace(cfg, profiles=cfg.profiles.copy())
         self.tabs = QTabWidget()
         self.tabs.setStyleSheet("""
@@ -212,8 +217,41 @@ class Preferences(Dialog):
             )
         )
         prefs.addStretch()
+        if PATHS.installed:
+            self.component_page(PATHS)
         self.populate(cfg.active)
         self.footer("保存并使用")
+
+    def component_page(self, locations):
+        """按同一安装组合列出选择和文件状态，展开详情时不启动模型。"""
+        from nowtime.application.ports.vision import capabilities
+
+        page = QWidget()
+        self.tabs.addTab(page, "已安装组件")
+        layout = box(page, True, 12, (0, 14, 0, 0))
+        current = capabilities()
+        for key, title, models, runtime in (
+            ("ocr", "本机识字", locations.ocr_models, locations.ocr_runtime),
+            ("vision", "本机视觉", locations.vision_models, locations.libraries),
+        ):
+            selected = key in locations.features
+            state = ("文件齐全" if current[key] else "需要修复") if selected else "未安装"
+            button = btn("展开组件位置", text=title + "  ·  " + state)
+            button.setCheckable(True)
+            layout.addWidget(button)
+            details = label(
+                f"模型\n{models}\n运行库\n{runtime}" if selected else "可从安装介质添加此组件。",
+                "sub", True,
+            )
+            details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            details.hide()
+            button.toggled.connect(details.setVisible)
+            layout.addWidget(details)
+        layout.addWidget(label(
+            "文件状态仅表示本机安装情况。退出 NowTime 后重新运行安装程序，可检查、修复或更改组件。",
+            "sub", True,
+        ))
+        layout.addStretch()
 
     def populate(self, i):
         if i < 0:
@@ -270,7 +308,7 @@ class Preferences(Dialog):
         i = self.choose.currentIndex()
         try:
             p = self.selected()
-            validate_rig(Path(self.file.text()) if self.file.text() else DEFAULT_MODEL)
+            validate_character(Path(self.file.text()) if self.file.text() else DEFAULT_MODEL)
         except ProviderError as e:
             self.note(str(e))
             return

@@ -1,0 +1,458 @@
+{
+  "distribution": "local-evaluation",
+  "groups": {
+    "kit": {
+      "bytes": 30472463,
+      "files": 550,
+      "sha256": "e80bae3bf1e282ef2d55fdbd52826cabcfc8cffd17629052990a45eced5b1b6e"
+    },
+    "main": {
+      "bytes": 543536606,
+      "files": 8990,
+      "sha256": "1c263e895f6644517273eac38e4520f3926acf77efbd7f0962b3a4bef4110f22"
+    },
+    "ocr-models": {
+      "bytes": 31163977,
+      "files": {
+        "NowTimeOCR/PP-OCRv6-small-3.10.1/PP-OCRv6_det_small.onnx": {
+          "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+          "size": 9929594
+        },
+        "NowTimeOCR/PP-OCRv6-small-3.10.1/PP-OCRv6_rec_small.onnx": {
+          "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+          "size": 21234383
+        }
+      },
+      "sha256": "ed71966f6dffa0c996e8ccafb699a2f1ca0f79a5ddb4b97f80d7eccfdf59f436"
+    },
+    "ocr-runtime": {
+      "bytes": 2000950751,
+      "files": 2126,
+      "sha256": "c19d2b5d1858de88af28e7064849aafbfc8a84c94deb1b06809348dca9a3aad1"
+    },
+    "vision-models": {
+      "bytes": 1552463168,
+      "files": {
+        "Qwen3-VL/2B-Instruct-GGUF-52d6c8ff/Qwen3VL-2B-Instruct-Q4_K_M.gguf": {
+          "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+          "size": 1107409952
+        },
+        "Qwen3-VL/2B-Instruct-GGUF-52d6c8ff/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": {
+          "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+          "size": 445053216
+        }
+      },
+      "sha256": "d3e1fcec338e160fc6fde063e76cb83efd53a9ab22fbe97fcba4f99c07065555"
+    },
+    "vision-runtime": {
+      "bytes": 824221293,
+      "files": {
+        "llama.cpp/b13693-cuda13.5/LICENSE-LLVM-OpenMP": {
+          "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+          "size": 19741
+        },
+        "llama.cpp/b13693-cuda13.5/cublas64_13.dll": {
+          "sha256": "db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da",
+          "size": 55212656
+        },
+        "llama.cpp/b13693-cuda13.5/cublasLt64_13.dll": {
+          "sha256": "ca478e1ea932f883ef4fc284f8f33d910079df4e77f9a2ec38d9b4387795f96f",
+          "size": 499102832
+        },
+        "llama.cpp/b13693-cuda13.5/cudart64_13.dll": {
+          "sha256": "16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008",
+          "size": 551024
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-base.dll": {
+          "sha256": "ccf39f4195bf7b49ae7c42f9d533330753cbdb37ada6bf7f6d853092d2ac8f3b",
+          "size": 892416
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-alderlake.dll": {
+          "sha256": "cf7cf4bc6d98840a26cbc16ee1e74e1aa5cb083c98a7e163dcce8eb1c295cf3e",
+          "size": 1545728
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-cannonlake.dll": {
+          "sha256": "5622fecfbb30e1567617849b2a7303e812cdff7bbf3c71209e79bf8dddcd68e0",
+          "size": 1783296
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-cascadelake.dll": {
+          "sha256": "705643d8df7b4a8f37ccaf339205d781af304003285a47a6b333f20aec2fdb0a",
+          "size": 1751040
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-cooperlake.dll": {
+          "sha256": "a93aca7d263e4ade23e7bc5b93cb66fa3215e427b7cca579514de9ccc04fdfbb",
+          "size": 1760256
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-haswell.dll": {
+          "sha256": "1e1edae9094bd068efb7427caa4d9a6a270ea97909614a088c69561777dfdc02",
+          "size": 1554432
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-icelake.dll": {
+          "sha256": "67c64991f05d47e013b7b0e0022dc0c0c6d48461a446dac938471577eb92966c",
+          "size": 1761792
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-ivybridge.dll": {
+          "sha256": "1310c7e49e45388c00b83b42467b12929af011784f345cd32ca461143713fdcf",
+          "size": 1420800
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-piledriver.dll": {
+          "sha256": "263498c5bcf91de035f8aab9ae98db90e0a9bdca13fbfa1315b851ab99a88071",
+          "size": 1415680
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-sandybridge.dll": {
+          "sha256": "c84859eb3c29887cad94cd15699f1ca0e462a1d8dad54ad0fabb58bfd0ef62ac",
+          "size": 1392128
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-sapphirerapids.dll": {
+          "sha256": "a1f6e1e12587abb428cedded80bed12c5f05d2df9e7140a595005f9092e9b8ce",
+          "size": 2040320
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-skylakex.dll": {
+          "sha256": "2e9cefe8f791f962d11f472948b0be6e4aa4c45e767a323081da70e57cedf53a",
+          "size": 1775104
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-sse42.dll": {
+          "sha256": "ea6cdc2f1e985406b7dd86aef755b3cb91ba4712bd3524080507d3d157e6cea7",
+          "size": 1014272
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-x64.dll": {
+          "sha256": "7c022c471dbc440500ddb2af99a24afad8e2891c7c18b0a02db75220c601addc",
+          "size": 1002496
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cpu-zen4.dll": {
+          "sha256": "1a972992c72f39de7f5a8b52a2d282156813010371aee2562d1fdf35ad13c3e1",
+          "size": 1771008
+        },
+        "llama.cpp/b13693-cuda13.5/ggml-cuda.dll": {
+          "sha256": "4671e342101f7ec815694dc4b43bed7ce7093fe63cfea00c2018df45051f8361",
+          "size": 217628160
+        },
+        "llama.cpp/b13693-cuda13.5/ggml.dll": {
+          "sha256": "e42fb86d1167f554934df46f49cd58213381a7fe9d1af40964625a9b8eb7bd87",
+          "size": 78848
+        },
+        "llama.cpp/b13693-cuda13.5/libomp.dll": {
+          "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
+          "size": 856064
+        },
+        "llama.cpp/b13693-cuda13.5/llama-common.dll": {
+          "sha256": "75ad80d8c9fc47b64be3aaeb2540cc33383ba07dfac309b93fd5d781a4c29b85",
+          "size": 8960000
+        },
+        "llama.cpp/b13693-cuda13.5/llama-server-impl.dll": {
+          "sha256": "e40c0cd171b32db0a29d7d352a878a7382a44bb47c4b003f28a654a212680b00",
+          "size": 10681856
+        },
+        "llama.cpp/b13693-cuda13.5/llama-server.exe": {
+          "sha256": "9f3c8980c3e28171da7f2a44bd1cf6a2efb88b12dacab43504b5e69a3cb5282a",
+          "size": 10240
+        },
+        "llama.cpp/b13693-cuda13.5/llama.dll": {
+          "sha256": "ea3917a4d02bba5558c6247d9332e222684972bd96fedb20706aa522001276ce",
+          "size": 4723200
+        },
+        "llama.cpp/b13693-cuda13.5/mtmd.dll": {
+          "sha256": "177fbe3c2442b2bec7dc996657c8c46fe3227a54bf631d9a577eec1c0998b749",
+          "size": 3515904
+        }
+      },
+      "sha256": "49f0318ffd7817f01cfe49ab407e26ad5746a603476e5411bf080a9450cec9ae"
+    },
+    "voice": {
+      "bytes": 244546036,
+      "files": {
+        "DuplexTurn/Nano-2.1/duplexturn_nano_v21_duplex_int8.onnx": {
+          "sha256": "ab9b882beb4b1fce0a4a36c80783295e33a72e7589044614bac21c92d415bdd8",
+          "size": 24442457
+        },
+        "DuplexTurn/Nano-2.1/duplexturn_nano_v21_eou_int8.onnx": {
+          "sha256": "c0d57d7ed227ec49001a395ed6bf7702d363c32004f94464c723d950fd54917b",
+          "size": 21047374
+        },
+        "SherpaOnnx/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/decoder-epoch-99-avg-1.onnx": {
+          "sha256": "2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d",
+          "size": 13876452
+        },
+        "SherpaOnnx/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/encoder-epoch-99-avg-1.int8.onnx": {
+          "sha256": "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b",
+          "size": 181895032
+        },
+        "SherpaOnnx/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/joiner-epoch-99-avg-1.int8.onnx": {
+          "sha256": "1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0",
+          "size": 3228404
+        },
+        "SherpaOnnx/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tokens.txt": {
+          "sha256": "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3",
+          "size": 56317
+        }
+      },
+      "sha256": "7b45f2da9aa9620cd9d3ef3ce61b73396183f515abc028bc5077c7f7d9c89716"
+    }
+  },
+  "packages": {
+    "main": {
+      "PyOpenGL": {
+        "files": 3003,
+        "origin": "installed RECORD",
+        "sha256": "b7c418a2b7b2fb63809388481568bd716f9e42f383a6ec05da450f845609f568",
+        "version": "4.0.0"
+      },
+      "PySide6_Essentials": {
+        "files": 2387,
+        "origin": "installed RECORD",
+        "sha256": "9a5aa7fa607854173f143884c0ed61473e6e4a9c3d7d7b59d562a5e5deca585f",
+        "version": "6.12.1"
+      },
+      "PyYAML": {
+        "files": 23,
+        "origin": "installed RECORD",
+        "sha256": "481b05fc2889a23a2b689469cee5d1c1b25e7c6c429e769cb26def7b8a2c8d88",
+        "version": "6.0.5"
+      },
+      "anyio": {
+        "files": 52,
+        "origin": "installed RECORD",
+        "sha256": "ef2ce8510e05e9819370faa0339b5f827222c7fdf91d2bd006f844b68f8e22cf",
+        "version": "4.16.0"
+      },
+      "certifi": {
+        "files": 11,
+        "origin": "installed RECORD",
+        "sha256": "2f1e9606ebd49b50ed19a2d541eb92329efc4cba9c09ec0db1d07988fb235611",
+        "version": "2026.11.20"
+      },
+      "cffi": {
+        "files": 26,
+        "origin": "installed RECORD",
+        "sha256": "cf16b216868d067382a878852d8605b1fb367972223a1dbcc5bd79a434cb5e78",
+        "version": "2.1.1"
+      },
+      "comtypes": {
+        "files": 171,
+        "origin": "installed RECORD",
+        "sha256": "3ae8d87bf480b31be75878074ef5d8e9f7eaedb59ccb516f6a30759f0e66de42",
+        "version": "1.5.1"
+      },
+      "duplexturn": {
+        "files": 16,
+        "origin": "installed RECORD",
+        "sha256": "ec8a0d2385c88de59acee37316987b1d4de55ff7aa6d629598cdb1a2548aa701",
+        "version": "2.3.0"
+      },
+      "flatbuffers": {
+        "files": 14,
+        "origin": "installed RECORD",
+        "sha256": "8a61f86861cccc05c16c2ad2e9bdea1ae488220a0ac901613d3c7a7261d709c0",
+        "version": "26.12.11"
+      },
+      "greenlet": {
+        "files": 71,
+        "origin": "installed RECORD",
+        "sha256": "986ff232bb941e9505475c2d4b8bb85e50b611ef098342f20f2e56e106558374",
+        "version": "3.5.6"
+      },
+      "h11": {
+        "files": 16,
+        "origin": "installed RECORD",
+        "sha256": "14e50a98c6b51cae52b6c4079345694567a1e1227f71607b141dcdba7a290404",
+        "version": "0.16.0"
+      },
+      "httpcore": {
+        "files": 35,
+        "origin": "installed RECORD",
+        "sha256": "e83fb8049bbbc6aeed0c30effb22e16a6e70bf96b297201c1cba0449d1fd683d",
+        "version": "1.0.9"
+      },
+      "httpx": {
+        "files": 28,
+        "origin": "installed RECORD",
+        "sha256": "2d2c8fb2906421b8964ae03b6a576041b03e5c4fdaa122eaa02432eed800d4f1",
+        "version": "0.29.0"
+      },
+      "idna": {
+        "files": 15,
+        "origin": "installed RECORD",
+        "sha256": "48a3c49b085dfd256db7c9be518686a93223e0826db20cdfe4488ea5fad3addb",
+        "version": "3.22"
+      },
+      "live2d-py": {
+        "files": 40,
+        "origin": "installed RECORD",
+        "sha256": "5f95847e1cea5471f54c21597d80f5f8f4c3711285056ddee7d3bb2932ba08cc",
+        "version": "1.1.1"
+      },
+      "numpy": {
+        "files": 1012,
+        "origin": "installed RECORD",
+        "sha256": "b049ec1ab7c067bcd00051d6f608e85baa0a1070d7f6df77e3748757eda7a366",
+        "version": "2.4.6"
+      },
+      "onnxruntime": {
+        "files": 323,
+        "origin": "installed RECORD",
+        "sha256": "9f5d9d9589fe0d1b465f87c62ae8a2fe208311561225bf72f97d6edefd6abb8b",
+        "version": "1.32.0"
+      },
+      "packaging": {
+        "files": 28,
+        "origin": "installed RECORD",
+        "sha256": "8ef2f60acf7341161ac9f19a91ca6a2cddf5fa2002fbadd4e28fbed181c8f0c0",
+        "version": "26.4"
+      },
+      "pillow": {
+        "files": 119,
+        "origin": "installed RECORD",
+        "sha256": "2b32fd9083acda077488596723c0b97543f7959b63f3c83b934091353c239a60",
+        "version": "13.0.0"
+      },
+      "playwright": {
+        "files": 239,
+        "origin": "installed RECORD",
+        "sha256": "15dfe0ef4a2ecf01cfc54252dabdbddc34a172334a3768519acd18510e7348e9",
+        "version": "1.66.1"
+      },
+      "protobuf": {
+        "files": 63,
+        "origin": "installed RECORD",
+        "sha256": "11ca68970e4cc018b57cf5427ae7d2c0136ca4fb654447e78b8a62973a58f04d",
+        "version": "7.37.1"
+      },
+      "pycparser": {
+        "files": 12,
+        "origin": "installed RECORD",
+        "sha256": "a2841c6d62bf2e232f750a1a052382ebc56db0ef1a507e389cd08a37f90de00d",
+        "version": "3.12"
+      },
+      "pywebrtc-audio": {
+        "files": 10,
+        "origin": "installed RECORD",
+        "sha256": "f0ac614cfc85621a0a410bcdab082551924ea87c845a97cd3c61493c2534618b",
+        "version": "0.2.0"
+      },
+      "pywin32": {
+        "files": 600,
+        "origin": "installed RECORD",
+        "sha256": "759f7e55697f46db99a5a7a908bdc71c5005f8b39cfdf207e547484f056bf834",
+        "version": "312"
+      },
+      "sherpa-onnx": {
+        "files": 13,
+        "origin": "installed RECORD",
+        "sha256": "d55ff2cd7f8ded0a1e70a512e9e078077639cb6733dcdc90236f613d4ef22045",
+        "version": "2.0.4"
+      },
+      "sherpa-onnx-core": {
+        "files": 8,
+        "origin": "installed RECORD",
+        "sha256": "ecdcd49013b54d9a1301f6d7d6ec20bb894198fce5891529037d3831889cc748",
+        "version": "2.0.4"
+      },
+      "shiboken6": {
+        "files": 30,
+        "origin": "installed RECORD",
+        "sha256": "b31fe5f11b7e0fe9d183b1116b43da620e9fe1b4ce0eeb74793dddc46285755a",
+        "version": "6.12.1"
+      },
+      "sounddevice": {
+        "files": 10,
+        "origin": "installed RECORD",
+        "sha256": "fb61861937f66b9719828b8a827f160e7a0edac4fcc9e22a2e1b48b5a00140ec",
+        "version": "0.5.5"
+      },
+      "typing_extensions": {
+        "files": 4,
+        "origin": "installed RECORD",
+        "sha256": "ef32664c0ab6b75a5507e38d00f4f2c6243e359b33d13d8eaa958ce18c3460bd",
+        "version": "4.16.0"
+      },
+      "websockets": {
+        "files": 61,
+        "origin": "installed RECORD",
+        "sha256": "8a6d77dae1a616ab8ce4a415f25990c1365d619eeb208aa974a9c7fecfb15fee",
+        "version": "17.4"
+      }
+    },
+    "ocr-runtime": {
+      "flatbuffers": {
+        "files": 14,
+        "origin": "installed RECORD",
+        "sha256": "8a61f86861cccc05c16c2ad2e9bdea1ae488220a0ac901613d3c7a7261d709c0",
+        "version": "26.12.11"
+      },
+      "numpy": {
+        "files": 1012,
+        "origin": "installed RECORD",
+        "sha256": "b049ec1ab7c067bcd00051d6f608e85baa0a1070d7f6df77e3748757eda7a366",
+        "version": "2.4.6"
+      },
+      "nvidia-cublas": {
+        "files": 7,
+        "origin": "installed RECORD",
+        "sha256": "afdd649539f40cda5974dc2e4a01e76f7c1426c13e778eef3788b4b4e47004c6",
+        "version": "13.0.2.14"
+      },
+      "nvidia-cuda-nvrtc": {
+        "files": 7,
+        "origin": "installed RECORD",
+        "sha256": "6370406e09c74de454e19e7239f693e36e19cafa67da23fcb6ed402d71045099",
+        "version": "13.0.88"
+      },
+      "nvidia-cuda-runtime": {
+        "files": 5,
+        "origin": "installed RECORD",
+        "sha256": "9e1cbac90ae27867dc90775f5a66bfd3293397708cb405421bce9120c688518a",
+        "version": "13.0.96"
+      },
+      "nvidia-cudnn-cu13": {
+        "files": 12,
+        "origin": "installed RECORD",
+        "sha256": "f8ddf048b0a2960bf4e6ddb0d58ac214601956b1236deebc2342ea53ca18887b",
+        "version": "9.18.1.3"
+      },
+      "nvidia-cufft": {
+        "files": 6,
+        "origin": "installed RECORD",
+        "sha256": "cdecb64aca4f72a377f115fb3fa9f39bc4cf7e582c16c86f0d584b69fd6eb4ab",
+        "version": "12.0.0.61"
+      },
+      "nvidia-curand": {
+        "files": 5,
+        "origin": "installed RECORD",
+        "sha256": "beed423da7862f9355af84c5218e239f20c11e63acc12c4d47819ab0c8754eb3",
+        "version": "10.4.0.35"
+      },
+      "nvidia-nvjitlink": {
+        "files": 5,
+        "origin": "installed RECORD",
+        "sha256": "d498d8037a7cb2b398ef0d29ebd86f065a151db2e84561c2f29284a2f8537f4c",
+        "version": "13.0.88"
+      },
+      "onnxruntime-gpu": {
+        "files": 325,
+        "origin": "installed RECORD",
+        "sha256": "400aa2764da38817c7a83810f46e7752a681b03e8b1d4851e061d725a21c13f8",
+        "version": "1.32.0"
+      },
+      "opencv-python-headless": {
+        "files": 87,
+        "origin": "installed RECORD",
+        "sha256": "596e2f0dd63008c178c1b4f3f35c98a38dc6c635bfdd3962fe00fa1dde7c8e6b",
+        "version": "4.13.0.92"
+      },
+      "packaging": {
+        "files": 28,
+        "origin": "installed RECORD",
+        "sha256": "8ef2f60acf7341161ac9f19a91ca6a2cddf5fa2002fbadd4e28fbed181c8f0c0",
+        "version": "26.4"
+      },
+      "protobuf": {
+        "files": 63,
+        "origin": "installed RECORD",
+        "sha256": "11ca68970e4cc018b57cf5427ae7d2c0136ca4fb654447e78b8a62973a58f04d",
+        "version": "7.37.1"
+      }
+    }
+  },
+  "platform": "win-x64",
+  "python": "3.11.18"
+}

@@ -8,6 +8,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from nowtime.paths import PATHS
 from nowtime.paths import ROOT
 from nowtime.adapters.settings import Settings
 from nowtime.application.ports import settings
@@ -16,7 +17,7 @@ from nowtime.ui.style import STYLE
 
 def create_application():
     """在初始化桌面组件前固定临时目录与项目资源。"""
-    tmp = ROOT / "build" / "tmp"
+    tmp = PATHS.cache / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     os.environ["TEMP"] = os.environ["TMP"] = str(tmp)
 
@@ -32,8 +33,8 @@ def create_application():
 def run():
     """唤回已有实例，或为新的会话装配界面并回收资源。"""
     app = create_application()
-    tmp = ROOT / "build" / "tmp"
-    name = "NowTime.DesktopCompanion.1"
+    tmp = PATHS.cache / "tmp"
+    name = PATHS.instance
     lock = QLockFile(str(tmp / "nowtime.lock"))
     if not lock.tryLock(100):
         peer = QLocalSocket()

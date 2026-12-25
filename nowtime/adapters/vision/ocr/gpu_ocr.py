@@ -10,12 +10,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nowtime.paths import MODEL_ROOT, ROOT
+from nowtime.paths import PATHS
 
-_BUILD = ROOT / "build"
-_PYTHON = _BUILD / "ocr-venv" / "Scripts" / "python.exe"
+_BUILD = PATHS.cache
+_PYTHON = PATHS.ocr_runtime / ("python.exe" if PATHS.installed else "Scripts/python.exe")
 _ENGINE = Path(__file__).with_name("gpu_ocr_engine.py")
-_MODELS = MODEL_ROOT / "NowTimeOCR" / "PP-OCRv6-small-3.10.1"
+_MODELS = PATHS.ocr_models / "NowTimeOCR" / "PP-OCRv6-small-3.10.1"
 _DLL_FILE = _BUILD / "ocr-cuda-dir.txt"
 _MAX_IMAGE = 4 * 1024 * 1024
 _MAX_REPLY = 256 * 1024
@@ -24,7 +24,13 @@ _MAX_REPLY = 256 * 1024
 def _runtime():
     """检查模型和两个 DLL 目录，兼容旧版共用同一目录的配置。"""
     try:
-        paths = _DLL_FILE.read_text(encoding="utf-8-sig").strip().splitlines()
+        if PATHS.installed:
+            if "ocr" not in PATHS.features:
+                return None
+            nvidia = PATHS.ocr_runtime / "Lib/site-packages/nvidia"
+            paths = [nvidia / "cu13/bin/x86_64", nvidia / "cudnn/bin"]
+        else:
+            paths = _DLL_FILE.read_text(encoding="utf-8-sig").strip().splitlines()
         if len(paths) not in (1, 2):
             return None
         cuda, cudnn = Path(paths[0]), Path(paths[-1])

@@ -16,7 +16,7 @@ import win32process
 
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import input_focus
-from nowtime.paths import ROOT
+from nowtime.paths import PATHS
 
 _SESSIONS = {}
 _LOCK = threading.Lock()
@@ -35,7 +35,7 @@ input{accent-color:#4556cc;width:18px;height:18px;vertical-align:middle}
 
 
 def _env():
-    tmp = str(ROOT / "build" / "tmp")
+    tmp = str(PATHS.cache / "tmp")
     Path(tmp).mkdir(parents=True, exist_ok=True)
     result = {
         k: v

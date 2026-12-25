@@ -19,6 +19,7 @@ from nowtime.adapters.audio.duplex import (
     Duplex,
     PlaybackReference,
 )
+from nowtime.paths import PATHS
 from nowtime.paths import MODEL_ROOT, ROOT
 
 MODEL_NAME = "sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20"
@@ -28,7 +29,7 @@ EventSink = Callable[[str, object], None]
 def model_path() -> Path:
     """依次查找指定的完整模型目录、随项目交付的模型和本机安装目录。"""
     override = os.environ.get("NOWTIME_ASR_MODEL")
-    if override:
+    if override and not PATHS.installed:
         return Path(override).expanduser()
     local = ROOT / "assets" / MODEL_NAME
     return local if local.is_dir() else MODEL_ROOT / "SherpaOnnx" / MODEL_NAME

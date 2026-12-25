@@ -15,7 +15,8 @@ import win32api
 import win32con
 import win32job
 
-from nowtime.paths import LIBRARY_ROOT, MODEL_ROOT, ROOT
+from nowtime.paths import PATHS
+from nowtime.paths import LIBRARY_ROOT
 from nowtime.adapters.models.compatible import LOCAL_VISION
 from nowtime.core.profiles import ProviderError
 
@@ -35,16 +36,18 @@ def _paths(library, model_root):
     return exe, model, projector, bin_dir / "ggml-cuda.dll", bin_dir / "cudart64_13.dll"
 
 
-def available(library=LIBRARY_ROOT, model_root=MODEL_ROOT):
+def available(library=LIBRARY_ROOT, model_root=PATHS.vision_models):
     """仅检查本地文件是否齐全，不启动服务。"""
+    if PATHS.installed and "vision" not in PATHS.features:
+        return False
     return all(path.is_file() for path in _paths(library, model_root))
 
 
-def command(library=LIBRARY_ROOT, check=False, *, model_root=MODEL_ROOT):
+def command(library=LIBRARY_ROOT, check=False, *, model_root=PATHS.vision_models):
     """核实文件和监听端口后生成本机视觉服务启动参数。"""
     exe, model, projector, *_ = _paths(library, model_root)
     if not available(library, model_root):
-        raise RuntimeError("Run tools/install_local_vision.ps1 first.")
+        raise RuntimeError("请在安装程序中安装或修复本机视觉。" if PATHS.installed else "Run tools/install_local_vision.ps1 first.")
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
@@ -101,7 +104,7 @@ def environment():
     keys = ("SystemRoot", "WINDIR", "USERPROFILE", "ProgramData", "ComSpec", "SystemDrive")
     env = {key: os.environ[key] for key in keys if key in os.environ}
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
-    tmp = ROOT / "build" / "tmp"
+    tmp = PATHS.cache / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     env["TMP"] = env["TEMP"] = str(tmp)
     env["CUDA_CACHE_PATH"] = str(tmp / "nowtime-vlm-cuda")
