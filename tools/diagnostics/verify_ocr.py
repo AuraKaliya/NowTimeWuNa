@@ -11,7 +11,7 @@ from pathlib import Path
 
 def main():
     """用与 OCR 子进程相同的路径验证两组卷积实际在 GPU 执行。"""
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(root))
     from nowtime.adapters.vision.ocr import gpu_ocr
 

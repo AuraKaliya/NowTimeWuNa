@@ -5,7 +5,7 @@ import struct
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DEST = ROOT / "assets" / "Wuna" / "Wuna.moc3"
 ORIGINAL = "55b9ba549dcddf078293021449e0d1492e4e0014c31a4b2f29218e97afec014b"
 

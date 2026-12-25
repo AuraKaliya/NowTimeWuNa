@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from nowtime.adapters.models import compatible as providers  # noqa: E402
 from nowtime.adapters.vision.local_vision import ALIAS, URL, command, environment  # noqa: E402

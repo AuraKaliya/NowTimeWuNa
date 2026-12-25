@@ -13,7 +13,7 @@ from time import monotonic
 
 from PIL import Image, ImageDraw
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from nowtime.adapters.models import tool_calls as deep_model  # noqa: E402
 from nowtime.adapters.windows import foreground as desktop, watch  # noqa: E402

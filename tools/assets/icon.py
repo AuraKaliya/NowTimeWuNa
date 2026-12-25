@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
-folder = Path(__file__).resolve().parents[1] / "assets"
+folder = Path(__file__).resolve().parents[2] / "assets"
 canvas = QImage(256, 256, QImage.Format_RGBA8888)
 canvas.fill(Qt.transparent)
 paint = QPainter(canvas)

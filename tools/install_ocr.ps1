@@ -27,7 +27,7 @@ try {
         & $base -I -m venv $venv
         if ($LASTEXITCODE) { throw 'Isolated environment creation failed.' }
     }
-    & $python -I -m pip install --no-input --disable-pip-version-check --only-binary=:all: --index-url https://pypi.org/simple 'onnxruntime-gpu==1.32.0' 'numpy==2.4.6' 'opencv-python-headless==4.13.0.92'
+    & $python -I -m pip install --no-input --disable-pip-version-check --only-binary=:all: --index-url https://pypi.org/simple -r requirements-ocr.txt
     if ($LASTEXITCODE) { throw 'GPU package installation failed.' }
     if ($CudaLibrary) {
         $cuda = $cudnn = (Resolve-Path -LiteralPath $CudaLibrary).Path
@@ -75,7 +75,7 @@ try {
     $verified = $false
     try {
         [IO.File]::WriteAllLines($config, [string[]]@($cuda, $cudnn))
-        & $python -I -B -X utf8 (Join-Path $PSScriptRoot 'verify_ocr.py')
+        & $python -I -B -X utf8 (Join-Path $PSScriptRoot 'diagnostics\verify_ocr.py')
         if ($LASTEXITCODE) { throw 'GPU kernel placement check failed.' }
         $env:NOWTIME_OCR_TEST = '1'
         & $base -B -X utf8 -m unittest -v tests.vision.test_gpu_ocr_device

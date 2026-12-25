@@ -88,7 +88,7 @@ def run(plan):
         return 2, checks
     if plan["scope"] == "Device" and plan["case"]["id"] == "VISION-001":
         cmd = [str(ROOT / "build/ocr-venv/Scripts/python.exe"), "-I", "-B", "-X", "utf8",
-               str(ROOT / "tools/verify_ocr.py")]
+               str(ROOT / "tools/diagnostics/verify_ocr.py")]
         code = subprocess.run(cmd, cwd=ROOT, check=False).returncode
         checks.append(["ocr-kernels", "failed" if code else "passed"])
         if code:

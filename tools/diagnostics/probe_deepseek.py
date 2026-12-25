@@ -21,7 +21,7 @@ from pathlib import Path
 import httpx
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from nowtime.adapters.models.live.wire import DirectConnection  # noqa: E402
 from nowtime.paths import LIBRARY_ROOT  # noqa: E402

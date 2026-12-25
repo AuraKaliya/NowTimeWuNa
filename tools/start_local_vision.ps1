@@ -14,7 +14,7 @@ $previousTmp = $env:TMP
 try {
     $env:TEMP = $env:TMP = Join-Path $project 'build\tmp'
     New-Item -ItemType Directory -Force -Path $env:TMP | Out-Null
-    & $python -B -X utf8 (Join-Path $PSScriptRoot 'local_vision.py') @options
+    & $python -B -X utf8 (Join-Path $PSScriptRoot 'vision\local_vision.py') @options
     if ($LASTEXITCODE) { throw "Local vision service exited ($LASTEXITCODE)" }
 } finally {
     $env:TEMP = $previousTemp

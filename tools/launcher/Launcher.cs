@@ -7,7 +7,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("NowTime")]
 [assembly: AssemblyDescription("NowTime 桌面伙伴")]
 [assembly: AssemblyProduct("NowTime")]
-[assembly: AssemblyVersion("1.0.0.0")]
+// 版本信息由 build_launcher.ps1 根据 VERSION 生成。
 
 internal static class Launcher
 {

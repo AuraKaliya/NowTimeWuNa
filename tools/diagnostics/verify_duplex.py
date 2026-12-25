@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QCoreApplication
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from probe_deepseek import fixture
 
 from nowtime.application import session as realtime
@@ -30,7 +30,7 @@ def run(profile="adaptive", long=False, ack=False):
         sample = recording[112000:] if long else recording[:83200]
     cue = b""
     if ack:
-        raw = (Path(__file__).resolve().parents[1] / "build" / "voice-cue-test.wav").read_bytes()
+        raw = (Path(__file__).resolve().parents[2] / "build" / "voice-cue-test.wav").read_bytes()
         if (
             hashlib.sha256(raw).hexdigest()
             != "388f5905698837db0972c09d5ead64e0b06276e3e1ca2a002905e6ca2e0279a7"
