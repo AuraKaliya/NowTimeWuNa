@@ -76,14 +76,14 @@ class Objects:
         old = plan.snapshot
         _, before = self._find(old, plan.action)
         _, after = self._find(snapshot, plan.action)
-        if (monotonic() - snapshot.created > 1.5 or (old.hwnd, old.pid, old.title) !=
-                (snapshot.hwnd, snapshot.pid, snapshot.title)
-                or before != after or not request.autonomous):
-            raise DesktopError("软件对象或编辑状态已变，已保留现场。")
         if (plan.action["type"] in before.writes and
                 (before.yielded or not old.activity or not snapshot.activity or old.activity.blocks(old.hwnd, old.created)
                  or snapshot.activity.blocks(old.hwnd, old.created))):
             raise Takeover("目标正被使用或输入状态不明，已让出控制。")
+        if (monotonic() - snapshot.created > 1.5 or (old.hwnd, old.pid, old.title) !=
+                (snapshot.hwnd, snapshot.pid, snapshot.title)
+                or before != after or not request.autonomous):
+            raise DesktopError("软件对象或编辑状态已变，已保留现场。")
         return replace(plan, snapshot=snapshot)
 
     def execute(self, request, context):

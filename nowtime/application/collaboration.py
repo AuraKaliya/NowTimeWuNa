@@ -11,6 +11,15 @@ from nowtime.application.ports.registry import resolve
 from nowtime.core.observation import DesktopError, _control, _point, inside
 
 
+def _focus_key(snap, index):
+    """虚拟焦点只指向有稳定身份的控件，从不调用系统设置焦点接口。"""
+    window, local = resolve("displays").bind(snap, {"type": "click", "id": index})
+    node = window.controls[local["id"] - 1]
+    if node.runtime_id and node.enabled and not node.blocked:
+        return window.hwnd, window.pid, window.title, node.runtime_id, node.role, node.name
+    return None
+
+
 def _toggle(snap, action):
     """将勾选动作绑定到原窗口和稳定控件，不保存输入内容或屏幕。"""
     if action.get("type") != "click":
@@ -70,19 +79,23 @@ class Collaboration:
         self._retired = set()
         self._yielded = set()
         self._after = 0.0
+        self._focus = self._candidate = None
 
-    def begin(self):
-        """仅新用户意图重置检查预算，保留上一动作的实际去向。"""
+    def begin(self, text=None):
+        """新问题不能交还窗口。无参仅供宿主显式重置，语音缺少原话传空串。"""
         with self.lock:
             self._checks = 0
             self._message = ""
-            self._retired.clear()
-            self._yielded.clear()
+            if text is None or text.strip().rstrip("。！!") in ("交还操作", "交还控制", "重新授权", "交还给乌娜") or (
+                    text.strip().startswith("重选") and len(self._yielded) == 1):
+                self._retired.clear()
+                self._yielded.clear()
 
     def close(self):
         """停止接收旧执行结果，并清除本轮所有摘要。"""
         with self.lock:
             self._closed = True
+            self._focus = self._candidate = None
             self._last = None
             self._message = ""
             self._expected = None
@@ -95,6 +108,8 @@ class Collaboration:
         with self.lock:
             if not self._closed:
                 self._yielded.update(targets)
+                if self._focus and self._focus[:2] in targets:
+                    self._focus = None
                 self._message = "已让出冲突窗口。只可处理原要求中的独立目标，不能改用坐标重试。"
 
     def guard(self, plan):
@@ -103,7 +118,7 @@ class Collaboration:
         targets = _write_targets(plan)
         with self.lock:
             if self._yielded.intersection(targets):
-                raise DesktopError("本轮已让出该窗口，请明确交还后重新操作。")
+                raise DesktopError("已让出该窗口。请说“交还操作”后重新指定。")
             if self._closed or (target and target[0] in self._retired):
                 raise DesktopError("这项设置已操作或状态改变，已保留现场，请重新指定。")
 
@@ -156,6 +171,8 @@ class Collaboration:
         target = _toggle(plan.snapshot, plan.action)
         with self.lock:
             if not self._closed:
+                self._candidate = (_focus_key(plan.snapshot, plan.action["id"])
+                                   if "id" in plan.action and not plan.object_action else None)
                 self._last = Receipt(plan.action_id, plan.action["type"])
                 self._expected = target
 
@@ -163,6 +180,7 @@ class Collaboration:
         """在提交边界登记可能已发出，不能因等待超时再发一次。"""
         with self.lock:
             if self._last and self._last.action_id == action_id and not self._last.exited:
+                self._focus = self._candidate
                 self._last = Receipt(action_id, self._last.kind, "可能已发出")
                 if self._expected:
                     self._retired.add(self._expected[0])
@@ -193,6 +211,7 @@ class Collaboration:
                 return {}
             last, note, count = self._last, self._message, self._checks
             yielded = self._yielded.copy()
+            focus = self._focus
         activity = snap.activity
         known = activity is not None and activity.known
         info = {
@@ -204,6 +223,13 @@ class Collaboration:
                                  if known and node.focused and i in activity.controls],
             "复查次数": count,
         }
+        if focus and known and not any(h == focus[0] for h, _ in activity.occupied):
+            try:
+                hits = [i for i in range(1, len(snap.controls) + 1) if _focus_key(snap, i) == focus]
+                if len(hits) == 1:
+                    info["虚拟焦点"] = hits[0]
+            except DesktopError:
+                pass
         if yielded:
             info["本轮已让出控件"] = []
             for i in range(1, len(snap.controls) + 1):

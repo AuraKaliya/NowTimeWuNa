@@ -216,7 +216,7 @@ class Session:
     def begin(self, text):
         self.silence()
         self.review = None
-        self.collaboration.begin()
+        self.collaboration.begin(text)
         self.last_user = text
         self.interrupted = False
 

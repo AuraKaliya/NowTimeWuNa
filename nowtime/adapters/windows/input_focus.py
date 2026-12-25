@@ -35,6 +35,14 @@ class Routing:
     keyboard: int
     capture: int
     known: bool = True
+    menu: int = 0
+    move: int = 0
+    caret: int = 0
+
+    def owners(self):
+        """观察、提交和回读使用相同的输入归属，不跟踪按键内容。"""
+        return ((self.foreground, "前台"), (self.keyboard, "键盘焦点"), (self.capture, "鼠标捕获"),
+                (self.menu, "菜单"), (self.move, "窗口移动"), (self.caret, "插入符"))
 
 
 def current():
@@ -48,7 +56,8 @@ def current():
         and info.active == active
         and gui.GetForegroundWindow() == active
     ):
-        return Routing(active, info.focus or 0, info.capture or 0)
+        return Routing(active, info.focus or 0, info.capture or 0,
+                       menu=info.menu or 0, move=info.move or 0, caret=info.caret or 0)
     return Routing(gui.GetForegroundWindow(), 0, 0, False)
 
 
@@ -76,8 +85,7 @@ def activity(snapshot, previous=None):
                 last[hwnd] = earlier[hwnd]
             root = d.foreground_root(hwnd)
             signals = [
-                label for handle, label in ((state.foreground, "前台"), (state.keyboard, "键盘焦点"),
-                                             (state.capture, "鼠标捕获"))
+                label for handle, label in state.owners()
                 if handle and d.within(root, handle)
             ]
             if signals:
@@ -101,13 +109,14 @@ def require_background(root):
         raise d.DesktopError("输入焦点尚未稳定，已暂停本步。")
     if not state.foreground or any(
         handle and d.within(root, handle)
-        for handle in (state.foreground, state.keyboard, state.capture)
+        for handle, _ in state.owners()
     ):
         raise d.DesktopError("请先切到其他窗口，再继续后台操作。")
 
 
 def verify(before, after, root):
-    if not after.known:
+    """仅检查目标引起的路由变化，不抢回其它窗口的输入。"""
+    if not before.known or not after.known:
         raise d.DesktopError("暂时无法核实输入焦点，请检查本步结果。")
     if before.foreground != after.foreground and after.foreground == root:
         raise d.DesktopError("目标应用自行切到前台，已暂停，请检查结果。")
@@ -115,3 +124,6 @@ def verify(before, after, root):
         raise d.DesktopError("目标应用切换了键盘焦点，已暂停，请检查结果。")
     if before.capture != after.capture and after.capture and d.within(root, after.capture):
         raise d.DesktopError("目标应用捕获了鼠标，已暂停，请检查结果。")
+    for (old, _), (new, label) in zip(before.owners()[3:], after.owners()[3:]):
+        if old != new and new and d.within(root, new):
+            raise d.DesktopError(f"目标应用改变了{label}归属，已暂停，请检查结果。")
