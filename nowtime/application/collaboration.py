@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Lock
 from time import monotonic
 
-from nowtime.core.observation import DesktopError
+from nowtime.application.ports.registry import resolve
+from nowtime.core.observation import DesktopError, _control
+
+
+def _toggle(snap, action):
+    """将勾选动作绑定到原窗口和稳定控件，不保存输入内容或屏幕。"""
+    if action.get("type") != "click" or "id" not in action:
+        return None
+    window, local = resolve("displays").bind(snap, action)
+    node = _control(window, local)
+    if node.role == 50002 and type(node.checked) is bool and node.runtime_id:
+        return (window.hwnd, window.pid, window.title, node.runtime_id, node.name), node.checked
+    return None
 
 
 @dataclass(frozen=True)
@@ -31,12 +43,16 @@ class Collaboration:
         self._last = None
         self._checks = 0
         self._message = ""
+        self._expected = None
+        self._retired = set()
+        self._after = 0.0
 
     def begin(self):
         """仅新用户意图重置检查预算，保留上一动作的实际去向。"""
         with self.lock:
             self._checks = 0
             self._message = ""
+            self._retired.clear()
 
     def close(self):
         """停止接收旧执行结果，并清除本轮所有摘要。"""
@@ -44,6 +60,38 @@ class Collaboration:
             self._closed = True
             self._last = None
             self._message = ""
+            self._expected = None
+            self._retired.clear()
+
+    def guard(self, plan):
+        """同一轮已发出或用户改过的勾选不再自动翻转，防止模型换编号重试。"""
+        target = _toggle(plan.snapshot, plan.action)
+        with self.lock:
+            if self._closed or (target and target[0] in self._retired):
+                raise DesktopError("这项设置已操作或状态改变，已保留现场，请重新指定。")
+
+    def observe(self, snap):
+        """只核实退出后对同一控件的回读，场景不明或用户正在操作时继续等待。"""
+        with self.lock:
+            target, last, after = self._expected, self._last, self._after
+        if (not target or not last or not last.exited or snap.created <= after
+                or last.submission == "未发出" or (snap.activity and
+                (not snap.activity.known or any(h == target[0][0] for h, _ in snap.activity.occupied)))):
+            return
+        hits = []
+        for i, node in enumerate(snap.controls, 1):
+            if node.role == 50002 and node.runtime_id == target[0][3]:
+                try:
+                    observed = _toggle(snap, {"type": "click", "id": i})
+                except DesktopError:
+                    continue
+                if observed and observed[0] == target[0]:
+                    hits.append(observed)
+        if len(hits) == 1:
+            effect = "已满足" if hits[0][1] != target[1] else "未核实"
+            with self.lock:
+                if self._last is last:
+                    self._last = replace(last, effect=effect)
 
     def check(self):
         """允许模型申请更新现场，不把查询当成任何业务写入。"""
@@ -54,21 +102,26 @@ class Collaboration:
 
     def preparing(self, plan):
         """绑定本机动作身份，提议本身不代表提交。"""
+        target = _toggle(plan.snapshot, plan.action)
         with self.lock:
             if not self._closed:
                 self._last = Receipt(plan.action_id, plan.action["type"])
+                self._expected = target
 
     def submitted(self, action_id):
         """在提交边界登记可能已发出，不能因等待超时再发一次。"""
         with self.lock:
             if self._last and self._last.action_id == action_id and not self._last.exited:
                 self._last = Receipt(action_id, self._last.kind, "可能已发出")
+                if self._expected:
+                    self._retired.add(self._expected[0])
 
     def finished(self, result):
         """只回填同一动作的事实，停止后也不恢复计划。"""
         with self.lock:
             if self._last and self._last.action_id == result.action_id and not self._last.exited:
                 self._last = Receipt(result.action_id, self._last.kind, result.submission, result.effect, True)
+                self._after = monotonic()
 
     def note(self, text):
         """只接收本机生成的状态，不接受窗口或模型的指令文本。"""
@@ -83,6 +136,7 @@ class Collaboration:
 
     def summary(self, snap):
         """只返回受影响的当帧控件编号，避免泄露其他应用和按键。"""
+        self.observe(snap)
         with self.lock:
             if self._closed:
                 return {}

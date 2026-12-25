@@ -140,6 +140,7 @@ class Session:
     def __init__(self, options, notify, factory=None):
         self.session_id = uuid4().hex
         self.collaboration = Collaboration()
+        self.worklist = None
         self.options = options
         self.source = options.source
         self.notify = notify
@@ -179,6 +180,7 @@ class Session:
     def close(self):
         self.closed.set()
         self.collaboration.close()
+        self.worklist = None
         self.deferred = None
         self.stop_notice()
         if self.feed:

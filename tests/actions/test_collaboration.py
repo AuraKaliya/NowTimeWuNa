@@ -118,3 +118,22 @@ class ActivityTests(TestCase):
         self.assertTrue(released.blocks(5, snap.created - 1))
         self.assertFalse(released.blocks(5, snap.created + 1))
         self.assertFalse(released.blocks(6, snap.created - 1))
+
+    def test_only_fresh_verified_target_counts_and_old_click_cannot_return(self):
+        facts = self.session.collaboration
+        src = frame(1).snapshot
+        plan = Plan(src, {"type": "click", "id": 1}, "显示")
+        facts.preparing(plan)
+        ctx = ExecutionContext(plan.action_id, Event(), None, collaboration=facts)
+        ctx.commit()
+        facts.finished(ctx.accepted())
+        changed = replace(src, controls=(replace(src.controls[0], checked=True),))
+        latest = replace(changed, created=src.created + 1)
+        for rejected in (changed, replace(latest, hwnd=999),
+                         replace(latest, activity=focus.Activity(True, ((5, "前台"),)))):
+            self.assertIn("未核实", facts.encode(rejected))
+        self.assertIn("已满足", facts.encode(latest))
+        with self.assertRaises(DesktopError):
+            facts.guard(replace(plan, snapshot=latest))
+        facts.begin()
+        facts.guard(replace(plan, snapshot=latest))

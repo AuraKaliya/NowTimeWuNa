@@ -4,6 +4,7 @@ import threading
 from time import monotonic
 
 from nowtime.application.actions import dispatch as operations
+from nowtime.application.actions import worklist
 from nowtime.application.conversation import turns
 from nowtime.application.ports.runtime import schedule
 from nowtime.application import session as realtime
@@ -66,6 +67,7 @@ def cancel(self):
     self.stop.set()
     if self.session:
         self.session.deferred = None
+        self.session.worklist = None
     self.commands.generation += 1
     self.voice.stop()
     if self.deep:
@@ -143,6 +145,12 @@ def on_message(self, token, kind, value):
     if self.closing or token != self.generation or self.stop.is_set():
         return
     outcome = None
+    if kind == "proposal" and isinstance(value, worklist.Worklist):
+        if not operations.autonomous(self) or self.native.call or self.session.worklist:
+            return
+        self.session.worklist = value
+        worklist.advance(self, self.session.feed.latest(max_age=1.5), monotonic())
+        return
     if kind == "check_activity":
         try:
             collaboration.recheck(self)
@@ -158,6 +166,21 @@ def on_message(self, token, kind, value):
         if result is not self.action_fence.last or result.action_id != item.action_id or not self.working:
             return
         self.working = False
+        if self.session and self.session.worklist:
+            task = self.session.worklist
+            if not task.plan or item.action_id != task.plan.action_id:
+                self.hold()
+                return
+            if result.error:
+                if result.submission != "未发出":
+                    self.hold()
+                    self.panel.add(result.error, "alert")
+                    return
+                self.panel.add(result.error, "alert")
+            if result.submission != "未发出":
+                self.steps.append(item.summary)
+            worklist.after_step(self, submitted=result.submission != "未发出")
+            return
         if result.error:
             kind, value = "error", result.error
             self.restore_windows()
@@ -165,6 +188,10 @@ def on_message(self, token, kind, value):
             kind, value = "file_result", (item, result.message)
         else:
             kind, value = "executed", item.summary
+            if result.effect == "已满足":
+                outcome = "已核实本步结果。"
+            elif result.submission == "已受理":
+                outcome = operations.receipt(value) + "，正在核对结果。"
     if kind == "file_result":
         item, outcome = value
         self.working = False
@@ -216,7 +243,7 @@ def on_message(self, token, kind, value):
         self.restore_windows()
         self.steps.append(value)
         self.panel.add(outcome or operations.receipt(value), "hint")
-        if outcome and self.session:
+        if outcome and self.session and not outcome.endswith("正在核对结果。"):
             self.session.remember("assistant", outcome)
         limit = 12 if self.session else 6
         if len(self.steps) >= limit:

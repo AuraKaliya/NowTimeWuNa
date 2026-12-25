@@ -17,6 +17,7 @@ from nowtime.application import session as realtime
 from nowtime.application.ports.audio import DeepAudio
 from nowtime.application.ports.audio import DeepSpeaker
 from nowtime.application.modes.floor import Floor
+from nowtime.application.actions.worklist import Worklist
 
 
 @dataclass(eq=False)
@@ -594,7 +595,8 @@ class DeepRoom:
                 self.say(value)
         elif kind in ("finish", "proposal", "check_activity"):
             waiting = self.s.source and self.s.source.monitor and not self.s.feed.latest(max_age=1.5)
-            if kind == "proposal" and not waiting and not self.s.same_scene(value):
+            if (kind == "proposal" and not isinstance(value, Worklist) and not waiting
+                    and not self.s.same_scene(value)):
                 c.on_message(job.token, "error", "窗口发生变化，未执行旧操作。请按当前画面重新说明。")
                 return
             if not spoken:

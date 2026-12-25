@@ -8,6 +8,7 @@ from nowtime.application.ports.registry import resolve as service
 from nowtime.application.ports.runtime import mailbox, QTimer
 
 from nowtime.application.conversation import turns
+from nowtime.application.actions.worklist import advance
 from nowtime.application.modes.duplex import DeepRoom
 from nowtime.application.session import Session
 
@@ -116,6 +117,8 @@ class LiveLink:
             if not s.source.vision:
                 mode += " · 文字"
             c.panel.show_frame(frame, mode, s.sent, s.alerts)
+            if s.options.autonomous and s.collaboration.status():
+                c.panel.scope_text.setText(s.collaboration.status().split("。")[0][:26])
         if s.deferred is not None and s.feed.latest(max_age=1.5):
             token, proposal, automatic = s.deferred
             if token != c.generation or c.pending is not proposal or c.stop.is_set():
@@ -130,6 +133,9 @@ class LiveLink:
             c.deep.tick(now, frame)
             if not s.feed:
                 return
+        if s.worklist is not None and not c.pending:
+            advance(c, frame, now)
+            return
         if c.pending and now - c.pending.snapshot.created > 60:
             c.hold()
             c.panel.add("上一步已超时，请重新说出要求。", "hint")

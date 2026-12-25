@@ -91,11 +91,20 @@ def execute(c, automatic):
             if not frame or not frame.snapshot or not session.owns(frame.snapshot):
                 raise DesktopError("未取得当前授权画面，请重新观察。")
             snapshot = frame.snapshot
+        if virtual:
+            session.collaboration.guard(item)
         handler, request = dispatcher.bind(ActionRequest(item, virtual, automatic, exact_toggle), snapshot)
         item = request.plan
         windows = () if virtual else (int(c.panel.winId()), int(c.pet.winId()))
         target = dispatcher.prepare(request, c.stop, windows)
     except (DesktopError, OSError) as exc:
+        if virtual and session.worklist:
+            from nowtime.application.actions.worklist import after_step
+
+            after_step(c, submitted=False)
+            return
+        if virtual and isinstance(exc, DesktopError):
+            session.collaboration.note("未发出，需核对用户活动和当前目标")
         c.hold()
         c.panel.add(str(exc) if isinstance(exc, DesktopError) else "无法访问目标窗口。", "alert")
         return

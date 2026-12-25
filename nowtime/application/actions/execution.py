@@ -113,6 +113,10 @@ class ActionDispatcher:
 
     def resolve_local(self, frame, text):
         """只解析已定稿的本机指令，有歧义时让业务端直接报告。"""
+        from nowtime.application.actions.worklist import checklist
+
+        if batch := checklist(frame, text):
+            return batch
         for handler in self.handlers:
             parse = getattr(handler, "parse_final", None)
             if parse and (plan := parse(frame, text)):

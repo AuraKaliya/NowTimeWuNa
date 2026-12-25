@@ -65,6 +65,12 @@ class WindowHandler:
 
     def bind(self, request, snapshot):
         """确认原始快照与当前目标一致。"""
+        if request.autonomous and snapshot.activity:
+            original = request.plan.snapshot
+            win, _ = displays.bind(original, request.plan.action)
+            if ((original.activity and original.activity.blocks(win.hwnd, original.created))
+                    or snapshot.activity.blocks(win.hwnd, original.created)):
+                raise DesktopError("目标窗口可能正被使用或输入状态不明，已让出操作，请核对当前状态。")
         if not verify_scene(request.plan, snapshot):
             raise DesktopError("画面或控件已改变，已撤销本步。请告诉我新的要求。")
         return request.plan

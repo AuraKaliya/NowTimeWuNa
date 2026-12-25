@@ -79,6 +79,7 @@ class Gate:
 
     def arm(self):
         self.retire()
+        self.session.collaboration.begin()
         self.armed = self.session.options.operate
         self.until = monotonic() + 50
 
@@ -111,6 +112,8 @@ class Gate:
         self.ticket = self.snapshot = None
         action = {k: v for k, v in args.items() if k != "ticket"}
         prop = turns.proposal(snap, action, autonomous=self.session.options.autonomous)
+        if self.session.options.autonomous:
+            self.session.collaboration.guard(prop)
         if not self.session.same_scene(prop):
             raise desktop.DesktopError("窗口状态已改变，请重新观察。")
         if prop.summary == self.last and prop.action["type"] in ("click", "type", "drag", "open", "move"):

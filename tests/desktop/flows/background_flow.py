@@ -234,7 +234,7 @@ def test(live=False):
             )
             assert gui.SendMessage(gui.GetDlgItem(hwnd, 107), win32con.BM_GETCHECK, 0, 0) == 1
             assert any(
-                row.findChild(Bubble).toPlainText() == "已点击「测试按钮」" for row in w.messages
+                row.findChild(Bubble).toPlainText() == "已点击「测试按钮」，正在核对结果。" for row in w.messages
             )
             print(
                 "PASS two real Win32 steps, fixture display, no approval. Model:",
@@ -249,6 +249,16 @@ def test(live=False):
             )
             QTest.qWait(150)
             w.grab().save(str(out / ("online-complete.png" if live else "auto-complete.png")))
+            if not live:
+                # 单个选项已经满足，它必须跳过。另一个选项需要真实回读。
+                w.entry.setPlainText("分别勾选显示行号、自动换行")
+                w.go.click()
+                until(lambda: not c.busy, 9)
+                assert "已核实 2/2" in w.last.toPlainText(), w.last.toPlainText()
+                for ident in (106, 107):
+                    assert gui.SendMessage(gui.GetDlgItem(hwnd, ident), win32con.BM_GETCHECK, 0, 0) == 1
+                assert calls == [0, 1, 2], "本机明确目标不应请求模型"
+                print("PASS local batch, existing value skipped and both controls verified.", flush=True)
             w.entry.setPlainText("再按一次")
             w.go.click()
             until(lambda: c.pending or not c.busy)
