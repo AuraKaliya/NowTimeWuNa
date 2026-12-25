@@ -137,6 +137,7 @@ def execute(c, automatic):
     fence.start(item.action_id)
     facts = session.collaboration if virtual else None
     if facts:
+        session.candidate = None
         facts.preparing(item)
 
     def confirmed(stop, post):

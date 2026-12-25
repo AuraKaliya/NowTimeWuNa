@@ -8,7 +8,7 @@ from nowtime.application.actions import worklist
 from nowtime.application.conversation import turns
 from nowtime.application.ports.runtime import schedule
 from nowtime.application import session as realtime
-from nowtime.application import collaboration
+from nowtime.application import collaboration, routines
 from nowtime.core.observation import DesktopError
 
 
@@ -26,6 +26,12 @@ def direct(self, text):
             self.deep.analysis.cancel()
         self.hold()
         self.panel.add("已暂停，可以继续说。", "hint")
+    elif (self.session and self.session.options.autonomous and (answer := routines.manage(self, text))):
+        if self.working or self.busy or self.pending or self.native.call:
+            self.hold()
+        self.panel.add(text, "user")
+        self.panel.add(answer)
+        self.refresh()
     elif (text.strip().rstrip("？?。") in ("当前软件能做什么", "查看软件能力") and self.session
           and self.session.options.autonomous):
         if self.working or self.busy or self.pending or self.native.call:
@@ -184,6 +190,8 @@ def on_message(self, token, kind, value):
         if result is not self.action_fence.last or result.action_id != item.action_id or not self.working:
             return
         self.working = False
+        if self.session and self.session.options.autonomous:
+            self.session.candidate = routines.verified(item, result)
         if self.session and self.session.worklist:
             task = self.session.worklist
             if not task.plan or item.action_id != task.plan.action_id:

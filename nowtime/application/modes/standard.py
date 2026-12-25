@@ -30,6 +30,10 @@ class LiveLink:
         c.history.clear()
         w = c.panel
         s = self.current = Session(options, self.update_ready.emit)
+        if options.autonomous:
+            from nowtime.application.routines import restore
+
+            s.routines = restore(getattr(c.cfg, "routines", []))
         w.set_live(True)
         c.dock()
         w.scope_title.setText("正在连接…")
@@ -226,7 +230,7 @@ class LiveLink:
             if packet is not None and not (stop.is_set() or s.closed.is_set()):
                 frame, history = packet
                 if frame.autonomous and not steps:
-                    plan = service("actions").resolve_local(frame, goal)
+                    plan = s.resolve_local(frame, goal)
                     if plan:
                         post("proposal", plan)
                         return

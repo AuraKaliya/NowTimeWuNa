@@ -97,6 +97,7 @@ class Blender:
     name = "Blender"
     knowledge = PACK
     local_commands = tuple(modeling.NAMES)
+    reusable = local_commands + (READ, CHECK)
     commands = {**{key: "创建" + name for key, name in modeling.NAMES.items()}, READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
                 ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
 

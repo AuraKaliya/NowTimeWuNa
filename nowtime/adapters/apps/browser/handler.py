@@ -30,6 +30,7 @@ class BrowserChecklist:
 
     name = "协作浏览器"
     knowledge = PACK
+    reusable = ("app_browser_checklist",)
     commands = {"app_browser_checklist": "检查协作窗口勾选状态"}
 
     def command(self, text):

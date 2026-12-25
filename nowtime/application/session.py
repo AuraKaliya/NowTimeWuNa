@@ -140,6 +140,8 @@ class Session:
     def __init__(self, options, notify, factory=None):
         self.session_id = uuid4().hex
         self.collaboration = Collaboration()
+        self.routines = ()
+        self.candidate = None
         self.worklist = None
         self.review = None
         self.options = options
@@ -183,6 +185,8 @@ class Session:
     def close(self):
         self.closed.set()
         self.collaboration.close()
+        self.routines = ()
+        self.candidate = None
         self.worklist = None
         self.review = None
         self.deferred = None
@@ -250,6 +254,14 @@ class Session:
             self.remember("assistant", result + done)
         self.last_user = ""
         self.silence()
+
+    def resolve_local(self, frame, text):
+        """按当前授权重建用户指定的常用流程，否则解析正式的本机指令。"""
+        from nowtime.application.routines import reuse
+
+        if frame.autonomous and (plan := reuse(frame.snapshot, text, self.routines)):
+            return plan
+        return resolve("actions").resolve_local(frame, text)
 
     def frame_for_turn(self, stop, since, fence=None):
         """Wait for a frame captured after the previous action or change of intent."""

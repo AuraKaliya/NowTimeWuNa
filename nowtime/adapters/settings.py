@@ -24,6 +24,7 @@ class Settings:
     headphones: bool = False
     native_engine: int = 0
     pointer_mode: str = "desktop"
+    routines: list = field(default_factory=list)
 
     @property
     def provider(self):
@@ -51,6 +52,8 @@ class Settings:
             data = json.loads(path.read_text("utf-8"))
             data["profiles"] = [Provider(**d) for d in data["profiles"]]
             cfg = cls(**data)
+            if not isinstance(cfg.routines, list):
+                cfg.routines = []
             if cfg.pointer_mode not in ("desktop", "preview", "hidden"):
                 cfg.pointer_mode = "desktop"
             from nowtime.adapters.models.live.protocol import ENGINES

@@ -368,7 +368,7 @@ class DeepRoom:
                 if job.stop.is_set() or self.closed.is_set():
                     return
                 if not tentative and not steps and frame and frame.autonomous:
-                    plan = service("actions").resolve_local(frame, job.words)
+                    plan = s.resolve_local(frame, job.words)
                     if plan:
                         post("proposal", plan)
                         return
