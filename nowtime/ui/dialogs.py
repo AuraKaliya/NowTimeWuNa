@@ -5,17 +5,15 @@ from pathlib import Path
 
 import win32gui
 import win32process
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
     QFormLayout,
     QLineEdit,
-    QListView,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -36,22 +34,9 @@ from nowtime.core.profiles import Provider, ProviderError
 from nowtime.adapters.settings import DEFAULT_MODEL
 from nowtime.application.ports.settings import validate_character
 from nowtime.ui.style import box, btn, icon, label
+from nowtime.ui.choices import CAPTION, KIND, Choice, SourceChoice, category
 from nowtime.ui.glass import Glass
 from nowtime.core.actions import Target
-
-
-class Choice(QComboBox):
-    def __init__(self):
-        super().__init__()
-        self.chevron = icon("down")
-        self.setCursor(Qt.PointingHandCursor)
-        self.setStyleSheet("QComboBox::down-arrow {image:none;}")
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        with QPainter(self) as p:
-            self.chevron.paint(p, self.width() - 25, (self.height() - 16) // 2, 16, 16)
 
 
 class Switch(QCheckBox):
@@ -445,30 +430,16 @@ class Preferences(Dialog):
         super().accept()
 
 
-class Sources(Choice):
-    """Filtering never turns free text into a target or retains a hidden selection."""
-
-    def __init__(self):
-        super().__init__()
-        self.setAccessibleName("共享范围")
-        self.setView(QListView())
-        self.setMaxVisibleItems(11)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.setMinimumWidth(180)
-        self.setMinimumContentsLength(12)
-        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.currentIndexChanged.connect(self.hint)
-
-    def hint(self):
-        self.setToolTip(self.currentText())
+class Sources(SourceChoice):
+    """为每个共享入口枚举本次可用的范围，保留真实窗口和显示器身份。"""
 
     def fill(self, screens, single):
-        self.blockSignals(True)
-        self.clear()
-        self.addItem("请选择窗口或显示器" if screens else "请选择窗口", None)
+        """先列主窗口，再列子窗口和弹窗。同类按系统枚举的先后顺序显示。"""
         from nowtime.application.ports.observation import list_sources
         items = list_sources()
         counts = Counter(title for _, title in items)
+        numbers = Counter()
+        groups = {"窗口": [], "子窗口": [], "弹窗": []}
         for hwnd, title in items:
             try:
                 pid = win32process.GetWindowThreadProcessId(hwnd)[1]
@@ -477,56 +448,40 @@ class Sources(Choice):
                 owner = win32gui.GetWindow(hwnd, 4)
             except (OSError, win32gui.error, desktop.DesktopError):
                 continue
-            prefix = "子窗口" if nested else ("弹窗" if owner else "窗口")
+            kind = "子窗口" if nested else ("弹窗" if owner else "窗口")
             if not nested and web_session.find(hwnd):
-                prefix = "协作浏览器"
-            caption = title if counts[title] == 1 else f"{title}  ·  {x}, {y} / {hwnd:X}"
-            if not single or nested or owner:
-                caption = prefix + "   " + caption
-            self.addItem(caption, (hwnd, title, pid, 0))
-            self.setItemData(self.count() - 1, f"{caption}  ·  进程 {pid}", Qt.ToolTipRole)
-        if screens:
-            for monitor, name in watch.list_monitors():
-                self.addItem("屏幕   " + name, (0, name, 0, monitor))
-        self.blockSignals(False)
-        self.filter("")
-        self.hint()
+                kind = "协作浏览器"
+            caption = title
+            detail = f"{kind}　{escape(title)}<br>进程 {pid}"
+            if counts[title] > 1:
+                numbers[title] += 1
+                caption += f"  ·  {numbers[title]}"
+                detail += f"　位置 {x}, {y}　窗口 {hwnd:X}"
+            text = caption if single and kind == "窗口" else f"{kind}   {caption}"
+            groups[category(kind)].append((text, (hwnd, title, pid, 0), kind, caption, detail))
 
-    def filter(self, query):
-        self.setCurrentIndex(0)
-        query = query.strip().casefold()
-        for i in range(1, self.count()):
-            caption = self.itemData(i, Qt.ToolTipRole) or self.itemText(i)
-            self.view().setRowHidden(i, query not in caption.casefold())
+        with QSignalBlocker(self):
+            self.clear()
+            self.addItem("请选择窗口或显示器" if screens else "请选择窗口", None)
+            for group in groups.values():
+                for source in group:
+                    self.add_source(*source)
+            if screens:
+                for monitor, name in watch.list_monitors():
+                    self.add_source("屏幕   " + name, (0, name, 0, monitor), "屏幕", name, escape(name))
+        self.hint()
 
 
 class SourceDialog(Dialog):
     def selector(self):
+        """搜索和分类放入下拉列表，刷新仍由用户显式触发。"""
         row = box()
         self.source = Sources()
         row.addWidget(self.source, 1)
-        search = btn("按窗口名或进程号筛选", "inspect", check=True)
-        row.addWidget(search)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("输入标题或进程号，再从上方列表选择")
-        self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self.source.filter)
-        self.search.hide()
-
-        def filtering(on):
-            self.search.setVisible(on)
-            if on:
-                self.search.setFocus()
-            elif self.search.text():
-                self.search.clear()
-            self.adjustSize()
-
-        search.toggled.connect(filtering)
         refresh = btn("刷新可选范围", "refresh")
         refresh.clicked.connect(self.populate)
         row.addWidget(refresh)
         self.main.addLayout(row)
-        self.main.addWidget(self.search)
 
 
 class PickWindow(SourceDialog):
@@ -549,7 +504,6 @@ class PickWindow(SourceDialog):
 
     def populate(self):
         self.windows.fill(self.provider.vision, True)
-        self.search.clear()
         self.changed()
 
     def changed(self):
@@ -577,7 +531,6 @@ class PickWindow(SourceDialog):
 class SharedPicker(SourceDialog):
     def populate(self):
         self.source.fill(self.show_monitors, False)
-        self.search.clear()
         self.source_changed()
 
     def scope(self):
@@ -652,17 +605,17 @@ class SharedPicker(SourceDialog):
         self.adjustSize()
 
     def populate_peer(self, combo, exclude, number):
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem(f"＋  添加第{number}个协作窗口（可选）", None)
-        for i in range(1, self.source.count()):
-            data = self.source.itemData(i)
-            if data and data[0] and data[0] not in exclude:
-                combo.addItem(self.source.itemText(i), data)
-                combo.setItemData(
-                    combo.count() - 1, self.source.itemData(i, Qt.ToolTipRole), Qt.ToolTipRole
-                )
-        combo.blockSignals(False)
+        """沿用主列表的分类和编号，排除整屏和已经选定的窗口。"""
+        with QSignalBlocker(combo):
+            combo.clear()
+            combo.addItem(f"＋  添加第{number}个协作窗口（可选）", None)
+            for i in range(1, self.source.count()):
+                data = self.source.itemData(i)
+                if data and data[0] and data[0] not in exclude:
+                    combo.add_source(
+                        self.source.itemText(i), data, self.source.itemData(i, KIND),
+                        self.source.itemData(i, CAPTION), self.source.itemData(i, Qt.ToolTipRole),
+                    )
         combo.hint()
 
     def choose_peers(self):
@@ -906,6 +859,8 @@ class DeepPicker(SharedPicker):
 
     def source_changed(self):
         self.source.setItemText(0, "仅麦克风   ·   不读取屏幕")
+        self.source.setItemData(0, self.source.itemText(0), CAPTION)
+        self.source.hint()
         src = self.source.currentData()
         self.ocr.setChecked(False)
         p = self.provider()

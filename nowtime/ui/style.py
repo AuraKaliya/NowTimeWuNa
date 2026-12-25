@@ -73,12 +73,23 @@ QFrame#composer {border-radius:22px; border:1px solid white; background:rgba(255
 QFrame#composer[focus="true"] {border-color:#8E9EE0; background:rgba(255,255,255,226);}
 QPlainTextEdit#entry {background:transparent; border:none; padding:3px; font-size:15px; selection-background-color:#5265C4; selection-color:white;}
 QComboBox,QLineEdit {border:1px solid rgba(104,126,186,63); background:rgba(255,255,255,195); padding:8px 11px; border-radius:11px; selection-background-color:#4556CC; selection-color:white;}
-QComboBox {padding-right:26px;}
+QComboBox {padding-right:26px; combobox-popup:0;}
+QComboBox::down-arrow {image:none;}
 QComboBox::drop-down {border:none; width:25px;}
 QComboBox:focus,QLineEdit:focus {border:1px solid #6D81D6; background:white;}
 QComboBox:disabled,QLineEdit:disabled {background:rgba(255,255,255,80); color:#707E99;}
-QComboBox QAbstractItemView {background:white; border:1px solid #D8DFF0; selection-background-color:#4556CC; selection-color:white; outline:0;}
-QComboBox QAbstractItemView::item {min-height:30px;}
+QComboBox QAbstractItemView {background:#FAFBFF; border:1px solid #D8DFF0; selection-background-color:#E3EAFF; selection-color:#243E84; outline:0;}
+QComboBox QAbstractItemView::item {min-height:34px; padding:0 7px; border-radius:7px;}
+QComboBox QAbstractItemView::item:selected {background:#E3EAFF; color:#243E84;}
+QFrame#choices {
+    background:qlineargradient(x1:0,y1:0,x2:0.8,y2:1,stop:0 #F1F5FF,stop:0.46 #FFFFFF,stop:1 #F7F6FF);
+    border:1px solid #D3DDF5; border-radius:16px;
+}
+QLineEdit#lookup {padding:4px 8px; font-size:13px; background:white;}
+QPushButton#category {font-size:13px; padding:0; border-radius:9px; color:#506180;}
+QPushButton#category:hover {background:#EFF2FF;}
+QPushButton#category:checked {background:#DFE7FF; color:#314BBD; font-weight:600;}
+QListView#sourceList {background:transparent; border:none; outline:0;}
 QTabWidget::pane {border:0; background:transparent;}
 QTabBar::tab {padding:8px 16px; color:#4D6085; margin:1px 4px 1px 0; border-radius:11px;}
 QTabBar::tab:selected {color:#304CA7; font-weight:600; background:rgba(255,255,255,222);}
@@ -110,6 +121,10 @@ QPushButton#leave:hover {background:#C3374C; color:white;}
 """
 
 PATHS = {
+    "window": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/>',
+    "layers": '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/>',
+    "popup": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h10M13 15h4"/>',
+    "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"/>',
     "message": '<path d="M8 19H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-5l-6 3Z"/><path d="M7 9h10M7 14h6"/>',
     "pointer": '<path d="M5 3l15 9-7 1 4 6-3 2-4-7-5 5Z"/>',
     "right": '<path d="M9 5l7 7-7 7"/>',

@@ -3,18 +3,21 @@
 import argparse
 import base64
 import os
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPixmap
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from nowtime.adapters.settings import Settings
 from nowtime.application.collaboration import Collaboration
 from nowtime.application.modes.duplex import DeepRoom
 from nowtime.application.modes.native import NativeHub
+from nowtime.application.ports import observation
 from nowtime.core.actions import Plan
 from nowtime.core.observation import Activity, Capability
 from nowtime.ui import dialogs
@@ -24,18 +27,17 @@ from tests.support.paths import PROJECT_ROOT
 from tests.support.session_frames import frame
 
 
-def sources(combo, screens, single):
-    """只产生两个虚构窗口和一块虚构屏幕，不枚举桌面。"""
-    combo.blockSignals(True)
-    combo.clear()
-    combo.addItem("请选择窗口或显示器" if screens else "请选择窗口", None)
-    for ident, name in enumerate(("文稿编辑器", "任务清单"), 1):
-        combo.addItem(name, (ident, name, 300 + ident, 0))
-    if screens:
-        combo.addItem("屏幕 1", (0, "屏幕 1", 0, 3))
-    combo.blockSignals(False)
-    combo.filter("")
-    combo.hint()
+@contextmanager
+def sources(windows):
+    """只替换枚举与身份查询，窗口分类、筛选和授权走项目代码。"""
+    with (patch.object(observation, "list_sources", return_value=windows),
+          patch.object(dialogs.win32process, "GetWindowThreadProcessId", lambda h: (0, 3000 + h)),
+          patch.object(dialogs.win32gui, "GetWindowRect", lambda h: (h, -h, 600, 500)),
+          patch.object(dialogs.win32gui, "GetWindow", lambda h, _: int(h > 100)),
+          patch.object(dialogs.desktop, "foreground_root", lambda h: 2 if h == 3 else h),
+          patch.object(dialogs.web_session, "find", lambda h: h == 4),
+          patch.object(dialogs.watch, "list_monitors", return_value=[(21, "显示器 1"), (22, "显示器 2")])):
+        yield
 
 
 def document():
@@ -237,6 +239,151 @@ def check_dialogs(app, panel, save):
         d.deleteLater()
 
 
+def expand(app, dialog, combo):
+    """通过 Qt 点击打开列表，检查实际弹层和可滚动行，不读取真实桌面。"""
+    flush(app)
+    dialog.scroll.ensureWidgetVisible(combo, 0, 4)
+    flush(app)
+    QTest.mouseClick(combo, Qt.LeftButton)
+    flush(app)
+    popup = app.activePopupWidget()
+    assert popup and popup.width() <= min(combo.width(), 448) and popup.height() <= 330
+    assert combo.screen().availableGeometry().contains(popup.frameGeometry())
+    assert popup.items.horizontalScrollBar().maximum() == 0
+    height = popup.items.sizeHintForRow(1)
+    rows, cut = divmod(popup.items.viewport().height(), height)
+    assert 1 <= rows <= 6 and cut == 0, (popup.size(), rows, cut)
+    assert not popup.search.text()
+    return popup
+
+
+def check_choices(app, panel, save):
+    """大量同名弹窗和超长标题不能撑开列表，筛选不能改变共享或替换目标。"""
+    long_title = "冬季展览视觉方案 · " + "封面排版与配色稿" * 18 + " — 文稿编辑器"
+    windows = [(i, "参考贴图") for i in range(101, 141)]
+    windows += [(1, long_title), (2, "项目计划 · 白板"), (3, "项目计划 › 画布"),
+                (4, "协作空间"), (5, "冬日庭院.blend — Blender"), (6, "素材库"),
+                (7, "分镜草稿"), (8, "分镜草稿")]
+    with sources(windows):
+        d = dialogs.LivePicker(panel, Settings())
+        d.show()
+        combo = d.source
+        popup = expand(app, d, combo)
+        assert combo.count() == 51 and combo.itemData(1)[1] == long_title
+        assert popup.items.verticalScrollBar().maximum() > 0
+        assert long_title in combo.itemData(1, Qt.ToolTipRole)
+        assert not d.ok.isEnabled() and combo.currentData() is None
+        save(d, "选择窗口")
+
+        def select_group(name):
+            """切换分类并取出仍能选到的真实行。"""
+            button = next(b for b in popup.group.buttons() if b.text() == name)
+            inside(button, popup)
+            QTest.mouseClick(button, Qt.LeftButton)
+            flush(app)
+            return [i for i in range(combo.count()) if not popup.items.isRowHidden(i)]
+
+        assert len(select_group("窗口")) == 7
+        assert [combo.itemData(i)[0] for i in select_group("子窗口")] == [3]
+        assert [combo.itemData(i)[3] for i in select_group("屏幕")] == [21, 22]
+        rows = select_group("弹窗")
+        assert len(rows) == len({combo.itemText(i) for i in rows}) == 40
+        save(d, "筛选弹窗")
+        popup.search.setText("3108")
+        flush(app)
+        assert popup.items.verticalScrollBar().maximum() == 0
+        assert not combo.currentData()
+        QTest.keyClick(popup.search, Qt.Key_Return)
+        assert combo.currentData() == (108, "参考贴图", 3108, 0)
+        assert "108, -108" in combo.toolTip() and d.ok.isEnabled()
+
+        d.mode.setCurrentIndex(3)
+        d.follow.setChecked(True)
+        peer = d.peers[0]
+        other = expand(app, d, peer)
+        assert all(peer.itemData(i)[0] not in (0, 108) for i in range(1, peer.count()))
+        other.search.setText("BLENDER")
+        flush(app)
+        rect = other.items.visualRect(other.items.currentIndex())
+        QTest.mouseClick(other.items.viewport(), Qt.LeftButton, pos=rect.center())
+        assert d.selected_source(False).peers[0].hwnd == 5
+
+        popup = expand(app, d, combo)
+        before = popup.size()
+        popup.search.setText("不存在的标题")
+        flush(app)
+        assert popup.empty.isVisible() and not popup.items.currentIndex().isValid()
+        QTest.keyClick(popup.search, Qt.Key_Return)
+        assert popup.isVisible()
+        popup.search.clear()
+        flush(app)
+        assert popup.size() == before and popup.items.currentIndex().row() == combo.currentIndex()
+        QTest.keyClick(popup.search, Qt.Key_Escape)
+        assert d.isVisible() and not popup.isVisible()
+        assert combo.currentData()[0] == 108 and d.follow.isChecked() and peer.currentData()[0] == 5
+        expand(app, d, combo)
+        select_group("屏幕")
+        QTest.keyClick(popup.search, Qt.Key_Down)
+        QTest.keyClick(popup.search, Qt.Key_Return)
+        assert combo.currentData() == (0, "显示器 2", 0, 22)
+        assert not d.follow.isChecked() and not peer.currentData() and d.mode.currentIndex() == 0
+        expand(app, d, combo)
+        windows.clear()
+        d.populate()
+        assert not popup.isVisible() and not combo.currentData() and not d.ok.isEnabled()
+        # 刷新后只剩屏幕，再从单一类别恢复多类别，首次展开就要按整行显示。
+        popup = expand(app, d, combo)
+        assert not popup.tabs.isVisible() and combo.count() == 3
+        windows.append((6, "素材库"))
+        d.populate()
+        popup = expand(app, d, combo)
+        assert popup.tabs.isVisible()
+        d.dismiss.click()
+        assert not popup.isVisible()
+        d.deleteLater()
+
+    # 普通下拉也须限制宽高。保留麦克风模式和单次操作原有的选择语义。
+    single = [(1, long_title)]
+    with sources(single):
+        d = dialogs.DeepPicker(panel, Settings())
+        d.show()
+        d.models.addItems([long_title] * 24)
+        flush(app)
+        d.scroll.ensureWidgetVisible(d.models, 0, 4)
+        d.models.showPopup()
+        flush(app)
+        menu = app.activePopupWidget()
+        assert menu.width() <= d.models.width() and menu.height() <= 250
+        assert d.models.view().verticalScrollBar().maximum() > 0
+        d.models.hidePopup()
+        d.source.setCurrentIndex(1)
+        popup = expand(app, d, d.source)
+        assert not popup.items.isRowHidden(0)
+        QTest.keyClick(popup.search, Qt.Key_Up)
+        QTest.keyClick(popup.search, Qt.Key_Return)
+        assert d.source.currentData() is None and "仅麦克风" in d.source.currentText()
+        d.dismiss.click()
+        d.deleteLater()
+        d = dialogs.PickWindow(panel, replace(Settings().provider, vision=False))
+        d.show()
+        popup = expand(app, d, d.source)
+        assert not popup.tabs.isVisible() and d.windows.findText(long_title) == 1
+        single.clear()
+        d.populate()
+        d.source.showPopup()
+        flush(app)
+        assert popup.empty.isVisible() and not d.ok.isEnabled()
+        QTest.keyClick(popup.search, Qt.Key_Return)
+        assert d.target is None and popup.isVisible()
+        single.append((1, long_title))
+        d.populate()
+        expand(app, d, d.source)
+        QTest.keyClick(popup.search, Qt.Key_Return)
+        d.accept()
+        assert d.target.title == long_title and d.target.hwnd == 1 and not d.target.vision
+        d.deleteLater()
+
+
 def main():
     """仅在独立的离屏进程中运行。预览按显式参数保存在构建目录。"""
     parser = argparse.ArgumentParser()
@@ -262,19 +409,29 @@ def main():
         """只渲染本测试创建的合成 Qt 组件。"""
         flush(app)
         if opts.save:
-            assert widget.grab().save(str(PROJECT_ROOT / "build" / f"界面-{name}.png"))
+            picture = widget.grab()
+            if popup := app.activePopupWidget():
+                # 弹层是独立窗口，按两者实际位置合成，始终只渲染本进程的控件。
+                bounds = widget.frameGeometry().united(popup.frameGeometry())
+                picture = QPixmap(bounds.size() * widget.devicePixelRatioF())
+                picture.setDevicePixelRatio(widget.devicePixelRatioF())
+                picture.fill(Qt.transparent)
+                with QPainter(picture) as painter:
+                    for part in (widget, popup):
+                        painter.drawPixmap(part.pos() - bounds.topLeft(), part.grab())
+            assert picture.save(str(PROJECT_ROOT / "build" / f"界面-{name}.png"))
             if name in ("首页", "协作"):
                 offset = QPoint(5 if name == "首页" else 470, (overview.height() - widget.height()) // 2)
                 widget.render(overview, offset)
 
-    with (patch.object(dialogs.Sources, "fill", sources),
-          patch.object(dialogs.browser_controls, "is_browser", return_value=False),
-          patch.object(dialogs.web_session, "find", return_value=None),
+    with (patch.object(dialogs.browser_controls, "is_browser", return_value=False),
           patch.object(dialogs.gpu_ocr, "available", return_value=False),
           patch.object(dialogs, "check_credentials", side_effect=AssertionError("不访问服务"))):
         panel = Panel(Settings(pointer_mode="preview"))
         check_panel(app, panel, save)
-        check_dialogs(app, panel, save)
+        with sources([(1, "文稿编辑器"), (2, "任务清单")]):
+            check_dialogs(app, panel, save)
+        check_choices(app, panel, save)
         if overview is not None:
             assert overview.save(str(PROJECT_ROOT / "build" / "界面-总览.png"))
         print("PASS offscreen", app.primaryScreen().size(), panel.devicePixelRatioF())
