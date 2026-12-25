@@ -9,11 +9,11 @@ description: 调整 NowTime 的 DeepSeek 应用层双工、端点检测和提前
 
 入口默认 deep="text"。使用 DeepAudio(input_only=True)，不建 DeepSpeaker、声卡输出或播放看门狗。provider=None 只能本地处理，不能借用默认 Flash。文字会话的连接池和提前发送独立，问答、变化提醒、委派绑定同一授权服务。内置 Qwen3-VL 使用 Managed 按会话托管，在发送请求体前再次检查服务进程。未启用早期发送时仅允许本机提示。启用后只读回复可在 panel.draft 临时预览，定稿不匹配、改口、输入、结束均撤下。任何操作仍要求定稿和当前授权。
 
-手动停止和拒绝卡片先废弃已排队的语音代次。新 onset 另有序号，排队的旧 final 不能发起后台分析。续说时测试前半句补尾字的 partial/final 及再次 quiet。界面测试用 tests/deep_flow.py。仅在已安装本机 GPU 组件时跑 tests/text_gpu_flow.py，用公开样本与模拟声卡核对预览实际绘制和定稿复用，不要输出原文。
+手动停止和拒绝卡片先废弃已排队的语音代次。新 onset 另有序号，排队的旧 final 不能发起后台分析。续说时测试前半句补尾字的 partial/final 及再次 quiet。界面测试用 tests/duplex/flows/deep_flow.py。仅在已安装本机 GPU 组件时跑 tests/vision/flows/text_gpu_flow.py，用公开样本与模拟声卡核对预览实际绘制和定稿复用，不要输出原文。
 
-本机视觉的短问题放在图片后再次强调，保留原始时间线，禁止携带操作工具。启用两个 GPU 组件后用 tests/gpu_pair.py 复测六张合成图。帧序号不得泄露测试答案。必须核对完整回复，输出首段时延、整卡显存采样值和命中次数即可。
+本机视觉的短问题放在图片后再次强调，保留原始时间线，禁止携带操作工具。启用两个 GPU 组件后用 tests/vision/flows/gpu_pair.py 复测六张合成图。帧序号不得泄露测试答案。必须核对完整回复，输出首段时延、整卡显存采样值和命中次数即可。
 
-从 [README](../../../README.md) 和 [验收记录](../../../ACCEPTANCE.md) 理解对外能力。依次查看 `nowtime/deep_audio.py`、`deep_link.py`、`deep_model.py`、`deep_speech.py`。共享授权和动作衔接在 `link.py`、`controller.py`。同时参考 [实时协作](../nowtime-realtime/SKILL.md)、[语音](../nowtime-voice/SKILL.md) 与 [桌面操作](../nowtime-desktop/SKILL.md)。
+从 [README](../../../README.md) 和 [验收记录](../../../ACCEPTANCE.md) 理解对外能力。依次查看 `nowtime/adapters/audio/streaming_asr.py`、`nowtime/application/modes/duplex.py`、`nowtime/adapters/models/tool_calls.py`、`nowtime/adapters/models/deepseek/speech.py`。共享授权和动作衔接在 `nowtime/application/modes/standard.py`、`nowtime/ui/controller.py`。同时参考 [实时协作](../nowtime-realtime/SKILL.md)、[语音](../nowtime-voice/SKILL.md) 与 [桌面操作](../nowtime-desktop/SKILL.md)。
 
 ## 分清通道
 
@@ -28,13 +28,13 @@ description: 调整 NowTime 的 DeepSeek 应用层双工、端点检测和提前
 
 ## 让话与附和
 
-读 `nowtime/floor.py`、`turn_audio.py` 和 `interruptions.py`。两路 PCM 只进本地队列。每 40 毫秒运行一次，落后 200 毫秒的结果作废，间断后重置状态。模型进程内加载本地校验过的图，加载失败时告知用户回退到时长与转写。语音模型的 BARGE_IN 可能早于普通话“对”的转写，不能单凭该事件取消。先降低音量，配合文字和时长判断。把 VAD 起点、开始降音、真正停播、确认转写分开计时。
+读 `nowtime/application/modes/floor.py`、`nowtime/adapters/audio/turn_audio.py` 和 `nowtime/application/modes/interruptions.py`。两路 PCM 只进本地队列。每 40 毫秒运行一次，落后 200 毫秒的结果作废，间断后重置状态。模型进程内加载本地校验过的图，加载失败时告知用户回退到时长与转写。语音模型的 BARGE_IN 可能早于普通话“对”的转写，不能单凭该事件取消。先降低音量，配合文字和时长判断。把 VAD 起点、开始降音、真正停播、确认转写分开计时。
 
 短附和仅在桌宠说话时有效。不能把“对了”“嗯但是”“继续点击”当附和。新 onset 允许新指令。同一短声重复定稿时不能重复提交。句中续说时前半句的迟到 final 不能单独触发动作。若不再收到后半句，丢弃悬空内容，提示用户重说。
 
 ## 复测
 
-先执行 `CheckDeepSeek.cmd --ci`。再按需运行 `build\venv\Scripts\python.exe -X utf8 tests\deep_overlap.py --sweep`，用同一条“对”录音改变相对时刻。不要把不同偏移当作不同说话人。该入口清空外部凭据，使用模拟设备、公开预录样本、回环服务和自建窗口。专门检查空连接未发文本、旧响应被丢弃、预判期间不操作、改口只执行新要求和采样时间相等的边界。
+先执行 `CheckDeepSeek.cmd --ci`。再按需运行 `build\venv\Scripts\python.exe -X utf8 -m tests.duplex.flows.deep_overlap --sweep`，用同一条“对”录音改变相对时刻。不要把不同偏移当作不同说话人。该入口清空外部凭据，使用模拟设备、公开预录样本、回环服务和自建窗口。专门检查空连接未发文本、旧响应被丢弃、预判期间不操作、改口只执行新要求和采样时间相等的边界。
 
 仅在已获准的情况下运行验收记录中的联网脚本。保留固定测试数据和样本校验，禁止上传真实桌面、私人音频或在日志写入密钥。模型列表与 HTTP 成功均无法证明识别正确。用反转顺序的色块、真实工具参数以及模拟完成后的复核分别判断。区分语音终点、转写定稿、首个语音包、模拟播放和取消信号。真实外放延迟及回声需现场复核。
 

@@ -5,7 +5,7 @@ description: 开发或调试 NowTime 原生端到端音视频、Gemini Live Inte
 
 # 原生音视频
 
-先查 [Gemini Live Interactions](https://aistudio.google.com/docs/live-api/live-interactions)、[Duplex 1](https://aistudio.google.com/docs/live-api/duplex) 和 [Qwen Omni Realtime](https://help.aliyun.com/zh/model-studio/realtime) 的当前协议，再读 `native_protocol.py` 与 `qwen_live.py`。所有模块位于 `nowtime`。音频处理、回声和窗口输入还遵循 [voice](../nowtime-voice/SKILL.md) 与 [desktop](../nowtime-desktop/SKILL.md)。
+先查 [Gemini Live Interactions](https://aistudio.google.com/docs/live-api/live-interactions)、[Duplex 1](https://aistudio.google.com/docs/live-api/duplex) 和 [Qwen Omni Realtime](https://help.aliyun.com/zh/model-studio/realtime) 的当前协议，再读 `nowtime/adapters/models/live/protocol.py` 与 `nowtime/adapters/models/live/qwen.py`。所有模块位于 `nowtime`。音频处理、回声和窗口输入还遵循 [voice](../nowtime-voice/SKILL.md) 与 [desktop](../nowtime-desktop/SKILL.md)。
 
 ## 数据路径
 
@@ -17,8 +17,8 @@ description: 开发或调试 NowTime 原生端到端音视频、Gemini Live Inte
 
 ## 工具执行
 
-只读模式不声明工具。整屏与子窗必须通过 `Session.owns` 和最新画面校验。操作模式当用户说话或提交文字后，才允许模型通过 read_window 拿到新帧和一次性票据。act_window 消耗票据，过期、重复、窗口状态变化和动作越界都拒绝。逐步确认与连续导航保留各自的审批规则。选择 [自主操作](../nowtime-background/SKILL.md) 时通过 `operations.queue` 直接调度后台动作，仍要校验票据、场景与用户打断。动作后等采样起点晚于上一步结束才返回结果。插话时撤销旧票据，已经交给系统的输入无法回滚。用 `tests/test_native_tools.py` 验证这些边界。
+只读模式不声明工具。整屏与子窗必须通过 `Session.owns` 和最新画面校验。操作模式当用户说话或提交文字后，才允许模型通过 read_window 拿到新帧和一次性票据。act_window 消耗票据，过期、重复、窗口状态变化和动作越界都拒绝。逐步确认与连续导航保留各自的审批规则。选择 [自主操作](../nowtime-background/SKILL.md) 时通过 `operations.queue` 直接调度后台动作，仍要校验票据、场景与用户打断。动作后等采样起点晚于上一步结束才返回结果。插话时撤销旧票据，已经交给系统的输入无法回滚。用 `tests/native/test_native_tools.py` 验证这些边界。
 
 ## 复测
 
-从项目根目录运行 `build\venv\Scripts\python.exe -m unittest discover -s tests -p "test_native_*.py" -v`、`test_qwen_live.py` 对应的发现命令与 `CheckNative.cmd --ci`。集成脚本固定 127.0.0.1 随机端口，虚构凭证，模拟声卡与模型，仅使用专用 Win32 子窗口。保留独立 HTTP 禁用、指针禁用、外部模型禁用和真实麦克风禁用。测试慢速压图、插话打断审批、执行中取消、关麦和模型切换。对外报告必须区分模拟服务、服务端握手以及真实模型对话。
+从项目根目录运行 `build\venv\Scripts\python.exe -m unittest discover -s tests -t . -p "test_native_*.py" -v`、`test_qwen_live.py` 对应的发现命令与 `CheckNative.cmd --ci`。集成脚本固定 127.0.0.1 随机端口，虚构凭证，模拟声卡与模型，仅使用专用 Win32 子窗口。保留独立 HTTP 禁用、指针禁用、外部模型禁用和真实麦克风禁用。测试慢速压图、插话打断审批、执行中取消、关麦和模型切换。对外报告必须区分模拟服务、服务端握手以及真实模型对话。

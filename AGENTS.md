@@ -23,10 +23,10 @@
 
 | 关注点 | 从哪里查起 |
 | --- | --- |
-| 启动、配置与依赖 | `Setup.ps1`、`tools/Launcher.cs`、`nowtime/__main__.py`、`nowtime/paths.py`、`nowtime/settings.py` |
-| 桌宠、面板和生命周期 | `nowtime/pet.py`、`panel.py`、`controller.py`、`link.py` |
-| 会话、观察与操作 | `nowtime/realtime.py`、`watch.py`、`displays.py`、`operations.py`、`desktop.py`、`background.py` 及应用适配模块 |
-| 模型、语音与推理 | `nowtime/providers.py`、`deep_model.py`、`native_tools.py`、`voice.py`、`local_vision.py`、`gpu_ocr.py` |
+| 启动、配置与依赖 | `Setup.ps1`、`tools/launcher/Launcher.cs`、`nowtime/__main__.py`、`bootstrap.py`、`paths.py`、`adapters/settings.py` |
+| 共享对象、界面与生命周期 | `core/`、`ui/`、`application/session.py`、`application/modes/` |
+| 会话、观察与操作 | `application/conversation/`、`application/actions/`、`adapters/windows/` 与 `adapters/apps/` |
+| 模型、语音与推理 | `adapters/models/`、`adapters/audio/`、`adapters/vision/` |
 
 表内省略目录的模块均在 `nowtime/`。源码、构建目标和工程分组按职责组织。沿用现有 Python、PowerShell 和 C# 工程风格与对外命名。自有函数用中文说明职责，复杂步骤按实际过程分段，解释判断依据、状态变化与资源归属。代码、界面和文档对同一对象沿用同一术语。
 
@@ -37,8 +37,8 @@
 | 如何配置、部署和开始使用 | [README.md](README.md) 维护仓库结构、环境、操作入口与快速开始。 |
 | 产品业务如何运作 | 确认后按业务对象和活动在 `doc/Business/` 命名。按「业务介绍、业务流程、各步骤详情、其它」组织。说明参与者、触发和目标，用正文内的 Mermaid 表达判断和分支，逐步说明依据、产出与异常去向。流程不用界面截图。 |
 | 实现和契约在哪里 | 确认后在 `doc/Architecture/` 按「职责与边界、结构与关系、状态与约束、实现与验证」组织，交代工程文件、依赖方向、组件关系、契约和定位入口。 |
-| 如何开发和验证 | `.agents/skills/` 维护可复用流程。[ACCEPTANCE.md](ACCEPTANCE.md) 保留已有验收范围、历史结果和复测入口，`tests/` 维护可重复运行的工程回归。 |
-| 目前做到哪里、依据是什么 | `本地开发记录/` 保存专题、决定、计划与交接，`本地发布测试/` 按任务和轮次保存正式测试的输入、脚本、环境与脱敏结果。两者由 Git 忽略，独立于可清理的 `build/`。 |
+| 如何开发和验证 | `.agents/skills/` 维护可复用流程。[ACCEPTANCE.md](ACCEPTANCE.md) 保留历史实测与复测入口。[工程测试](tests/README.md) 维护类别、用例、脚本和运行判据。 |
+| 目前做到哪里、依据是什么 | `本地开发记录/` 保存专题与交接。`本地发布测试/` 按版本、候选及轮次保留计划、输入、脚本和脱敏证据，兼容独立专项。`本地正式发布/` 保存获准版本的登记和原件。三者独立于临时输出，均不入 Git。 |
 
 产品文档仅写已确认的内容。一个事实由一处维护，其他材料引用。资料使用中文文件名，工具规定的固定名称除外。
 
@@ -60,6 +60,9 @@
 | UI、跨线程生命周期和集成验收 | [nowtime-session](.agents/skills/nowtime-session/SKILL.md) |
 
 ## 环境与验收
+
+- 版本以 `VERSION` 为准，构建号、候选完整摘要、组件修订与测试轮次独立管理。构建、候选冻结和登记使用 [nowtime-release](.agents/skills/nowtime-release/SKILL.md)。正式验收使用 [nowtime-release-test](.agents/skills/nowtime-release-test/SKILL.md)，直接验证准确交付原件。实际发布沿用通过验收的文件，已登记或已交付版本不得覆盖。
+- 仓库维护工程、默认角色、声明、技能与可复用测试。生成的启动器、个人设置、下载组件、运行证据和发布成品独立管理。开发配置与正式用户环境分离，升级与卸载只处理自身管理的内容。工程边界见[工程结构与交付](doc/Architecture/工程结构与交付.md)。
 
 - 安装、运行和自检共用 [目录配置](README.md#模型和三方库目录)。项目默认值见 [paths.default.json](paths.default.json)，个人路径只写 `data/paths.json`。帮助与示例使用项目相对路径或可替换参数，避免固定盘符和个人工具链。安装或重新构建运行 `Setup.ps1`，复用 `build\venv`、可选的 `build\ocr-venv` 和增量缓存。临时产物放 `build/`。
 - 验收先核实实际配置与交付入口，再验证业务结果。配置、恢复或迁移须核对作用范围、其他对象与历史记录。按影响面从相关测试走到集成场景，避免仅凭单层模拟宣称通过。

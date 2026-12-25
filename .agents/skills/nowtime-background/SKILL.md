@@ -15,7 +15,7 @@ description: 在 NowTime 中维护无需逐步批准的后台操作、整屏到�
 
 - 运行项目根目录的 `CheckDesktop.cmd --ci`。只用自建 Win32 测试窗和内存屏幕。保留真实控件和进程边界，对系统输入及激活 API 设置失败断言。
 - 复现高分辨率误判时，对比 2560 × 1440 遮罩后的原始画面和实际客户区。不要放宽统一像素阈值。覆盖负坐标、遮挡、同名控件、保护区域动态变化及拖动中止。
-- 复测 `tests/test_virtual_pointer.py` 与 `tests/virtual_mouse_flow.py`，验证显示切换、指针穿透、合成显示器恢复及实际文件落点。复核 `build/auto-operation.png`、`build/auto-complete.png`。移动中的外部鼠标会干扰绝对位置对比，分开报告 API 调用、前台变化和静止指针测试。
-- `build\venv\Scripts\python.exe tools\verify_desktop_model.py` 默认离线。仅在获得联网授权后加 `--live`，仅发送两帧合成数据。另用 `tests/background_flow.py --live-fixture` 在明确授权下以三次真实请求检查专用 Win32 控件和 Qt 连续调度。线上测试不使用真实屏幕，禁止直接执行未核对目标的模型回复。
+- 复测 `tests/actions/test_virtual_pointer.py` 与 `tests/apps/flows/virtual_mouse_flow.py`，验证显示切换、指针穿透、合成显示器恢复及实际文件落点。复核 `build/auto-operation.png`、`build/auto-complete.png`。移动中的外部鼠标会干扰绝对位置对比，分开报告 API 调用、前台变化和静止指针测试。
+- `build\venv\Scripts\python.exe tools\diagnostics\verify_desktop_model.py` 默认离线。仅在获得联网授权后加 `--live`，仅发送两帧合成数据。另用 `python -B -X utf8 -m tests.desktop.flows.background_flow --live-fixture` 在明确授权下以三次真实请求检查专用 Win32 控件和 Qt 连续调度。线上测试不使用真实屏幕，禁止直接执行未核对目标的模型回复。
 
 后台入口统一用 `input_focus` 检查前台、键盘和鼠标捕获，检查失败不切换焦点。网页和资源管理器有专用操作路径，普通浏览器后台 Invoke 和资源管理器 SelectionItem.Select 曾实测激活目标，不可作为回退。真实应用验收按 [多应用技能](../nowtime-apps/SKILL.md) 复测。

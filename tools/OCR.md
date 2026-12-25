@@ -17,10 +17,10 @@
 安装结束自动运行两项检查。第一项在合成图上检查检测和识别卷积实际由 CUDA 执行。第二项让完整子进程读取 11 张动态生成的中英文图片，检查文字、位置、图片更新、退出和耗时。重新运行这些检查无需联网。
 
 ```powershell
-.\build\ocr-venv\Scripts\python.exe -I -B -X utf8 .\tools\verify_ocr.py
+.\build\ocr-venv\Scripts\python.exe -I -B -X utf8 .\tools\diagnostics\verify_ocr.py
 $env:NOWTIME_OCR_TEST = '1'
 try {
-    .\build\venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -p 'test_gpu_ocr*.py' -v
+    .\build\venv\Scripts\python.exe -B -X utf8 -m unittest discover -s tests -t . -p 'test_gpu_ocr*.py' -v
 } finally {
     Remove-Item Env:NOWTIME_OCR_TEST
 }

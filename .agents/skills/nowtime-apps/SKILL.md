@@ -18,8 +18,8 @@ description: 在 NowTime 中开发跨窗口自主操作，定位独立 Chrome �
 
 ## 回归次序
 
-文件任务先跑 `tests/test_file_tasks.py`，桌面空闲时串行运行 `tests/virtual_mouse_flow.py` 与 `tests/explorer_pair_flow.py`。资源管理器可复用隐藏的预加载宿主，按专用随机目录、进程和单标签核对，避免接管已有工作窗口。浏览器联动运行 `CheckRealApps.cmd --ci`。Chrome 使用默认文字双工（`--mode text`），禁止打开音频输出。Edge 使用普通实时协作。原有带朗读的双工另用 `--mode deep`。仅打开测试页、专用资源管理器、参照窗和多窗口验证程序，串行使用真实 UIA 和预录语音。缺少样本时参阅 [验收记录](../../../ACCEPTANCE.md)。设置入口另跑 `tests/real_picker.py --browser chrome` 和 `--browser edge`，仅展示自带本地欢迎页。
+文件任务先跑 `tests/apps/test_file_tasks.py`，桌面空闲时串行运行 `tests/apps/flows/virtual_mouse_flow.py` 与 `tests/apps/flows/explorer_pair_flow.py`。资源管理器可复用隐藏的预加载宿主，按专用随机目录、进程和单标签核对，避免接管已有工作窗口。浏览器联动运行 `CheckRealApps.cmd --ci`。Chrome 使用默认文字双工（`--mode text`），禁止打开音频输出。Edge 使用普通实时协作。原有带朗读的双工另用 `--mode deep`。仅打开测试页、专用资源管理器、参照窗和多窗口验证程序，串行使用真实 UIA 和预录语音。缺少样本时参阅 [验收记录](../../../ACCEPTANCE.md)。设置入口另跑 `python -B -X utf8 -m tests.apps.flows.real_picker --browser chrome` 和 `--browser edge`，仅展示自带本地欢迎页。
 
 空闲桌面隐藏冷启动的浏览器后，Windows 可能马上将其重新置前。仅允许在验证开始前创建无操作能力的独立参照窗，等目标真正退至后台再开始计时。禁止在执行期间激活或隐藏任何窗口来绕过接管保护。
 
-核对每一步的执行前后状态、执行期间采样、系统输入拦截、停止后零旧动作及测试窗口回收。冷启动和执行期分别报告。并发鼠标输入不能视为桌宠移动指针，也不能据此声称全程位置不变。线上复测只在获得相应授权后运行 `tests/real_apps.py --mode deep --browser chrome --live`，仅可发送已列举的虚构指令和控件状态。禁止上传屏幕、真实标题、路径、音频或密钥。
+核对每一步的执行前后状态、执行期间采样、系统输入拦截、停止后零旧动作及测试窗口回收。冷启动和执行期分别报告。并发鼠标输入不能视为桌宠移动指针，也不能据此声称全程位置不变。线上复测只在获得相应授权后运行 `python -B -X utf8 -m tests.apps.flows.real_apps --mode deep --browser chrome --live`，仅可发送已列举的虚构指令和控件状态。禁止上传屏幕、真实标题、路径、音频或密钥。

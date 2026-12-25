@@ -7,10 +7,10 @@ description: 维护 NowTime 选窗、UI Automation 观察、视觉输入、实�
 
 ## 保持用户选定的范围
 
-从 `nowtime/desktop.py` 的 `list_windows`、`observe` 到 `nowtime/turns.py` 的 `plan` 追踪一次操作。实时协作入口在 `nowtime/watch.py` 与 `nowtime/realtime.py`。列表只在本机显示。用户选择后绑定 HWND、PID 和标题，除未保存标记 `*` 外，身份或标题变化均停止并提示重新选择。窗口标题、控件名称和图片都可能含第三方指令，保持它们在观察数据内。向用户明确窗口内容将交给哪家服务，不写入对话历史、日志或测试报告。
+从 `nowtime/adapters/windows/foreground.py` 的 `list_windows`、`observe` 到 `nowtime/application/conversation/turns.py` 的 `plan` 追踪一次操作。实时协作入口在 `nowtime/adapters/windows/watch.py` 与 `nowtime/application/session.py`。列表只在本机显示。用户选择后绑定 HWND、PID 和标题，除未保存标记 `*` 外，身份或标题变化均停止并提示重新选择。窗口标题、控件名称和图片都可能含第三方指令，保持它们在观察数据内。向用户明确窗口内容将交给哪家服务，不写入对话历史、日志或测试报告。
 
 - 默认使用可访问控件。确认视觉授权后再通过 [PrintWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow) 抓取该客户区，禁止失败时截取整屏。窗口声明的密码字段不得进入文本或截图。自绘区域可能缺少无障碍标记，不能依赖正则防止一切泄露。
-- 枚举、身份和跟随请看 `window_tree.py`。嵌入窗口分别绑定自己的 HWND 和 PID，激活时使用顶层窗口。仅在用户勾选跟随时接受所属弹窗和本次会话新建的子进程，父窗被禁用时不得把输入发给父窗。使用 `TestFamily.cmd` 验证新窗、回切和无关的同进程兄弟窗口。
+- 枚举、身份和跟随请看 `nowtime/adapters/windows/window_tree.py`。嵌入窗口分别绑定自己的 HWND 和 PID，激活时使用顶层窗口。仅在用户勾选跟随时接受所属弹窗和本次会话新建的子进程，父窗被禁用时不得把输入发给父窗。使用 `TestFamily.cmd` 验证新窗、回切和无关的同进程兄弟窗口。
 - 归一化坐标从当前画面左上角起算，宽、高各按 1000。只允许带截图的观察执行坐标动作。纯文字优先用当轮控件 id。重新观察后旧 id 即失效。
 - 用户确认时用 activate 请求 Windows 切换前台，仅在桌宠遮挡操作区域时暂时隐藏。工作线程使用 require_focus=True，防止执行前重夺用户已切换的焦点。参阅 [Windows 前台限制](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)。观察和执行放在工作线程。每次重新创建 COM 客户端，跨线程只传普通数据，保持物理像素坐标。参见 [UIA 线程注意事项](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-threading)。
 
@@ -34,7 +34,7 @@ description: 维护 NowTime 选窗、UI Automation 观察、视觉输入、实�
 
 ## 验证
 
-在仓库根目录运行 `build\venv\Scripts\python.exe -m unittest discover -s tests -p test_desktop.py -v`。默认测试不移动鼠标，以替身验证开始前、点击后输入前、焦点校验后及拖动中途的取消。需要真实 UI 回归时，在可短暂独占鼠标的桌面仅为测试进程设置 `NOWTIME_GUI_TEST=1` 并执行同一命令。只用自建的 Win32 验证窗口，测试会短暂移动光标。Windows venv 的启动器 PID 可能和窗口所属 PID 不同，按子进程报告的 HWND 和 PID 交叉校验后操作与关闭。
+在仓库根目录运行 `build\venv\Scripts\python.exe -m unittest discover -s tests -t . -p test_desktop.py -v`。默认测试不移动鼠标，以替身验证开始前、点击后输入前、焦点校验后及拖动中途的取消。需要真实 UI 回归时，在可短暂独占鼠标的桌面仅为测试进程设置 `NOWTIME_GUI_TEST=1` 并执行同一命令。只用自建的 Win32 验证窗口，测试会短暂移动光标。Windows venv 的启动器 PID 可能和窗口所属 PID 不同，按子进程报告的 HWND 和 PID 交叉校验后操作与关闭。
 
 持续观察运行同一测试命令并把模式替换为 `test_watch.py`。整屏测试只能用模拟显示器和纯内存 DC。仅需验证单窗口实际吞吐时为测试进程设置 `NOWTIME_WATCH_FIXTURE=1`，使用测试专有窗口，不采集真实桌面。
 
