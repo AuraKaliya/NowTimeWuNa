@@ -141,7 +141,7 @@ RTX 5070 Ti，显存 16,303 MiB。OCR 采用 PP-OCRv6 small 和 ONNX Runtime CUD
 
 ## DeepSeek 双工
 
-从 [NowTime.exe](NowTime.exe) 进入 **DeepSeek 双工**，详见 [开始和改口步骤](README.md)。可在 仅语音（`build/deep-picker.png`） 或 指定窗口（`build/deep-window.png`） 下使用。可预览 双工对话（`build/deep-voice.png`） 和 操作卡片（`build/deep-review.png`），图中内容由离线测试提供。现场验收建议打开 [TestWindow.cmd](TestWindow.cmd)，在朗读中途说新要求，在普通点击的确认卡片出现后再次改口。只应执行新指令允许的动作。结束时确认麦克风、共享条和声音一起关闭。
+打开[从源码安装](README.md#从源码开始)后生成的 `NowTime.exe`，进入 **DeepSeek 双工**，详见 [开始和改口步骤](README.md)。可在 仅语音（`build/deep-picker.png`） 或 指定窗口（`build/deep-window.png`） 下使用。可预览 双工对话（`build/deep-voice.png`） 和 操作卡片（`build/deep-review.png`），图中内容由离线测试提供。现场验收建议打开 [TestWindow.cmd](TestWindow.cmd)，在朗读中途说新要求，在普通点击的确认卡片出现后再次改口。只应执行新指令允许的动作。结束时确认麦克风、共享条和声音一起关闭。
 
 ### 官方接口与实际账户
 
@@ -207,7 +207,7 @@ $python = "$PWD\build\venv\Scripts\python.exe"
 
 ## 原生端到端音视频
 
-从 [NowTime.exe](NowTime.exe) 打开 **原生音视频**。使用 [TestWindow.cmd](TestWindow.cmd) 练习，实际通话会持续传输麦克风声音和选定画面。原生模型独立选择，普通聊天保留原来的设置。[配置说明](README.md) 列出了密钥、地区与工作空间要求。
+运行[从源码安装](README.md#从源码开始)后生成的 `NowTime.exe`，打开 **原生音视频**。使用 [TestWindow.cmd](TestWindow.cmd) 练习，实际通话会持续传输麦克风声音和选定画面。原生模型独立选择，普通聊天保留原来的设置。[配置说明](README.md) 列出了密钥、地区与工作空间要求。
 
 | 验收项 | 实际结果 |
 | --- | --- |
@@ -229,7 +229,7 @@ $python = "$PWD\build\venv\Scripts\python.exe"
 
 ## 普通实时协作验收
 
-双击 [NowTime.exe](NowTime.exe) 和 [TestWindow.cmd](TestWindow.cmd)。在桌宠里点 **实时协作**，选择 **NowTime · 操作验证**。先打开双向语音，确认扬声器图标没有静音，再开始协作。操作电脑时优先选择单窗，测试期间不要共享私人内容。实际对话将使用当前配置的模型。
+双击[从源码安装](README.md#从源码开始)后生成的 `NowTime.exe` 和 [TestWindow.cmd](TestWindow.cmd)。在桌宠里点 **实时协作**，选择 **NowTime · 操作验证**。先打开双向语音，确认扬声器图标没有静音，再开始协作。操作电脑时优先选择单窗，测试期间不要共享私人内容。实际对话将使用当前配置的模型。
 
 | 场景 | 验收动作 | 应看到的结果 |
 | --- | --- | --- |
