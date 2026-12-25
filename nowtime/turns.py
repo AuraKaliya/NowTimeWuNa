@@ -4,29 +4,12 @@ import json
 import re
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
 
 from . import awareness, desktop, providers
 from .awareness import context as context
 from .providers import Provider
 
-
-@dataclass(frozen=True)
-class Target:
-    hwnd: int
-    title: str
-    pid: int
-    vision: bool
-    monitor: int = 0
-
-
-@dataclass(frozen=True)
-class Plan:
-    snapshot: desktop.Snapshot
-    action: dict
-    summary: str
-    direct: bool = False
-    demonstrate: bool = False
+from nowtime.core.actions import Target, Plan
 
 
 def proposal(snap, action, *, autonomous=False):

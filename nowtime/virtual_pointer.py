@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
 
 from . import desktop as d
+
+from nowtime.core.actions import Position
 
 MODES = {"desktop": "真实桌面", "preview": "监控预览", "hidden": "隐藏"}
 _layers: set[int] = set()
@@ -24,15 +25,6 @@ def register(hwnd, visible):
 def is_overlay(hwnd):
     """供采样线程判定自有指针，普通桌宠窗口仍按原规则遮罩。"""
     return hwnd in _layers
-
-
-@dataclass(frozen=True)
-class Position:
-    """一次位置更新同时包含物理坐标与共享预览坐标。"""
-
-    physical: tuple[int, int]
-    preview: tuple[float, float]
-    pressed: bool = False
 
 
 def position(snapshot, point, pressed=False):

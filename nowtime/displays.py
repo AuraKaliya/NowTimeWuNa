@@ -6,8 +6,7 @@ bindings. An unconverted display snapshot cannot be used as an input target.
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from io import BytesIO
 
 from PIL import Image
@@ -15,109 +14,14 @@ from PIL import Image
 from . import desktop as d
 from .workspace import Group
 
-Rect = tuple[int, int, int, int]
-
-
-def inside(point, box):
-    x, y = point
-    a, b, c, e = box
-    return a <= x < c and b <= y < e
-
-
-def contained(box, bounds):
-    left, t, r, b = box
-    return bounds[0] <= left < r <= bounds[2] and bounds[1] <= t < b <= bounds[3]
-
-
-def intersects(a, b):
-    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
-
-
-@dataclass(frozen=True)
-class Region:
-    box: Rect
-    client: d.Snapshot | None = field(repr=False)
-
-
-@dataclass(frozen=True)
-class Screen(d.Snapshot):
-    monitor: int
-    regions: tuple[Region, ...] = field(repr=False)
-    # (region offset, index within visible controls) for each global control
-    owners: tuple[tuple[int, int], ...] = field(repr=False)
-
-    # One bit per pixel, most significant bit first, rows padded to whole bytes.
-    denied: bytes = field(repr=False)
-    reference: bytes = field(default=b"", repr=False, compare=False)
-
-    @property
-    def text(self):
-        data = json.loads(super().text)
-        data["范围"] = (
-            "仅操作此显示器内可见的应用内容。坐标相对整张显示器画面，优先用本帧全局控件 id。深灰遮罩、系统桌面和窗口边框不可用。"
-        )
-        for obj, (i, _) in zip(data["控件"], self.owners, strict=True):
-            obj["窗口"] = self.regions[i].client.title[:90]
-        return json.dumps(data, ensure_ascii=False)
-
-    def at(self, point):
-        if not inside(point, self.rect):
-            raise d.DesktopError("目标在共享范围外。")
-        x, y = point[0] - self.rect[0], point[1] - self.rect[1]
-        width = self.rect[2] - self.rect[0]
-        if self.denied[y * ((width + 7) // 8) + x // 8] & (128 >> (x % 8)):
-            raise d.DesktopError("此区域已遮挡，不能操作。")
-        for r in self.regions:
-            if inside(point, r.box):
-                if r.client and inside(point, r.client.rect):
-                    return r.client
-                break
-        raise d.DesktopError("这里被遮挡或不在可操作的应用内。请移开遮挡，或直接选择应用窗口。")
-
-    def resolve(self, action):
-        if action["type"] == "key":
-            raise d.DesktopError("整屏操作无法确定键盘焦点。请选具体窗口或改用控件。")
-        if "id" in action:
-            node = d._control(self, action)
-            i, j = self.owners[action["id"] - 1]
-            snap = self.at(node.center)
-            if snap is not self.regions[i].client or snap.controls[j] != node:
-                raise d.DesktopError("控件所在窗口已经改变，请重新观察。")
-            return snap, dict(action, id=j + 1)
-        point = d._point(self, action)
-        snap = self.at(point)
-        local = action.copy()
-        for prefix in ("", "to_") if action["type"] == "drag" else ("",):
-            pos = d._point(self, action, prefix)
-            if self.at(pos) is not snap:
-                raise d.DesktopError("拖动不能跨越两个窗口。")
-            for n, key in enumerate(("x", "y")):
-                local[prefix + key] = round(
-                    (pos[n] - snap.rect[n]) * 1000 / (snap.rect[n + 2] - snap.rect[n] - 1)
-                )
-            rounded = d._point(snap, local, prefix)
-            if self.at(rounded) is not snap:
-                raise d.DesktopError("目标处在窗口边界，请改用控件名称。")
-        if action["type"] == "drag":
-            end = d._point(self, action, "to_")
-            path = (
-                min(point[0], end[0]),
-                min(point[1], end[1]),
-                max(point[0], end[0]) + 1,
-                max(point[1], end[1]) + 1,
-            )
-            x, y, right, bottom = self.rect
-            protected = Image.frombytes("1", (right - x, bottom - y), self.denied)
-            if protected.crop((path[0] - x, path[1] - y, path[2] - x, path[3] - y)).getbbox():
-                raise d.DesktopError("拖动路径穿过遮罩区域。")
-            for region in self.regions:
-                if region.client is snap:
-                    break
-                if intersects(region.box, path):
-                    raise d.DesktopError("拖动路径有遮挡，请先移开遮挡。")
-        if not contained(snap.rect, self.rect):
-            raise d.DesktopError("窗口跨越了显示器边缘，请用控件编号或单独选择窗口。")
-        return snap, local
+from nowtime.core.observation import (
+    Region,
+    inside as inside,
+    contained,
+    intersects as intersects,
+    Screen,
+)
+from nowtime.core.observation import Rect as Rect
 
 
 def catalog(api, monitor, rect, title, created, layers, mask, stop):

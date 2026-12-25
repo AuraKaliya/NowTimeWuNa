@@ -7,19 +7,11 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator, Iterator
-from dataclasses import dataclass
 from threading import Event
 
 import httpx
 
-
-@dataclass(frozen=True)
-class Provider:
-    name: str
-    base_url: str
-    model: str
-    key_env: str
-    vision: bool = False
+from nowtime.core.profiles import Provider, ProviderError
 
 
 LOCAL_VISION = Provider("本机 Qwen3-VL", "http://127.0.0.1:18327/v1", "Qwen3-VL-2B-Instruct", "", True)
@@ -32,10 +24,6 @@ PRESETS = [
 
 _PINNED = {"DEEPSEEK_API_KEY": "api.deepseek.com", "OPENAI_API_KEY": "api.openai.com"}
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
-
-
-class ProviderError(RuntimeError):
-    """An error safe to display to the user. Never include credentials or response bodies."""
 
 
 def _endpoint(provider: Provider) -> httpx.URL:

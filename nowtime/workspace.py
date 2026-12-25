@@ -3,68 +3,16 @@
 from __future__ import annotations
 
 import base64
-import json
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from io import BytesIO
 from time import monotonic
-from typing import TYPE_CHECKING
 
 from PIL import Image
 
 from . import desktop as d
 
-if TYPE_CHECKING:
-    from .watch import Source
-
-
-@dataclass(frozen=True)
-class Group(d.Snapshot):
-    source: Source = field(repr=False)
-    clients: tuple[d.Snapshot, ...] = field(repr=False)
-    offsets: tuple[int, ...]
-    owners: tuple[tuple[int, int], ...] = field(repr=False)
-
-    @property
-    def text(self):
-        payload = json.loads(super().text)
-        payload["窗口列表"] = [{"窗口": i, "标题": s.title[:96]} for i, s in enumerate(self.clients, 1)]
-        payload["范围"] = (
-            "仅含用户选择的窗口，按窗口编号从上到下排列。按本帧控件 id 操作，id 跨窗口唯一。资源管理器选中用 click，打开用 open，移动用 move 和目标文件夹 to_id。"
-        )
-        for node, (i, _) in zip(payload["控件"], self.owners, strict=True):
-            node["窗口"] = i + 1
-        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-
-    @property
-    def identities(self):
-        return tuple((s.hwnd, s.pid, s.title) for s in self.clients)
-
-    def owner_at(self, point):
-        x, y = point
-        for i, (offset, snap) in enumerate(zip(self.offsets, self.clients, strict=True)):
-            left, top, right, bottom = snap.rect
-            if 0 <= x < right - left and offset <= y < offset + bottom - top:
-                return i
-        raise d.DesktopError("这里是窗口之间的留白。请指定控件。")
-
-    def resolve(self, a):
-        if a["type"] == "key":
-            raise d.DesktopError("多窗口后台操作不发送全局按键。")
-        if "id" in a:
-            d._control(self, a)
-            i, j = self.owners[a["id"] - 1]
-            return self.clients[i], dict(a, id=j + 1)
-        i = self.owner_at(d._point(self, a))
-        snap = self.clients[i]
-        left, top, right, bottom = snap.rect
-        out = a.copy()
-        for prefix in ("", "to_") if a["type"] == "drag" else ("",):
-            x, y = d._point(self, a, prefix)
-            if self.owner_at((x, y)) != i:
-                raise d.DesktopError("一次拖动只能在同一窗口内进行。")
-            out[prefix + "x"] = round(x * 1000 / (right - left - 1))
-            out[prefix + "y"] = round((y - self.offsets[i]) * 1000 / (bottom - top - 1))
-        return snap, out
+from nowtime.core.observation import Group
+from nowtime.core.observation import Source as Source
 
 
 def combine(source, clients, started):

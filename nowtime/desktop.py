@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import base64
 import ctypes as c
-import json
 import re
 import threading
 import time
 import unicodedata
 from contextlib import contextmanager
 from ctypes import wintypes as w
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from io import BytesIO
 
 import comtypes
@@ -27,17 +26,17 @@ import win32gui as gui
 import win32process
 from PIL import Image, ImageChops
 
-
-class DesktopError(RuntimeError):
-    pass
-
-
-class FrameMoved(DesktopError):
-    """Discard a moving or partially updated window frame and sample again."""
-
-
-class ActionParameterError(DesktopError):
-    """动作尚未提交时，将可修正的字段错误反馈给规划者。"""
+from nowtime.core.observation import (
+    DesktopError,
+    FrameMoved,
+    ActionParameterError as ActionParameterError,
+    Control,
+    Snapshot,
+    _integer,
+    _point,
+    _control,
+)
+from nowtime.core.observation import _EDIT, _DOCUMENT, _EDITABLE
 
 
 _KEYS = {
@@ -128,75 +127,7 @@ _FORBIDDEN_TEXT = re.compile(
     re.I,
 )
 # Windows UI Automation control types.
-_EDIT, _DOCUMENT = 50004, 50030
-_EDITABLE = (_EDIT, _DOCUMENT)
 _CONTAINERS = {50025, 50026, 50032, 50033}
-
-
-@dataclass(frozen=True)
-class Control:
-    role: int
-    kind: str
-    name: str
-    box: tuple[int, int, int, int]
-    runtime_id: tuple[int, ...]
-    enabled: bool
-    blocked: bool
-    checked: bool | None = None
-    selected: bool | None = None
-    # 资源管理器名称单元格相对整行的位置，拼接多个窗口时保留偏移量。
-    name_cell: tuple[int, int, int, int] | None = None
-
-    @property
-    def hit_box(self):
-        """文件按名称区域定位，保留原始边界供执行前复核控件身份。"""
-        if self.name_cell is None:
-            return self.box
-        x, y = self.box[:2]
-        left, top, right, bottom = self.name_cell
-        return x + left, y + top, x + right, y + bottom
-
-    @property
-    def center(self):
-        """返回实际可定位区域的中心。"""
-        x, y, x1, y1 = self.hit_box
-        return (x + x1) // 2, (y + y1) // 2
-
-
-@dataclass(frozen=True)
-class Snapshot:
-    hwnd: int
-    title: str
-    pid: int
-    rect: tuple[int, int, int, int]
-    controls: tuple[Control, ...] = field(repr=False)
-    image: str | None = field(repr=False)
-    created: float
-
-    @property
-    def text(self):
-        x, y, x1, y1 = self.rect
-        items = []
-        for index, node in enumerate(self.controls, 1):
-            px, py = node.center
-            item = {
-                "id": index,
-                "控件": node.kind,
-                "名称": node.name,
-                "中心": [round((px - x) * 1000 / (x1 - x)), round((py - y) * 1000 / (y1 - y))],
-            }
-            if node.blocked or not node.enabled:
-                item["不可操作"] = True
-            elif node.role in _EDITABLE:
-                item["可尝试输入"] = True
-            if node.checked is not None:
-                item["已勾选"] = node.checked
-            if node.selected is not None:
-                item["已选中"] = node.selected
-            items.append(item)
-        return json.dumps(
-            {"标题": self.title, "控件": items}, ensure_ascii=False, separators=(",", ":")
-        )
 
 
 def _clean(value, limit=96):
@@ -470,31 +401,6 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None):
 def observe(hwnd: int, vision: bool = False) -> Snapshot:
     with _session() as api:
         return _observe(api, hwnd, vision)
-
-
-def _integer(obj, field, lo, hi):
-    value = obj.get(field)
-    if type(value) is not int or not lo <= value <= hi:
-        if hi < lo:
-            raise ActionParameterError("当前画面没有可用的控件编号，请重新观察。")
-        raise ActionParameterError(f"动作参数无效，{field} 需要 {lo} 到 {hi} 之间的整数。")
-    return value
-
-
-def _point(snap, obj, prefix=""):
-    x, y, right, bottom = snap.rect
-    px = _integer(obj, prefix + "x", 0, 1000)
-    py = _integer(obj, prefix + "y", 0, 1000)
-    return (x + round(px * (right - x - 1) / 1000), y + round(py * (bottom - y - 1) / 1000))
-
-
-def _control(snap, obj):
-    node = snap.controls[_integer(obj, "id", 1, len(snap.controls)) - 1]
-    # 文件名中的“提交”等文字并非按钮操作。文件任务还要在 Shell 视图内核实真实对象。
-    file_item = obj.get("type") in ("open", "move") and node.role in (50007, 50029)
-    if not node.enabled or (node.blocked and not file_item):
-        raise DesktopError("该控件不可用或需手动操作。")
-    return node
 
 
 def describe(snapshot: Snapshot, action: dict) -> str:

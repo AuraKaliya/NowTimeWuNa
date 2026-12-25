@@ -23,60 +23,13 @@ from PIL import Image, ImageChops, ImageDraw
 from . import desktop as d
 from . import virtual_pointer
 
-Rect = tuple[int, int, int, int]
+from nowtime.core.observation import Source, Frame
+from nowtime.core.observation import Rect
+
 _PERIOD = 0.2
 _TIMEOUT = 4.0
 _HISTORY = 20.0
 _MASK = (47, 49, 64)
-
-
-@dataclass(frozen=True)
-class Source:
-    hwnd: int = 0
-    title: str = field(default="", repr=False)
-    pid: int = 0
-    vision: bool = True
-    monitor: int = 0
-    follow: bool = False
-    interactive: bool = False
-    peers: tuple[Source, ...] = field(default=(), repr=False)
-
-    def __post_init__(self):
-        if (
-            type(self.peers) is not tuple
-            or self.peers
-            and (
-                not self.hwnd
-                or len(self.peers) > 2
-                or any(
-                    not isinstance(s, Source) or not s.hwnd or s.peers or s.vision != self.vision
-                    for s in self.peers
-                )
-                or len({self.hwnd, *(s.hwnd for s in self.peers)}) != 1 + len(self.peers)
-            )
-        ):
-            raise d.DesktopError("请选择最多三个不同的窗口，且使用相同的画面设置。")
-        if (
-            bool(self.hwnd) == bool(self.monitor)
-            or (self.follow and not self.hwnd)
-            or (self.interactive and not self.monitor)
-            or (self.hwnd and (not self.title or not self.pid))
-            or (self.monitor and (self.pid or not self.vision))
-        ):
-            raise d.DesktopError("请选择一个有效的窗口或启用视觉后选择一块显示器。")
-
-
-@dataclass(frozen=True)
-class Frame:
-    version: int
-    created: float
-    changed: bool
-    image: str | None = field(repr=False)
-    text: str = field(repr=False)
-    snapshot: d.Snapshot | None = field(repr=False)
-    rect: Rect
-    title: str = field(default="", repr=False)
-    autonomous: bool = False
 
 
 def _monitors():
