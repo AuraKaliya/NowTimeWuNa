@@ -482,7 +482,7 @@ def check_flow(c, card, mode, live, web, files, base):
         program.session = c.session
         assert c.session
         if mode != "live":
-            c.deep.signal.connect(event)
+            c.deep.signal.ready.connect(lambda values: event(*values))
         else:
             c.audio.connect(event)
         wait(

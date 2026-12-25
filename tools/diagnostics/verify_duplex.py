@@ -165,7 +165,7 @@ def run(profile="adaptive", long=False, ack=False):
         mic.return_value.__enter__.return_value.active = True
         sink.return_value.__enter__.return_value.active = True
         room = owner.deep = DeepRoom(owner, session)
-        room.signal.connect(log)
+        room.signal.ready.connect(lambda values: log(*values))
         try:
             detector = room.floor.detector
             room.start_workers()

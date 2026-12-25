@@ -100,7 +100,7 @@ def verify(offset=0):
         mic.return_value.__enter__.return_value.active = True
         sink.return_value.__enter__.return_value.active = True
         r = owner.deep = DeepRoom(owner, s)
-        r.signal.connect(record)
+        r.signal.ready.connect(lambda values: record(*values))
         d = r.floor.detector
         try:
             d.start()

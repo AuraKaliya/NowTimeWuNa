@@ -126,7 +126,7 @@ def main():
                 if kind in ("quiet", "final", "onset", "chunk", "finish", "error"):
                     events.setdefault(kind, monotonic())
 
-            r.signal.connect(stamped)
+            r.signal.ready.connect(lambda values: stamped(*values))
             wait(lambda: c.listening)
             worker = Thread(target=pump, args=(mic.call_args.kwargs["callback"],), daemon=True)
             worker.start()
