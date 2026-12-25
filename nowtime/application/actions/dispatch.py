@@ -113,10 +113,13 @@ def execute(c, automatic):
         c.avoid_overlap(target)
     fence = c.action_fence
     fence.start(item.action_id)
+    facts = session.collaboration if virtual else None
+    if facts:
+        facts.preparing(item)
 
     def confirmed(stop, post):
         """仅执行已批准的实例，先等嵌套执行实际退出再交付结果。"""
-        context = ExecutionContext(item.action_id, stop, post)
+        context = ExecutionContext(item.action_id, stop, post, collaboration=facts)
         try:
             if not virtual and stop.wait(0.10):
                 raise DesktopError("本步已取消。")
@@ -134,6 +137,8 @@ def execute(c, automatic):
             result = context.failed(exc)
         finally:
             context.drain()
+            if facts:
+                facts.finished(result)
             fence.finish(result)
         post("action_result", (item, result))
 
@@ -141,5 +146,7 @@ def execute(c, automatic):
         c.work(confirmed, always_run=True)
     except Exception as exc:
         result = ExecutionContext(item.action_id, c.stop, None).failed(exc)
+        if facts:
+            facts.finished(result)
         fence.finish(result)
         c.on_message(c.generation, "error", result.error)

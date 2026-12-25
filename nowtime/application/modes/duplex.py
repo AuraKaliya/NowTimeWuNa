@@ -53,6 +53,9 @@ class Decision:
             return False
         if latest.changed and latest.version > self.frame.version:
             return False
+        if self.frame.autonomous and (not latest.snapshot or
+                session.collaboration.encode(latest.snapshot) != self.frame.collaboration):
+            return False
         if session.options.text_reply and not interaction.same_view(self.frame, latest):
             return False
         return not any(item.version > self.frame.version for item in session.feed.history())
@@ -589,14 +592,14 @@ class DeepRoom:
                 c.reply = c.panel.add("…")
             if not spoken:
                 self.say(value)
-        elif kind in ("finish", "proposal"):
+        elif kind in ("finish", "proposal", "check_activity"):
             waiting = self.s.source and self.s.source.monitor and not self.s.feed.latest(max_age=1.5)
             if kind == "proposal" and not waiting and not self.s.same_scene(value):
                 c.on_message(job.token, "error", "窗口发生变化，未执行旧操作。请按当前画面重新说明。")
                 return
             if not spoken:
                 self.say("", end=True)
-            if kind == "proposal":
+            if kind in ("proposal", "check_activity"):
                 c.reply = None
         c.on_message(job.token, kind, value)
 

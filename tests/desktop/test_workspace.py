@@ -377,7 +377,7 @@ class RoutingTests(unittest.TestCase):
             patch.object(input_focus, "_info", side_effect=read),
         ):
             result = input_focus.current()
-        self.assertEqual(result, input_focus.Routing(200, 0, 0))
+        self.assertEqual(result, input_focus.Routing(200, 0, 0, known=False))
         with self.assertRaises(d.DesktopError):
             input_focus.verify(input_focus.Routing(100, 101, 102), result, 200)
 
@@ -392,7 +392,7 @@ class RoutingTests(unittest.TestCase):
             patch.object(input_focus, "_info") as fetch,
         ):
             fetch.return_value = False
-            self.assertEqual(input_focus.current(), input_focus.Routing(100, 0, 0))
+            self.assertEqual(input_focus.current(), input_focus.Routing(100, 0, 0, known=False))
             fetch.side_effect = changed
             result = input_focus.current()
             self.assertEqual((result.keyboard, result.capture), (0, 0))

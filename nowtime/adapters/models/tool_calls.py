@@ -47,6 +47,8 @@ def _tool(vision, files=False):
         for name in ("x", "y", "to_x", "to_y", "steps"):
             del props[name]
     if files:
+        props["type"]["enum"].append("check_activity")
+        declaration["description"] += "只读复查用户活动只传 type=check_activity。"
         declaration["description"] += "资源管理器打开用 open 和 id，移动用 move、id 和目标文件夹 to_id。"
     return {"type": "function", "function": declaration}
 
@@ -176,6 +178,8 @@ class _Reply:
         if not isinstance(action, dict):
             raise ProviderError("仅接受一个动作对象。")
         snapshot = frame.snapshot
+        if frame.autonomous and action == {"type": "check_activity"}:
+            return "check_activity", None
         try:
             plan = turns.proposal(snapshot, action, autonomous=frame.autonomous)
         except desktop.ActionParameterError:

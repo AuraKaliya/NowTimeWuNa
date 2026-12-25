@@ -7,6 +7,7 @@ from uuid import uuid4
 from dataclasses import dataclass, field, replace
 from threading import Event
 from nowtime.application.actions.execution import ActionFence
+from nowtime.application.collaboration import Collaboration
 from nowtime.application.ports.registry import resolve
 from nowtime.application.ports.actions import ActionRequest
 from time import monotonic
@@ -138,6 +139,7 @@ class Session:
 
     def __init__(self, options, notify, factory=None):
         self.session_id = uuid4().hex
+        self.collaboration = Collaboration()
         self.options = options
         self.source = options.source
         self.notify = notify
@@ -176,6 +178,7 @@ class Session:
 
     def close(self):
         self.closed.set()
+        self.collaboration.close()
         self.deferred = None
         self.stop_notice()
         if self.feed:
@@ -206,6 +209,7 @@ class Session:
 
     def begin(self, text):
         self.silence()
+        self.collaboration.begin()
         self.last_user = text
         self.interrupted = False
 
@@ -255,9 +259,9 @@ class Session:
             if frame is not None and frame.created > since:
                 history = tuple(f for f in self.feed.history() if f.version < frame.version)
                 if not (stop.is_set() or self.closed.is_set()):
-                    return (
-                        replace(frame, autonomous=True) if self.options.autonomous else frame
-                    ), history
+                    if self.options.autonomous and frame.snapshot:
+                        frame = replace(frame, autonomous=True, collaboration=self.collaboration.encode(frame.snapshot))
+                    return frame, history
             if since != requested and hasattr(self.feed, "refresh"):
                 requested = since
                 self.feed.refresh()

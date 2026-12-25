@@ -7,6 +7,8 @@ from nowtime.application.actions import dispatch as operations
 from nowtime.application.conversation import turns
 from nowtime.application.ports.runtime import schedule
 from nowtime.application import session as realtime
+from nowtime.application import collaboration
+from nowtime.core.observation import DesktopError
 
 
 def direct(self, text):
@@ -141,6 +143,12 @@ def on_message(self, token, kind, value):
     if self.closing or token != self.generation or self.stop.is_set():
         return
     outcome = None
+    if kind == "check_activity":
+        try:
+            collaboration.recheck(self)
+            return
+        except DesktopError as exc:
+            kind, value = "error", str(exc)
     if kind == "pointer":
         if self.working:
             self.panel.show_pointer(value)

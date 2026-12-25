@@ -75,7 +75,8 @@ class NativeToolTests(unittest.TestCase):
         with self.assertRaises(desktop.DesktopError):
             self.gate.propose(action)
         self.gate.executed(step.summary)
-        self.feed.latest.return_value = frame(2)
+        # 本例检查重复动作，使用严格晚于提交的观察。相同时刻另测。
+        self.feed.latest.return_value = replace(frame(2), created=self.session.after + 0.001)
         with self.assertRaisesRegex(desktop.DesktopError, "重复"):
             self.gate.propose(dict(action, ticket=self.gate.observe()["ticket"]))
 

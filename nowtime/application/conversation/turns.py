@@ -160,6 +160,9 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
     if stop.is_set():
         return
     action = parse_action(answer)
+    if autonomous and action == {"type": "check_activity"}:
+        post("check_activity", None)
+        return
     if action["type"] == "done":
         post("result", action["text"].strip()[:600])
         return

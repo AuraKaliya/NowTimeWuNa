@@ -16,6 +16,7 @@ class SessionState:
     observation: str
     pointer_mode: str
     executing: bool
+    collaboration: str = ""
 
 
 class SessionView:
@@ -43,6 +44,7 @@ class SessionView:
             s.options.mode if s else ("单次" if c.target else "对话"), c.busy,
             self.pending.action_id if self.pending else None, observation_state,
             c.cfg.pointer_mode, not c.action_fence.released.is_set(),
+            s.collaboration.status() if s and s.options.autonomous else "",
         )
 
     def subscribe(self, listener):

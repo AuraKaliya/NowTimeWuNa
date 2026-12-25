@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import win32gui as gui
 
 from nowtime.adapters.windows import foreground as d
+from nowtime.core.observation import Activity, Group, Screen
 
 
 class _Gui(c.Structure):
@@ -33,6 +34,7 @@ class Routing:
     foreground: int
     keyboard: int
     capture: int
+    known: bool = True
 
 
 def current():
@@ -47,11 +49,56 @@ def current():
         and gui.GetForegroundWindow() == active
     ):
         return Routing(active, info.focus or 0, info.capture or 0)
-    return Routing(gui.GetForegroundWindow(), 0, 0)
+    return Routing(gui.GetForegroundWindow(), 0, 0, False)
+
+
+def activity(snapshot, previous=None):
+    """只投影到获准的窗口和当帧控件，不收集其它窗口标题或用户输入内容。"""
+    if isinstance(snapshot, Group):
+        windows = snapshot.clients
+    elif isinstance(snapshot, Screen):
+        windows = tuple(r.client for r in snapshot.regions)
+    else:
+        windows = (snapshot,)
+    try:
+        state = current()
+        if not state.known or not state.foreground:
+            return Activity(False, entered=previous.entered if previous else ())
+        touched, controls = [], []
+        earlier = dict(previous.entered) if previous else {}
+        occupied = {h for h, _ in previous.occupied} if previous else set()
+        last = {}
+        for window in windows:
+            if window is None:
+                continue
+            hwnd = window.hwnd
+            if hwnd in earlier:
+                last[hwnd] = earlier[hwnd]
+            root = d.foreground_root(hwnd)
+            signals = [
+                label for handle, label in ((state.foreground, "前台"), (state.keyboard, "键盘焦点"),
+                                             (state.capture, "鼠标捕获"))
+                if handle and d.within(root, handle)
+            ]
+            if signals:
+                touched.append((hwnd, "、".join(signals)))
+                if hwnd not in occupied:
+                    last[hwnd] = snapshot.created
+        affected = {h for h, _ in touched}
+        if affected:
+            for i in range(len(snapshot.controls)):
+                slot = snapshot.owners[i][0] if isinstance(snapshot, (Group, Screen)) else 0
+                if windows[slot] and windows[slot].hwnd in affected:
+                    controls.append(i + 1)
+        return Activity(True, tuple(touched), tuple(controls), tuple(last.items()))
+    except (gui.error, OSError, d.DesktopError):
+        return Activity(False, entered=previous.entered if previous else ())
 
 
 def require_background(root):
     state = current()
+    if not state.known:
+        raise d.DesktopError("输入焦点尚未稳定，已暂停本步。")
     if not state.foreground or any(
         handle and d.within(root, handle)
         for handle in (state.foreground, state.keyboard, state.capture)
@@ -60,6 +107,8 @@ def require_background(root):
 
 
 def verify(before, after, root):
+    if not after.known:
+        raise d.DesktopError("暂时无法核实输入焦点，请检查本步结果。")
     if before.foreground != after.foreground and after.foreground == root:
         raise d.DesktopError("目标应用自行切到前台，已暂停，请检查结果。")
     if before.keyboard != after.keyboard and after.keyboard and d.within(root, after.keyboard):

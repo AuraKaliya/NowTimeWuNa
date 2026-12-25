@@ -69,6 +69,22 @@ class Control:
 
 
 @dataclass(frozen=True)
+class Activity:
+    """授权窗口内的输入迹象。句柄只用于本机匹配，不代表操作者身份。"""
+
+    known: bool
+    occupied: tuple[tuple[int, str], ...] = field(default=(), repr=False)
+    controls: tuple[int, ...] = ()
+    # 记录曾发生的接管，防止用户切回又离开后旧计划意外生效。
+    entered: tuple[tuple[int, float], ...] = field(default=(), repr=False)
+
+    def blocks(self, hwnd, since):
+        """未知路由、当前占用或计划之后曾接管这个窗口均须让出。"""
+        return (not self.known or any(h == hwnd for h, _ in self.occupied)
+                or any(h == hwnd and at >= since for h, at in self.entered))
+
+
+@dataclass(frozen=True)
 class Snapshot:
     hwnd: int
     title: str
@@ -77,6 +93,7 @@ class Snapshot:
     controls: tuple[Control, ...] = field(repr=False)
     image: str | None = field(repr=False)
     created: float
+    activity: Activity | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     @property
     def text(self):
@@ -181,6 +198,7 @@ class Frame:
     rect: Rect
     title: str = field(default="", repr=False)
     autonomous: bool = False
+    collaboration: str = field(default="", repr=False, compare=False)
 
 
 def inside(point, box):

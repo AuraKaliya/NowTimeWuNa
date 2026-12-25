@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from nowtime.adapters.windows import monitors
+from nowtime.adapters.windows import input_focus, monitors
 from nowtime.adapters.windows.monitors import list_monitors as list_monitors
 import base64
 import ctypes as c
@@ -309,6 +309,10 @@ class Watch:
                     version += 1
                     if self._stop.is_set():
                         return
+                    if frame.snapshot is not None:
+                        prior = previous.snapshot.activity if previous and previous.snapshot else None
+                        activity = input_focus.activity(frame.snapshot, prior)
+                        frame = replace(frame, snapshot=replace(frame.snapshot, activity=activity))
                     thumb = _thumbnail(frame)
                     changed = (
                         previous is None

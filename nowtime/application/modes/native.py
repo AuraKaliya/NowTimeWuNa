@@ -274,6 +274,9 @@ class NativeHub:
             call.s.after = max(call.s.after, c.action_fence.finished_at)
             if name == native_tools.READ and not args:
                 call.gate.check()
+                call.s.after = monotonic()
+                call.s.feed.refresh()
+                call.gate.ticket = call.gate.snapshot = None
                 # Don't make the model guess when a command arrives before the
                 # first post-interruption frame or the end of the new utterance.
                 call.request = (ident, name)
@@ -336,7 +339,7 @@ class NativeHub:
                 + ("双向音频" if c.listening else "连接中")
             )
         if call.request and call.request[1] == native_tools.READ:
-            if not call.cancel.is_set() and not c.near and frame and frame.created >= call.s.after:
+            if not call.cancel.is_set() and not c.near and frame and frame.created > call.s.after:
                 try:
                     self._answer(call, call.gate.observe())
                 except desktop.DesktopError as exc:
