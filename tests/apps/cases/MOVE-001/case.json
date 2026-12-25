@@ -1,0 +1,14 @@
+{
+  "id": "MOVE-001",
+  "revision": 1,
+  "scope": "Offline",
+  "goal": "核对临时目录内移动文件的实际结果",
+  "targets": [
+    "tests.apps.test_file_tasks.MoveTests.test_move",
+    "tests.apps.test_file_tasks.MoveTests.test_cross_volume"
+  ],
+  "checks": [
+    "核对源文件消失和目标内容",
+    "若同盘则单列跨卷条件缺失"
+  ]
+}

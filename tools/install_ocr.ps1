@@ -78,7 +78,7 @@ try {
         & $python -I -B -X utf8 (Join-Path $PSScriptRoot 'verify_ocr.py')
         if ($LASTEXITCODE) { throw 'GPU kernel placement check failed.' }
         $env:NOWTIME_OCR_TEST = '1'
-        & $base -B -X utf8 -m unittest discover -s tests -p 'test_gpu_ocr_device.py' -v
+        & $base -B -X utf8 -m unittest -v tests.vision.test_gpu_ocr_device
         if ($LASTEXITCODE) { throw 'GPU synthetic test failed.' }
         $verified = $true
     } finally {

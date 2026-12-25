@@ -1,0 +1,13 @@
+{
+  "id": "VISION-001",
+  "revision": 1,
+  "scope": "Device",
+  "goal": "验证两段 OCR 算子的实际设备及合成输入的识别结果",
+  "targets": [
+    "tests.vision.test_gpu_ocr_device.GPUDeviceTest.test_real_cuda_worker"
+  ],
+  "checks": [
+    "校验算子所在设备",
+    "检查文字、位置和进程退出"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "LIVE-001",
+  "revision": 1,
+  "scope": "Online",
+  "goal": "用固定问候核对获授权的 DeepSeek 服务",
+  "targets": [
+    "tests.providers.test_providers.LiveProviderTest.test_greeting"
+  ],
+  "checks": [
+    "仅发送预定问候",
+    "检查实际服务回复"
+  ]
+}

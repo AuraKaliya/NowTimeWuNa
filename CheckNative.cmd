@@ -20,7 +20,7 @@ echo 测试使用本机回环、预录语音、模拟模型与专用窗口。
 echo 不采集真实声音，不使用外部模型。请等待测试窗口自行关闭。
 if not exist "%runtime%" goto setup
 if not exist "build\voice-asr-test.wav" goto sample
-"%runtime%" -X utf8 -u tests\native_flow.py >"build\native-flow.log" 2>&1
+"%runtime%" -X utf8 -u -m tests.native.flows.native_flow >"build\native-flow.log" 2>&1
 if errorlevel 1 goto fail
 type "build\native-flow.log"
 echo.

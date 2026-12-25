@@ -1,0 +1,13 @@
+{
+  "id": "FILE-001",
+  "revision": 1,
+  "scope": "RealApps",
+  "goal": "在专用资源管理器中确认文件实际移动与演示轨迹",
+  "targets": [
+    "tests.apps.flows.virtual_mouse_flow"
+  ],
+  "checks": [
+    "只操作临时目录，核对原位置、落点和内容",
+    "分别核对指针、焦点、用户输入与退出"
+  ]
+}

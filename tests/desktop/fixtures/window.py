@@ -1,0 +1,75 @@
+"""专用窗口族的建立、验证与销毁。"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import win32con as wc
+import win32gui as gui
+import win32process
+from tests.desktop.fixtures import window_family as f
+from nowtime import desktop as d
+from nowtime import window_tree as t
+
+
+@unittest.skipUnless(os.getenv("NOWTIME_WATCH_FIXTURE") == "1", "需启用专用测试窗口")
+class WindowFixture(unittest.TestCase):
+    def setUp(self):
+        self.app = subprocess.Popen(
+            [sys.executable, str(Path(f.__file__).resolve())], stdout=subprocess.PIPE, text=True
+        )
+        self.hwnd, self.pid = map(int, self.app.stdout.readline().split())
+        self.addCleanup(self.close)
+        self.tops = [self.hwnd]
+        self.enterContext(patch.object(t, "_tops", lambda: list(self.tops)))
+        self.foreground = self.enterContext(
+            patch.object(gui, "GetForegroundWindow", return_value=self.hwnd)
+        )
+        for src, name in [(gui, "SetForegroundWindow"), (d.win32api, "SetCursorPos"), (d, "_send")]:
+            self.enterContext(patch.object(src, name, side_effect=AssertionError(name)))
+        self.assertTrue(self.ours())
+        self.g = t.Family(self.hwnd, self.pid, f.TITLE)
+
+    def ours(self):
+        return (
+            gui.IsWindow(self.hwnd)
+            and gui.GetClassName(self.hwnd) == f.CLASS
+            and win32process.GetWindowThreadProcessId(self.hwnd)[1] == self.pid
+        )
+
+    def close(self):
+        if self.ours():
+            gui.PostMessage(self.hwnd, wc.WM_CLOSE, 0, 0)
+        self.app.wait(timeout=8)
+        self.app.stdout.close()
+
+    def wait(self, fn):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            v = fn()
+            if v:
+                return v
+            time.sleep(0.025)
+        self.fail("fixture timeout")
+
+    def spawn(self, ident):
+        self.assertTrue(self.ours())
+        gui.PostMessage(self.hwnd, wc.WM_COMMAND, ident, 0)
+        child = self.wait(lambda: gui.SendMessage(self.hwnd, f.QUERY, ident, 0))
+        self.assertEqual(gui.GetClassName(child), f.CLASS)
+        if ident != f.EMBED:
+            self.tops.insert(0, child)
+        return child
+
+    def dismiss(self, key, win):
+        self.assertTrue(self.ours())
+        self.assertEqual(gui.SendMessage(self.hwnd, f.QUERY, key, 0), win)
+        gui.PostMessage(win, wc.WM_CLOSE, 0, 0)
+        self.wait(lambda: not gui.IsWindow(win))
+        if win in self.tops:
+            self.tops.remove(win)

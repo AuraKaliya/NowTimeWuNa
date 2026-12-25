@@ -30,9 +30,9 @@ exit /b 0
 :run
 echo 正在验证 %1 ...
 set "LOG=build\verify-%1.log"
-"%PY%" -B -X utf8 -u tests\real_browser.py --browser %1 >"%LOG%" 2>&1
+"%PY%" -B -X utf8 -u -m tests.apps.flows.real_browser --browser %1 >"%LOG%" 2>&1
 if errorlevel 1 goto report
-"%PY%" -B -X utf8 -u tests\real_apps.py --browser %1 --mode %2 >>"%LOG%" 2>&1
+"%PY%" -B -X utf8 -u -m tests.apps.flows.real_apps --browser %1 --mode %2 >>"%LOG%" 2>&1
 if errorlevel 1 goto report
 type "%LOG%"
 exit /b 0
@@ -43,7 +43,7 @@ exit /b 1
 echo 请先运行 Setup.ps1。
 goto fail
 :clips
-echo 缺少公开测试录音。请联网运行 build\venv\Scripts\python.exe tests\real_speech.py --prepare
+echo 缺少公开测试录音。请联网运行 build\venv\Scripts\python.exe -m tests.voice.fixtures.real_speech --prepare
 :fail
 echo 验证未通过，请检查上方日志。
 if /i not "%~1"=="--ci" pause

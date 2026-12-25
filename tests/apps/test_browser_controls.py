@@ -1,0 +1,126 @@
+"""Deterministic Chromium isolation checks. No real windows or input."""
+
+
+from __future__ import annotations
+
+import unittest
+from contextlib import nullcontext
+from dataclasses import replace
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from nowtime import background as bg
+from nowtime import browser_controls as browser
+from nowtime import desktop as d
+from nowtime.input_focus import Routing
+
+
+class ChromiumControls(unittest.TestCase):
+    def setUp(self):
+        self.control = d.Control(50000, "按钮", "展开详情", (10, 20, 60, 40), (5, 6), True, False)
+        self.snap = d.Snapshot(111, "测试页面", 8, (0, 0, 800, 600), (self.control,), None, 1.0)
+        self.node = SimpleNamespace(CurrentNativeWindowHandle=222)
+        self.action = {"type": "click", "id": 1}
+        self.stop = Event()
+        self.route = Routing(101, 102, 0)
+        self.session = Mock(hwnd=self.snap.hwnd, pid=self.snap.pid)
+        self.lookup = self.enterContext(
+            patch.object(browser.web_session, "find", return_value=self.session)
+        )
+        self.current = self.enterContext(
+            patch.object(browser.input_focus, "current", return_value=self.route)
+        )
+        self.enterContext(patch.object(browser.gui, "IsWindow", return_value=True))
+        self.enterContext(
+            patch.object(
+                browser.gui,
+                "GetClassName",
+                side_effect=lambda h: (
+                    "Chrome_WidgetWin_1" if h == 111 else "Chrome_RenderWidgetHostHWND"
+                ),
+            )
+        )
+        self.enterContext(patch.object(browser.gui, "IsWindowVisible", return_value=True))
+        self.within = self.enterContext(patch.object(d, "within", return_value=True))
+        self.enterContext(patch.object(d, "_session", return_value=nullcontext(Mock())))
+        self.scan = self.enterContext(patch.object(d, "_scan", return_value=self.snap.controls))
+        self.enterContext(patch.object(bg, "_recipient", return_value=222))
+        self.enterContext(patch.object(bg, "_safe"))
+        self.guard = self.enterContext(patch.object(bg, "_guard"))
+        self.enterContext(patch.object(bg, "_pattern", side_effect=AssertionError("activating UIA")))
+        self.message = self.enterContext(
+            patch.object(bg, "_message", side_effect=AssertionError("system mouse message"))
+        )
+        self.enterContext(patch.object(d, "_send", side_effect=AssertionError("system input")))
+
+    def dispatch(self):
+        return browser.dispatch(self.snap, self.node, self.control, self.action, self.stop)
+
+    def test_unmanaged_rejected_before_any_action(self):
+        self.lookup.return_value = None
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.scan.assert_not_called()
+        self.session.invoke.assert_not_called()
+
+    def test_bound_background_click_only_reaches_session(self):
+        self.assertTrue(self.dispatch())
+        self.lookup.assert_called_once_with(self.snap.hwnd)
+        self.session.invoke.assert_called_once_with(
+            self.snap, 222, self.control, self.action, self.stop
+        )
+        self.message.assert_not_called()
+
+    def test_foreground_browser_rejected(self):
+        self.current.return_value = replace(self.route, foreground=self.snap.hwnd)
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.session.invoke.assert_not_called()
+
+    def test_parked_renderer_and_overlapping_control_refused(self):
+        self.within.return_value = False
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.within.return_value = True
+        self.scan.return_value = self.snap.controls + (replace(self.control, name="其他按钮"),)
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.session.invoke.assert_not_called()
+
+    def test_cancel_before_lookup_or_after_guard(self):
+        self.stop.set()
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.scan.assert_not_called()
+        self.stop.clear()
+        self.guard.side_effect = lambda *_: self.stop.set()
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.session.invoke.assert_not_called()
+
+    def test_unsupported_toolbar_links_and_unknown_hosts_refused(self):
+        self.node.CurrentNativeWindowHandle = 111
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.node.CurrentNativeWindowHandle = 222
+        self.control = replace(self.control, role=50005)
+        with self.assertRaises(d.DesktopError):
+            self.dispatch()
+        self.session.invoke.assert_not_called()
+
+    def test_text_only_forwarded_to_managed_session(self):
+        self.control = replace(self.control, role=50004, name="项目名称")
+        self.action = {"type": "type", "id": 1, "text": "春日计划"}
+        self.snap = replace(self.snap, controls=(self.control,))
+        self.scan.return_value = self.snap.controls
+        self.assertTrue(self.dispatch())
+        self.session.invoke.assert_called_once_with(
+            self.snap, 222, self.control, self.action, self.stop
+        )
+        self.message.assert_not_called()
+
+    def test_non_browser_does_not_open_managed_session(self):
+        with patch.object(browser, "is_browser", return_value=False):
+            self.assertFalse(self.dispatch())
+        self.lookup.assert_not_called()

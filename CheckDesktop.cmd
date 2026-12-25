@@ -17,10 +17,10 @@ if not exist "%PY%" (
 )
 echo Offline tests. Only test windows are used. No real mouse control.
 for %%T in (window_tree family_watch displays background) do (
-  "%PY%" -X utf8 -m unittest discover -s tests -p "test_%%T.py" -v
+  "%PY%" -X utf8 -m unittest -v tests.desktop.test_%%T
   if errorlevel 1 goto fail
 )
-"%PY%" -X utf8 -u tests\background_flow.py
+"%PY%" -X utf8 -u -m tests.desktop.flows.background_flow
 if errorlevel 1 goto fail
 echo Passed. See build\auto-operation.png and build\auto-complete.png.
 if /i not "%~1"=="--ci" pause

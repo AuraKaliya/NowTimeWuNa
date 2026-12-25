@@ -1,0 +1,47 @@
+# 工程测试
+
+从项目根目录运行。默认使用 `build/venv`，可用 `-Python` 指向另一套符合项目要求的解释器。正式候选请在对应的隔离副本运行，并额外验证实际交付入口。执行本页的工程检查不产生正式发布结论。
+
+```powershell
+.\tests\run\RunAll.ps1 -PlanOnly
+.\tests\run\RunAll.ps1
+.\tests\run\RunApps.ps1 -Case MOVE-001
+.\tests\run\RunApps.ps1 -Scope RealApps -Case FILE-001 -PlanOnly
+.\tests\run\RunVision.ps1 -Scope Device -Case VISION-001 -PlanOnly
+.\tests\run\ReviewRun.ps1 -Run <运行编号>
+```
+
+预览静态读取目标、用例说明、所需条件与阻塞项，不导入产品或执行用例。首次正式执行时核对环境和授权。运行器保存独立的 `build/test-runs/<运行编号>/plan.json`、`result.json` 与摘要，`-OutputDirectory` 可指定另一份工程结果根目录。审查使用相同输出根，校验原记录并返回原退出码。只有计划而无结果表示尚无可用结论。
+
+## 按业务找测试
+
+| 脚本 | 类别和主要责任 |
+| --- | --- |
+| RunSetup | setup，配置、工程和启动 |
+| RunSession | session，桌宠、面板和生命周期 |
+| RunRealtime | realtime，观察和普通会话 |
+| RunActions | actions，动作、取消与恢复 |
+| RunDesktop | desktop，窗口、显示与输入 |
+| RunApps | apps，资源管理器、文件和浏览器 |
+| RunVoice | voice，录放、设备、识别与音频 |
+| RunDuplex | duplex，双工会话和插话 |
+| RunProviders | providers，模型商与流式协议 |
+| RunNative | native，原生音视频和实时工具 |
+| RunVision | vision，识字和视觉推理 |
+
+脚本统一位于 `run/`，扩展名为 `.ps1`。各类 `test_*.py` 保留可发现的 unittest 方法。`fixtures/` 管理本类别对象与恢复，`flows/` 管理集成操作。跨类别的无业务判定辅助放在 `support/`。直接运行独立流程使用包名，例如 `python -B -X utf8 -m tests.voice.fixtures.real_speech --help`。不得在导入阶段开始真实操作。
+
+## 运行条件和结果
+
+默认 `Offline` 使用合成输入、模拟设备、受控回环、本地文件和已准备的公开样本。可能使用本机 SAPI、Node 和语音识别。默认清除交互、在线和 OCR 开关。离线预期跳过的专用方法仍逐项列出。缺少实际需要的输入、解释器或跨卷条件按阻塞核对。用例需额外资源时显式传入对应范围和编号。
+
+- `Desktop / WATCH-001` 在空闲桌面操作专用窗口。`RealApps / FILE-001` 启动专用资源管理器和测试桌宠，使用合成画面与临时文件。
+- `Device / VISION-001` 先核对 GPU 算子，再验证识字结果和退出。`Online / LIVE-001` 仅在已有授权和服务配置时发送固定问候。上述用例均不由默认离线运行开启。
+- 退出码 0 表示当前规定范围通过，1 表示有实际失败，2 表示条件不足或中断，3 表示清单、加载、发现或结果异常。预览成功只说明计划可读。工程记录只保存身份、状态与必要原因，禁止把凭据或个人输入放进断言和跳过理由。
+- 兼容入口仍为根目录 `CheckDesktop.cmd`、`CheckDeepSeek.cmd`、`CheckNative.cmd`、`CheckRealApps.cmd` 与 `TestWindow.cmd`、`TestFamily.cmd`。两个练习窗口不计入测试结果。原命令的测试范围和历史记录见 [ACCEPTANCE.md](../ACCEPTANCE.md)。
+
+## 编写与审查
+
+小检查随业务测试文件，测试类使用显式方法。用 unittest 断言或显式异常说明预期。检查提交前状态、实际生效、退出与资源释放。新故障先给出可复现步骤和失败依据。实现不能依赖其他测试类顺带提供的辅助函数。
+
+复杂场景在所属类别 `cases/<稳定编号>/case.json` 保存修订、目标、范围、执行目标和独立判据。以 [MOVE-001](apps/cases/MOVE-001/case.json) 和 [VISION-001](vision/cases/VISION-001/case.json) 为例。用例专属输入随用例维护，大型及受限资源采用外部版本和摘要。新用例需核对执行类型、隔离、失败恢复与范围，不能让声明扩大默认执行条件。多项结论共用一次执行时按运行编号取证，避免重复累计。发布验收另保存候选、计划修订、测试内容、脚本、输入与脱敏结果。

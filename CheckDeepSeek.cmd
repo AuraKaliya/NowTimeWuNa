@@ -21,13 +21,13 @@ echo 不采集真实声音，不使用外部模型。请等待测试窗口自行
 if not exist "%runtime%" goto setup
 if not exist "build\voice-asr-test.wav" goto sample
 if not exist "build\voice-cue-test.wav" goto sample
-"%runtime%" -X utf8 -u -m unittest discover -s tests -p "test_deep_*.py" >"build\deep-flow.log" 2>&1
+"%runtime%" -X utf8 -u -m unittest tests.duplex.test_deep_floor tests.duplex.test_deep_link tests.providers.test_deep_model tests.providers.test_deep_speech tests.voice.test_deep_audio >"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
-"%runtime%" -X utf8 -u -m unittest discover -s tests -p "test_interruptions.py" >>"build\deep-flow.log" 2>&1
+"%runtime%" -X utf8 -u -m unittest tests.duplex.test_interruptions >>"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
-"%runtime%" -X utf8 -u tests\deep_overlap.py >>"build\deep-flow.log" 2>&1
+"%runtime%" -X utf8 -u -m tests.duplex.flows.deep_overlap >>"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
-"%runtime%" -X utf8 -u tests\deep_flow.py >>"build\deep-flow.log" 2>&1
+"%runtime%" -X utf8 -u -m tests.duplex.flows.deep_flow >>"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
 type "build\deep-flow.log"
 echo.

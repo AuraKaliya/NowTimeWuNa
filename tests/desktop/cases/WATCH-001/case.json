@@ -1,0 +1,13 @@
+{
+  "id": "WATCH-001",
+  "revision": 1,
+  "scope": "Desktop",
+  "goal": "在专用窗口验证多窗口观察",
+  "targets": [
+    "tests.desktop.test_family_watch.FamilyWatch.test_watch_follows_process_and_modal_then_returns"
+  ],
+  "checks": [
+    "验证子进程和模态框归属",
+    "关闭后观察回到主窗口"
+  ]
+}

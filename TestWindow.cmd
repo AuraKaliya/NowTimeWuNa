@@ -10,4 +10,4 @@ if not exist "build\venv\Scripts\pythonw.exe" (
   pause
   exit /b 1
 )
-start "" "build\venv\Scripts\pythonw.exe" -X utf8 "tests\test_desktop.py" --window
+start "" "build\venv\Scripts\pythonw.exe" -X utf8 -m tests.desktop.fixtures.practice --window
