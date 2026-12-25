@@ -57,6 +57,17 @@ class FilePlanTests(unittest.TestCase):
         self.assertEqual(file_tasks.direct_plan(self.frame, "打开示例").action["id"], 2)
         self.assertEqual(file_tasks.direct_plan(self.frame, "拖到存档里").action["folder"], "存档")
 
+    def test_local_copy_and_rename(self):
+        """重命名不允许模型指定路径，复制不得误转成移动。"""
+        copy = file_tasks.direct_plan(self.frame, "把样本.txt复制到示例")
+        self.assertEqual(copy.action, {"type": "copy", "id": 1, "to_id": 2})
+        rename = file_tasks.direct_plan(self.frame, "把样本.txt重命名为复查.txt")
+        self.assertEqual(rename.action, {"type": "rename", "id": 1, "name": "复查.txt"})
+        with self.assertRaises(d.DesktopError):
+            file_tasks.direct_plan(self.frame, "把样本.txt重命名为../上级.txt")
+        with self.assertRaises(d.DesktopError):
+            turns.proposal(self.s, dict(rename.action), autonomous=True)
+
     def test_no_unrequested_move(self):
         """否定、询问、只读和越界路径不产生自动任务。"""
         for words in ("不要拖到示例", "拖到示例吗？", "如何打开示例", "拖到示例，然后打开"):
@@ -183,6 +194,35 @@ class MoveTests(unittest.TestCase):
         self.folder.mkdir()
         self.target = self.folder / self.path.name
         self.stop = Event()
+
+    def test_copy_and_rename(self):
+        """复用项目内临时数据，验证副本、保留原件和重命名身份。"""
+        op = explorer_files.duplicate_or_rename
+        self.assertIn("原件保留", op(self.path, self.target, self.stop, Mock()))
+        self.assertEqual(self.target.read_bytes(), self.path.read_bytes())
+        with self.assertRaisesRegex(d.DesktopError, "同名"):
+            op(self.path, self.target, self.stop, Mock())
+        with self.assertRaises(d.DesktopError):
+            op(self.path, self.path.with_suffix(".exe"), self.stop, Mock(), rename=True)
+        new = self.path.with_name("改名.txt")
+        identity = self.path.stat().st_ino
+        self.assertIn("已更名", op(self.path, new, self.stop, Mock(), rename=True))
+        self.assertFalse(self.path.exists())
+        self.assertEqual(new.stat().st_ino, identity)
+
+    def test_copy_cancel_or_change(self):
+        """核验期间源内容变化、目标同名抢占和用户停止均不能覆盖。"""
+        op = explorer_files.duplicate_or_rename
+        with self.assertRaises(d.DesktopError):
+            op(self.path, self.target, self.stop, lambda: self.path.write_bytes(b"changed"))
+        self.assertFalse(self.target.exists())
+        with self.assertRaises(d.DesktopError):
+            op(self.path, self.target, self.stop, self.stop.set)
+        self.assertFalse(self.target.exists())
+        self.stop.clear()
+        with self.assertRaises(d.DesktopError):
+            op(self.path, self.target, self.stop, lambda: self.target.write_bytes(b"old"))
+        self.assertEqual(self.target.read_bytes(), b"old")
 
     def test_move(self):
         """移动恰好一次，结果与源内容相同。"""

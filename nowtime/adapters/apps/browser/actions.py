@@ -113,7 +113,7 @@ def invoke(page, snapshot, control, action, stop=None, *, before_apply=None):
         or d._RISK.search(control.name)
         or d._SECRET.search(control.name)
         or HIGH_IMPACT.search(control.name)
-        or action["type"] != ("type" if role == "textbox" else "click")
+        or action["type"] not in ("hover", "type" if role == "textbox" else "click")
         or ("id" in action and d._control(snapshot, action) != control)
         or ("id" not in action and not _contains(control.box, d._point(snapshot, action)))
         or (role == "checkbox" and type(control.checked) is not bool)
@@ -155,6 +155,14 @@ def invoke(page, snapshot, control, action, stop=None, *, before_apply=None):
             if before_apply:
                 before_apply()
             d._checkpoint(stop)
+            if action["type"] == "hover":
+                # 只移动协作页面的指针，避免为定位滚动或激活窗口。
+                if not el.evaluate(_APPLY, params):
+                    raise d.DesktopError(_CHANGED)
+                page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                if not el.evaluate("e => e.isConnected && e.matches(':hover')"):
+                    raise d.DesktopError("未能确认网页悬停状态。")
+                return
             if not el.evaluate(_APPLY, dict(params, apply=True)):
                 raise d.DesktopError(_CHANGED)
     except d.DesktopError:

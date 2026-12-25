@@ -5,6 +5,7 @@ from dataclasses import replace
 import win32gui
 
 from nowtime.application.ports.actions import Match
+from nowtime.core.operations import CONTROLS, REVIEWED
 from nowtime.adapters.windows import foreground as desktop, background, displays
 from nowtime.core.observation import DesktopError, Group, Takeover
 
@@ -57,10 +58,13 @@ class WindowHandler:
 
     def capabilities(self):
         """声明普通窗口可执行的动作。"""
-        return ("click", "type", "key", "scroll", "drag")
+        return ("click", "type", "key", "scroll", "hscroll", "drag", "hover") + CONTROLS + REVIEWED
 
     def match(self, request, snapshot):
         """通用处理器仅在专用处理器均未认领后使用。"""
+        kind = request.plan.action["type"]
+        if (request.autonomous and kind in REVIEWED) or (not request.autonomous and kind in CONTROLS):
+            return Match.BLOCKED
         return Match.OWNED
 
     def bind(self, request, snapshot):
@@ -82,7 +86,8 @@ class WindowHandler:
         snap = displays.materialize(plan.snapshot, window, action, context)
         desktop._checkpoint(context)
         if request.autonomous:
-            background.execute(snap, action, stop=context)
+            verified = background.execute(snap, action, stop=context)
+            return context.accepted(verified=verified is True)
         else:
             desktop.execute(snap, action, stop=context, require_focus=True,
                             auto=request.automatic or request.exact_toggle)

@@ -44,15 +44,14 @@ def _tool(vision, files=False, commands=()):
             "坐标相对最新画面左上角按宽高归一为 0 到 1000。仅给出本步所需字段。"
         )
     else:
-        props["type"]["enum"] = ["click", "type", "key"] + (["open", "move"] if files else [])
-        if files:
-            props["type"]["enum"].extend(commands)
+        props["type"]["enum"] = [kind for kind in props["type"]["enum"]
+                                 if kind not in ("scroll", "hscroll", "drag")]
         for name in ("x", "y", "to_x", "to_y", "steps"):
             del props[name]
     if files:
         props["type"]["enum"].append("check_activity")
         declaration["description"] += "只读复查用户活动只传 type=check_activity。"
-        declaration["description"] += "资源管理器打开用 open 和 id，移动用 move、id 和目标文件夹 to_id。"
+        declaration["description"] += "资源管理器打开用 open 和 id，移动或复制用 move 或 copy、id 和目标文件夹 to_id。"
     return {"type": "function", "function": declaration}
 
 
@@ -191,7 +190,7 @@ class _Reply:
             raise
         except desktop.DesktopError as exc:
             raise ProviderError(str(exc)) from None
-        if steps and plan.summary == steps[-1] and plan.action["type"] in ("type", "click", "drag", "move", "open"):
+        if steps and plan.summary == steps[-1] and plan.action["type"] in ("type", "click", "drag", "move", "copy", "open"):
             raise ProviderError("刚执行过相同动作，请先核对窗口状态。")
         return "proposal", plan
 

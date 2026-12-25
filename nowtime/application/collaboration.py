@@ -9,6 +9,7 @@ from time import monotonic
 
 from nowtime.application.ports.registry import resolve
 from nowtime.core.observation import DesktopError, _control, _point, inside
+from nowtime.core.operations import FILES
 
 
 def _focus_key(snap, index):
@@ -46,7 +47,7 @@ def _write_targets(plan):
             return {(snap.hwnd, snap.pid)}
         return set()
     bind = resolve("displays").bind
-    if action["type"] in ("move", "open"):
+    if action["type"] in FILES:
         windows = [bind(snap, {"type": "open", "id": action[key]})[0]
                    for key in ("id", "to_id") if key in action]
     else:

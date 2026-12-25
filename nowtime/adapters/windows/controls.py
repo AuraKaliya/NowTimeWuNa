@@ -106,6 +106,43 @@ def find(root, api, s, control, stop, *, file_view=False, scope_error=None):
     return node
 
 
+def set_state(s, node, control, action, stop):
+    """写入有明确目标值的状态。核对原值、读回新值，拒绝未知或重复的切换。"""
+    kind = action["type"]
+    if kind == "set_range":
+        provider = pattern(node, "RangeValue")
+        expected, wanted = control.range_value, action["value"]
+        if (not provider or provider.CurrentIsReadOnly
+                or not provider.CurrentMinimum <= wanted <= provider.CurrentMaximum):
+            raise d.DesktopError("该控件只读或超出可调整范围。")
+        getter, method, args = "CurrentValue", "SetValue", (wanted,)
+    elif kind in ("expand", "collapse"):
+        provider = pattern(node, "ExpandCollapse")
+        expected, wanted = int(control.expanded), int(kind == "expand")
+        getter, method, args = "CurrentExpandCollapseState", "Expand" if wanted else "Collapse", ()
+    elif kind in ("add_selection", "remove_selection"):
+        provider = pattern(node, "SelectionItem")
+        expected, wanted = control.selected, kind == "add_selection"
+        selection = pattern(provider.CurrentSelectionContainer, "Selection") if provider else None
+        if not selection or not selection.CurrentCanSelectMultiple:
+            raise d.DesktopError("列表未开放多选。")
+        getter, method, args = "CurrentIsSelected", "AddToSelection" if wanted else "RemoveFromSelection", ()
+    else:
+        raise d.DesktopError(UNSUPPORTED)
+    if not provider:
+        raise d.DesktopError(UNSUPPORTED)
+    safe(node)
+    guard(s, stop, native(node))
+    if tuple(node.GetRuntimeId()) != control.runtime_id or getattr(provider, getter) != expected:
+        raise d.DesktopError(CHANGED)
+    if expected != wanted:
+        d.begin_input(stop)
+        getattr(provider, method)(*args)
+    if tuple(node.GetRuntimeId()) != control.runtime_id or getattr(provider, getter) != wanted:
+        raise d.DesktopError("未能核实控件的新状态，请重新观察。")
+    return True
+
+
 def verify_toggle(node, control):
     """比较控件实际勾选值与本帧记录。"""
     if control.checked is None:

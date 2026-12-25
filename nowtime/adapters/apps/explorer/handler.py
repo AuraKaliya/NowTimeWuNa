@@ -5,6 +5,7 @@ from nowtime.adapters.apps.explorer import controls, file_tasks
 from nowtime.adapters.windows import displays
 from nowtime.adapters.windows.handler import WindowHandler
 from nowtime.core.observation import Takeover
+from nowtime.core.operations import FILES
 
 
 class ExplorerHandler(WindowHandler):
@@ -15,11 +16,11 @@ class ExplorerHandler(WindowHandler):
 
     def capabilities(self):
         """声明资源管理器的后台动作。"""
-        return ("open", "move", "click")
+        return FILES + ("click",)
 
     def match(self, request, snapshot):
         """拒绝把文件目标转交前台鼠标或普通控件。"""
-        if request.plan.action["type"] in ("open", "move"):
+        if request.plan.action["type"] in FILES:
             return Match.OWNED if request.autonomous else Match.BLOCKED
         if request.autonomous:
             window, _ = displays.bind(snapshot, request.plan.action)

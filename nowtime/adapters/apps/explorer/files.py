@@ -250,6 +250,56 @@ def move(source, folder, stop, check, *, drop_point=None):
     raise d.DesktopError(_UNKNOWN)
 
 
+def duplicate_or_rename(source, target, stop, check, *, rename=False):
+    """仅操作单个普通文件，不经过剪贴板、不覆盖，核对原件、结果与父目录。"""
+    folder = target.parent
+    original, parent = source.lstat(), folder.lstat()
+    if (not stat.S_ISREG(original.st_mode) or not stat.S_ISDIR(parent.st_mode)
+            or (original.st_file_attributes | parent.st_file_attributes) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise d.DesktopError("只支持普通文件与实际目录。")
+    if rename and (source.parent != folder or source.suffix.casefold() != target.suffix.casefold()):
+        raise d.DesktopError("重命名请保留原扩展名和所在目录。")
+    if os.path.lexists(target):
+        raise d.DesktopError(_CONFLICT)
+    digest = None if rename else _digest(source, stop)
+    check()
+    current = source.lstat()
+    if (not os.path.samestat(parent, folder.lstat()) or not os.path.samestat(original, current)
+            or original.st_mtime_ns != current.st_mtime_ns or current.st_size != original.st_size
+            or (not rename and _digest(source, stop) != digest)):
+        raise d.DesktopError(_CHANGED)
+    if os.path.lexists(target):
+        raise d.DesktopError(_CONFLICT)
+    d._checkpoint(stop)
+    check()
+    if not os.path.samestat(parent, folder.lstat()) or not os.path.samestat(original, source.lstat()):
+        raise d.DesktopError(_CHANGED)
+    d._checkpoint(stop)
+    try:
+        d.begin_input(stop)
+        if rename:
+            win32api.MoveFileEx(str(source), str(target), 0x08)
+        else:
+            win32api.CopyFile(str(source), str(target), True)
+        d._checkpoint(stop)
+        if not os.path.samestat(parent, folder.lstat()):
+            raise d.DesktopError(_CHANGED)
+        if rename:
+            if not os.path.lexists(source) and os.path.samestat(original, target.lstat()):
+                _notify_directories(folder)
+                return "已核对，同一文件已更名。"
+        elif (os.path.samestat(original, source.lstat()) and not source.samefile(target)
+              and stat.S_ISREG(target.lstat().st_mode)
+              and _digest(target, stop) == digest == _digest(source, stop)):
+            _notify_directories(folder)
+            return "已核对，副本内容与原件一致，原件保留。"
+    except (OSError, gui.error) as exc:
+        if getattr(exc, "winerror", None) in (80, 183):
+            raise d.DesktopError(_CONFLICT) from exc
+        raise d.DesktopError("未能核实文件变更，请检查文件占用和目标目录。") from exc
+    raise d.DesktopError("文件状态发生变化，尚未核实结果。")
+
+
 def _open(entry, stop):
     """目录在原标签导航并回读，文档交给系统关联应用并明确受理状态。"""
     path = entry.path
@@ -281,7 +331,7 @@ def execute(plan, stop, *, with_evidence=False):
     snap, action = plan.snapshot, plan.action
     d.describe(snap, action)
     pairs = file_tasks.endpoints(snap, action)
-    if "folder" in action and not plan.direct:
+    if ("folder" in action or action["type"] == "rename") and not plan.direct:
         raise d.DesktopError("请使用当前画面中的目标文件夹编号。")
     if not d._actions.acquire(blocking=False):
         raise d.DesktopError("上一动作尚未结束。")
@@ -310,7 +360,13 @@ def execute(plan, stop, *, with_evidence=False):
                 directory = source.path.is_dir()
                 message = _open(source, stop)
                 return (message, directory) if with_evidence else message
+            if action["type"] == "rename":
+                message = duplicate_or_rename(source.path, source.folder / action["name"], stop, check, rename=True)
+                return (message, True) if with_evidence else message
             folder = entries[1].path if len(entries) == 2 else source.folder / action["folder"]
+            if action["type"] == "copy":
+                message = duplicate_or_rename(source.path, folder / source.path.name, stop, check)
+                return (message, True) if with_evidence else message
             point = entries[1].control.center if plan.demonstrate else None
             message = move(source.path, folder, stop, check, drop_point=point)
             return (message, True) if with_evidence else message

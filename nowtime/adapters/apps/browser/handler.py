@@ -14,7 +14,7 @@ class BrowserHandler(WindowHandler):
 
     def capabilities(self):
         """只对已核实的网页控件声明操作。"""
-        return ("click", "type")
+        return ("click", "type", "hover")
 
     def match(self, request, snapshot):
         """在通用输入前认领浏览器目标。"""

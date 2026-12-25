@@ -14,11 +14,17 @@ from nowtime.application.conversation.awareness import context as context
 from nowtime.core.profiles import Provider
 
 from nowtime.core.actions import Target, Plan
+from nowtime.core.operations import FILES, REVIEWED, CONTROLS
 
 
 def proposal(snap, action, *, autonomous=False):
     """在三种会话中共享同一动作契约，区分文件拖放与画布拖动。"""
-    if action.get("type") in ("open", "move") and not autonomous:
+    kind = action.get("type")
+    if (autonomous and kind in REVIEWED) or (not autonomous and kind in CONTROLS):
+        raise desktop.DesktopError("当前授权模式不支持该操作。")
+    if kind == "rename":
+        raise desktop.ActionParameterError("重命名需要用户直接指定新文件名。")
+    if kind in FILES and not autonomous:
         raise desktop.DesktopError("文件任务需要启用自主操作。")
     if "folder" in action:
         raise desktop.ActionParameterError("请按当前画面的 to_id 指定目标目录。")
@@ -174,7 +180,7 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
         correction = {"role": "user", "content": f"上一步未发出。请只纠正动作字段。{exc}"}
         return _proposal(provider, [*messages, correction], snap, steps, stop, post,
                          autonomous=True, repair=False)
-    if steps and item.summary == steps[-1] and item.action["type"] in {"type", "click", "drag", "move", "open"}:
+    if steps and item.summary == steps[-1] and item.action["type"] in {"type", "click", "drag", "move", "copy", "open"}:
         raise ValueError("刚执行过相同动作，已停止重复操作。请检查窗口。")
     if not stop.is_set():
         post("proposal", item)
@@ -190,6 +196,8 @@ def narrate(plan: Plan) -> str:
         "drag": "正在拖动。",
         "open": "正在打开项目。",
         "move": "正在移动项目。",
+        "copy": "正在复制文件。",
+        "rename": "正在更改文件名。",
         "type": "正在输入。",
         "key": "我来按键。",
     }.get(action["type"], "")

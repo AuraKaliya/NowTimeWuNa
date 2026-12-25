@@ -18,6 +18,7 @@ import win32process
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.apps.explorer import controls as explorer_controls
 from nowtime.adapters.windows import input_focus
+from nowtime.core.operations import CONTROLS, FILES, REVIEWED
 
 _SURFACE = d._CONTAINERS
 _SCROLLABLE = _SURFACE | {50008, 50023, 50028, 50030, 50036}
@@ -128,7 +129,18 @@ def _apply(s, node, control, a, stop):
             raise d.DesktopError("资源管理器后台操作仅支持选中项目。")
         explorer_controls.select(s, node, control, stop)
         return
+    if a["type"] in CONTROLS:
+        return uia.set_state(s, node, control, a, stop)
     h = uia.native(node)
+    if a["type"] == "hover":
+        target = uia.recipient(s, control.center, stop)
+        if not h or h != target:
+            raise d.DesktopError("无法核对悬停控件的接收窗口。")
+        local = _packed(*gui.ScreenToClient(h, control.center))
+        uia.guard(s, stop, h)
+        d.begin_input(stop)
+        _message(h, wc.WM_MOUSEMOVE, 0, local)
+        return
     cls = gui.GetClassName(h).casefold() if h else ""
     if a["type"] == "type":
         _fill(s, node, h, cls, a["text"], stop)
@@ -192,8 +204,10 @@ def _drag(s, h, start, end, controls, stop):
     last = _packed(*gui.ScreenToClient(h, start))
     pid = win32process.GetWindowThreadProcessId(h)[1]
     uia.guard(s, stop, h)
+    pressed = False
     try:
         d.begin_input(stop)
+        pressed = True
         _message(h, wc.WM_LBUTTONDOWN, wc.MK_LBUTTON, last)
         progress(0, True)
         for index, p in enumerate(path[1:], 1):
@@ -206,24 +220,26 @@ def _drag(s, h, start, end, controls, stop):
             progress(index / (len(path) - 1), True)
     finally:
         if (
-            gui.IsWindow(h)
+            pressed and gui.IsWindow(h)
             and d.within(s.hwnd, h)
             and win32process.GetWindowThreadProcessId(h)[1] == pid
         ):
             _message(h, wc.WM_LBUTTONUP, 0, last)
 
 
-def _scroll_provider(api, root, s, hit, targets, stop):
+def _scroll_provider(api, root, s, hit, targets, stop, *, horizontal=False):
+    """优先在命中点内层容器选择支持目标方向的滚动接口。"""
+    axis = "CurrentHorizontallyScrollable" if horizontal else "CurrentVerticallyScrollable"
     # A browser or presentation framework can expose multiple virtual
     # scrollers on a single HWND. Prefer the innermost visible container.
     candidates = [c for c in targets if c.role in _SCROLLABLE and c in s.controls]
     for c in candidates[:4]:
         node = uia.find(root, api, s, c, stop, scope_error=scope_error)
         pattern = uia.pattern(node, "Scroll")
-        if pattern and pattern.CurrentVerticallyScrollable:
+        if pattern and getattr(pattern, axis):
             return pattern
     pattern = uia.pattern(hit, "Scroll")
-    if pattern and pattern.CurrentVerticallyScrollable:
+    if pattern and getattr(pattern, axis):
         return pattern
     return None
 
@@ -265,13 +281,17 @@ def _coordinates(s, a, api, root, stop):
         _drag(s, h, start, end, controls, stop)
         return
     steps = a["steps"]
-    scroller = _scroll_provider(api, root, s, hit, targets, stop)
+    horizontal = a["type"] == "hscroll"
+    scroller = _scroll_provider(api, root, s, hit, targets, stop, horizontal=horizontal)
     if scroller:
-        amount = d._UI.ScrollAmount_SmallDecrement if steps > 0 else d._UI.ScrollAmount_SmallIncrement
+        amount = d._UI.ScrollAmount_SmallDecrement if (steps > 0) != horizontal else d._UI.ScrollAmount_SmallIncrement
         for _ in range(abs(steps)):
             uia.guard(s, stop, h)
             d.begin_input(stop)
-            scroller.Scroll(d._UI.ScrollAmount_NoAmount, amount)
+            if horizontal:
+                scroller.Scroll(amount, d._UI.ScrollAmount_NoAmount)
+            else:
+                scroller.Scroll(d._UI.ScrollAmount_NoAmount, amount)
     else:
         # DefWindowProc may forward wheel events to the native parent.
         if d.foreground_root(s.hwnd) != s.hwnd:
@@ -279,10 +299,10 @@ def _coordinates(s, a, api, root, stop):
         if uia.recipient(s, start, stop) != h:
             raise d.DesktopError(uia.CHANGED)
         d.begin_input(stop)
-        _message(h, wc.WM_MOUSEWHEEL, ((steps * wc.WHEEL_DELTA) & 65535) << 16, _packed(*start))
+        _message(h, 0x020E if horizontal else wc.WM_MOUSEWHEEL, ((steps * wc.WHEEL_DELTA) & 65535) << 16, _packed(*start))
 
 
-def execute(snapshot: d.Snapshot, action: dict, stop=None) -> None:
+def execute(snapshot: d.Snapshot, action: dict, stop=None) -> bool | None:
     """Perform one local step on a worker and leave result verification to the next frame."""
     d._checkpoint(stop)
     if not isinstance(action, (dict, MappingProxyType)):
@@ -290,8 +310,10 @@ def execute(snapshot: d.Snapshot, action: dict, stop=None) -> None:
     a = action.copy()
     s = snapshot
     d.describe(s, a)
-    if a["type"] in ("open", "move"):
+    if a["type"] in FILES:
         raise d.DesktopError("请通过资源管理器任务执行文件操作。")
+    if a["type"] in REVIEWED:
+        raise d.DesktopError("此手势需切换到逐步确认。")
     if a["type"] == "key":
         raise d.DesktopError("后台操作不发送全局按键。请使用控件编号或滚动。")
     if not d._actions.acquire(blocking=False):
@@ -307,10 +329,11 @@ def execute(snapshot: d.Snapshot, action: dict, stop=None) -> None:
             if "id" in a:
                 control = d._control(s, a)
                 node = uia.find(root, api, s, control, stop, scope_error=scope_error)
-                _apply(s, node, control, a, stop)
+                verified = _apply(s, node, control, a, stop)
             else:
-                _coordinates(s, a, api, root, stop)
+                verified = _coordinates(s, a, api, root, stop)
             input_focus.verify(before, input_focus.current(), root_window)
+            return verified
     finally:
         # 所属网页线程若仍在执行，不能提前释放整个进程的输入许可。
         try:

@@ -26,13 +26,18 @@ def describe_file(snap, action):
         raise d.ActionParameterError("源项目需要文件列表中的控件编号。")
     if action["type"] == "open" and keys == {"type", "id"}:
         return f"打开「{source.name}」"
-    if action["type"] == "move":
+    if action["type"] == "rename" and keys == {"type", "id", "name"}:
+        name = action["name"]
+        if isinstance(name, str) and single_name(name) and len(name) <= 200:
+            return f"将「{source.name}」重命名为「{name}」"
+    if action["type"] in ("move", "copy"):
+        verb = "移动" if action["type"] == "move" else "复制"
         if keys == {"type", "id", "to_id"}:
             index = d._integer(action, "to_id", 1, len(snap.controls))
             dest = d._control(snap, {"type": "open", "id": index})
             if dest.role not in ITEMS or action["id"] == action["to_id"]:
                 raise d.ActionParameterError("to_id 需要另一个文件夹的控件编号。")
-            return f"移动「{source.name}」到「{dest.name}」"
+            return f"{verb}「{source.name}」到「{dest.name}」"
         if keys == {"type", "id", "folder"} and isinstance(action["folder"], str) and single_name(action["folder"]):
-            return f"移动「{source.name}」到「{action['folder']}」"
+            return f"{verb}「{source.name}」到「{action['folder']}」"
     raise d.ActionParameterError("打开需提供 id，移动需提供 id 和文件夹 to_id。")

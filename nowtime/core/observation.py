@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
+from nowtime.core.operations import FILES
+
 Rect = tuple[int, int, int, int]
 _EDIT, _DOCUMENT = 50004, 50030
 _EDITABLE = (_EDIT, _DOCUMENT)
@@ -60,6 +62,8 @@ class Control:
     selected: bool | None = None
     # 资源管理器名称单元格相对整行的位置，拼接多个窗口时保留偏移量。
     name_cell: tuple[int, int, int, int] | None = None
+    expanded: bool | None = field(default=None, kw_only=True)
+    range_value: float | None = field(default=None, kw_only=True)
     focused: bool = field(default=False, kw_only=True, repr=False, compare=False)
 
     @property
@@ -146,6 +150,10 @@ class Snapshot:
                 item["已勾选"] = node.checked
             if node.selected is not None:
                 item["已选中"] = node.selected
+            if node.expanded is not None:
+                item["已展开"] = node.expanded
+            if node.range_value is not None:
+                item["当前数值"] = node.range_value
             items.append(item)
         return json.dumps(
             {"标题": self.title, "控件": items}, ensure_ascii=False, separators=(",", ":")
@@ -174,7 +182,7 @@ def _control(snap, obj):
     """按本帧的控件编号读取可用目标。"""
     node = snap.controls[_integer(obj, "id", 1, len(snap.controls)) - 1]
     # 文件名中的“提交”等文字并非按钮操作。文件任务还要在 Shell 视图内核实真实对象。
-    file_item = obj.get("type") in ("open", "move") and node.role in (50007, 50029)
+    file_item = obj.get("type") in FILES and node.role in (50007, 50029)
     if not node.enabled or (node.blocked and not file_item):
         raise DesktopError("该控件不可用或需手动操作。")
     return node
@@ -352,7 +360,7 @@ class Group(Snapshot):
         payload = json.loads(super().text)
         payload["窗口列表"] = [{"窗口": i, "标题": s.title[:96]} for i, s in enumerate(self.clients, 1)]
         payload["范围"] = (
-            "仅含用户选择的窗口，按窗口编号从上到下排列。按本帧控件 id 操作，id 跨窗口唯一。资源管理器选中用 click，打开用 open，移动用 move 和目标文件夹 to_id。"
+            "仅含用户选择的窗口，按窗口编号从上到下排列。按本帧控件 id 操作，id 跨窗口唯一。资源管理器选中用 click，打开用 open，移动或复制用 move 或 copy 和目标文件夹 to_id。"
         )
         for node, (i, _) in zip(payload["控件"], self.owners, strict=True):
             node["窗口"] = i + 1

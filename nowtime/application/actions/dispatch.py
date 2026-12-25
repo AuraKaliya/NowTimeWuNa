@@ -47,7 +47,8 @@ def queue(c, plan, step):
         s, a = plan.snapshot, plan.action
         pos, location = resolve("actions").preview(plan)
         verb = {"click": "点击", "scroll": "滚动", "type": "填写", "drag": "拖动",
-                "key": "按键", "open": "打开", "move": "拖放" if plan.demonstrate else "移动"}.get(
+                "key": "按键", "open": "打开", "copy": "复制", "rename": "重命名",
+                "hover": "悬停", "expand": "展开", "collapse": "折叠", "move": "拖放" if plan.demonstrate else "移动"}.get(
             a["type"], "操作"
         )
         w.virtual_cursor(pos, f"第 {step} 步 · {plan.summary}" if plan.object_action

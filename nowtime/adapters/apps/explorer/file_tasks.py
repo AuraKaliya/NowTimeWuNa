@@ -13,9 +13,10 @@ from nowtime.adapters.apps.explorer.description import ITEMS, single_name
 
 _MOVE = re.compile(
     r"(?:请)?(?:帮我)?(?:演示(?:一下)?)?(?:把|将)?(?P<source>.*?)"
-    r"(?:移动|移|拖动|拖放|拖|挪|放)(?:到|入|进|至)\s*(?P<dest>.+?)"
+    r"(?P<verb>复制|移动|移|拖动|拖放|拖|挪|放)(?:到|入|进|至)\s*(?P<dest>.+?)"
     r"(?:的?文件夹|目录)?(?:里面|里|中|内)?[。！!]?"
 )
+_RENAME = re.compile(r"(?:请)?(?:帮我)?(?:把|将)?(?P<source>.*?)重命名为(?P<name>.+?)[。！!]?")
 _OPEN = re.compile(r"(?:请)?(?:帮我)?(?:点击|双击)?打开(?P<source>.*?)[。！!]?")
 _SELECTED = {"", "它", "这个", "该文件", "这个文件", "选中项", "选中的文件", "选中的项目",
              "当前选中的文件", "这个文件夹", "选中的文件夹", "当前文件"}
@@ -59,7 +60,8 @@ def direct_plan(frame, words):
     if re.search(r"不要|别|取消|能否|怎么|如何|[?？,，；;\n]|然后|并且|再把|之后|是否|吗[。！!]?$", words):
         return None
     move = _MOVE.fullmatch(words)
-    match = move or _OPEN.fullmatch(words)
+    rename = _RENAME.fullmatch(words)
+    match = rename or move or _OPEN.fullmatch(words)
     if not match:
         return None
     source = _name(match["source"])
@@ -80,13 +82,17 @@ def direct_plan(frame, words):
         raise d.DesktopError("有多个可能的源项目，请指定文件和所在窗口。")
     action = {"type": "open", "id": hits[0]}
     demo = bool(move and "演示" in words[:match.start("source")])
-    if move:
+    if rename:
+        action.update(type="rename", name=_name(rename["name"]))
+    elif move:
         raw = _name(words[move.start("dest"):].rstrip("。！!"))
         dest = raw if any(n.name.casefold() == raw.casefold() for _, n in items) else _name(move["dest"])
         targets = [i for i, n in items if n.name.casefold() == dest.casefold()]
         if len(targets) > 1:
             raise d.DesktopError("有多个同名目标，请指定目标文件夹所在的窗口。")
-        action["type"] = "move"
+        action["type"] = "copy" if move["verb"] == "复制" else "move"
+        if action["type"] == "copy" and demo:
+            raise d.DesktopError("复制可核对文件结果，暂不支持演示复制手势。")
         if targets:
             action["to_id"] = targets[0]
         elif single_name(dest) and not demo:

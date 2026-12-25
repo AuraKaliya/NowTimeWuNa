@@ -10,6 +10,8 @@ from nowtime.core import observation as desktop
 from nowtime.application.conversation import turns
 from nowtime.application.ports.registry import resolve
 
+from nowtime.core.operations import CONTROLS, NAVIGATION, REVIEWED, TEXT_KEYS
+
 READ = "read_window"
 ACT = "act_window"
 
@@ -19,23 +21,26 @@ def tools(operate, *, files=False, commands=None):
         return []
     properties = {
         "ticket": {"type": "string", "description": "最新 read_window 或操作结果返回的单次票据。"},
-        "type": {"type": "string", "enum": ["click", "type", "scroll", "drag", "key"]},
+        "type": {"type": "string", "enum": ["click", "type", "scroll", "hscroll", "drag", "key", "hover"]},
         "id": {"type": "integer", "description": "本次观察的控件编号。"},
         "text": {"type": "string", "description": "type 时向可编辑控件输入的一行普通文字。"},
         "key": {
             "type": "string",
-            "enum": ["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "ctrl+a"],
+            "enum": list(NAVIGATION + TEXT_KEYS),
         },
         "steps": {"type": "integer", "description": "滚动格数，向下 -6 至 -1，向上 1 至 6。"},
     }
     for field in ("x", "y", "to_x", "to_y"):
         properties[field] = {"type": "integer", "description": "窗口内归一化坐标 0 到 1000。"}
     if files:
-        properties["type"]["enum"].extend(("open", "move"))
+        properties["type"]["enum"].extend(("open", "move", "copy") + CONTROLS)
+        properties["value"] = {"type": "number", "description": "set_range 的目标数值。"}
         if commands is None:
             commands = tuple(resolve("actions").objects.commands)
         properties["type"]["enum"].extend(commands)
-        properties["to_id"] = {"type": "integer", "description": "move 的目标文件夹控件编号。"}
+        properties["to_id"] = {"type": "integer", "description": "move 和 copy 的目标文件夹控件编号。"}
+    else:
+        properties["type"]["enum"].extend(REVIEWED)
     return [
         {
             "name": READ,
@@ -44,7 +49,7 @@ def tools(operate, *, files=False, commands=None):
         },
         {
             "name": ACT,
-            "description": "只执行用户明确要求的一步。提供 ticket 和 type。点击用 id 或 x,y，输入用 id,text，滚动用 x,y,steps，拖动用 x,y,to_x,to_y，按键用 key。仅填写需要的参数。",
+            "description": "只执行用户明确要求的一步。提供 ticket 和 type。点击用 id 或 x,y，输入用 id,text，滚动用 x,y,steps，拖动用 x,y,to_x,to_y，按键用 key。悬停、展开、折叠、多选用 id，set_range 用 id 和 value。仅填写需要的参数。",
             "parameters": {"type": "object", "properties": properties, "required": ["ticket", "type"]},
         },
     ]
@@ -120,7 +125,7 @@ class Gate:
             self.session.collaboration.guard(prop)
         if not self.session.same_scene(prop):
             raise desktop.DesktopError("窗口状态已改变，请重新观察。")
-        if prop.summary == self.last and prop.action["type"] in ("click", "type", "drag", "open", "move"):
+        if prop.summary == self.last and prop.action["type"] in ("click", "type", "drag", "open", "move", "copy"):
             raise desktop.DesktopError("已阻止重复动作，请核对实际状态。")
         return prop
 
