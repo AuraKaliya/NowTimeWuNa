@@ -122,17 +122,16 @@ class Gate:
             raise desktop.DesktopError("已忽略旧操作，请按最新指令重新观察。")
         self.ticket = self.snapshot = None
         action = {k: v for k, v in args.items() if k != "ticket"}
-        # 原生模型只可选命令。专业参数必须由本机从本轮已定稿原话重建，且只执行一次。
-        plugin = resolve("actions").objects.commands.get(action.get("type")) if isinstance(action.get("type"), str) else None
-        if plugin and action["type"] in getattr(plugin, "local_commands", ()):
-            if self.steps or set(action) != {"type"} or not self.final_text or not self.session.options.autonomous:
-                raise desktop.DesktopError("需要本轮明确的用户指令。")
-            from nowtime.core.actions import Plan
+        # 明确的专业操作不能被替换为画布点击，参数不能来自工具调用。
+        prop = None
+        if self.final_text and self.session.options.autonomous:
+            from nowtime.application.routines import reuse
 
-            local = plugin.parse_local(snap, self.final_text)
-            if not local or local["type"] != action["type"]:
-                raise desktop.DesktopError("建模请求与用户指令不一致。")
-            prop = Plan(snap, local, resolve("actions").describe(snap, local), direct=True, object_action=True)
+            prop = (reuse(snap, self.final_text, self.session.routines)
+                    or resolve("actions").objects.parse_final(snap, self.final_text))
+        if prop:
+            if self.steps or action != {"type": prop.action["type"]}:
+                raise desktop.DesktopError("本步与已确认的用户指令不一致或已经执行。")
         else:
             prop = turns.proposal(snap, action, autonomous=self.session.options.autonomous)
         if self.session.options.autonomous:

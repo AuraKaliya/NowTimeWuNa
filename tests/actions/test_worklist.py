@@ -161,6 +161,24 @@ class WorkflowTests(TestCase):
         dispatch.execute(self.owner, True)
         self.execute.assert_not_called()
 
+    def test_single_action_occupied_at_commit(self):
+        """资源线程准备写入时已切回目标，须让出且不能点击。"""
+        item = self.begin().plan
+        self.owner.session.worklist = None
+        commits = []
+
+        def late(snap, action, stop):
+            """模拟预告复核完成之后、实际提交之前接管。"""
+            self.feed.latest.return_value = scene(held=1, sequence=2)
+            stop.before_write()
+            commits.append(action)
+
+        self.execute.side_effect = late
+        dispatch.execute(self.owner, True)
+        self.assertEqual(commits, [])
+        self.assertEqual(self.owner.action_fence.last.submission, "未发出")
+        self.assertTrue(self.owner.session.collaboration.yielded(item))
+
     def test_dependency_changed_inside_worker(self):
         self.start = scene((True, False))
         self.feed.latest.return_value = self.start

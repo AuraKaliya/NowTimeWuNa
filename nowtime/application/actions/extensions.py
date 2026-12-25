@@ -77,15 +77,19 @@ class Objects:
         """正式指令可在本机处理，未定稿和被动提醒不能进入这里。"""
         if not frame or not frame.autonomous:
             return None
+        return self.parse_final(frame.snapshot, text)
+
+    def parse_final(self, snapshot, text):
+        """普通对话和原生工具从同一份正式指令重建专业操作。"""
         for plugin in self.plugins:
             local = getattr(plugin, "parse_local", None)
-            if local and (action := local(frame.snapshot, text)):
-                return Plan(frame.snapshot, action, self.describe(frame.snapshot, action),
+            if local and (action := local(snapshot, text)):
+                return Plan(snapshot, action, self.describe(snapshot, action),
                             direct=True, object_action=True)
             if key := plugin.command(text):
                 action = {"type": key}
-                summary = self.describe(frame.snapshot, action)
-                return Plan(frame.snapshot, action, summary, direct=True, object_action=True)
+                summary = self.describe(snapshot, action)
+                return Plan(snapshot, action, summary, direct=True, object_action=True)
         return None
 
     def bind(self, request, snapshot):
@@ -93,11 +97,11 @@ class Objects:
         plan = request.plan
         old = plan.snapshot
         _, before = self._find(old, plan.action)
-        _, after = self._find(snapshot, plan.action)
         if (plan.action["type"] in before.writes and
                 (before.yielded or not old.activity or not snapshot.activity or old.activity.blocks(old.hwnd, old.created)
                  or snapshot.activity.blocks(old.hwnd, old.created))):
             raise Takeover("目标正被使用或输入状态不明，已让出控制。")
+        _, after = self._find(snapshot, plan.action)
         if (monotonic() - snapshot.created > 1.5 or (old.hwnd, old.pid, old.title) !=
                 (snapshot.hwnd, snapshot.pid, snapshot.title)
                 or before != after or not request.autonomous):

@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from nowtime.adapters.apps.blender import handler, modeling, nowtime_blender as addon
 from nowtime.application.actions.execution import ExecutionContext
 from nowtime.application.conversation import turns
+from nowtime.application.modes.native_tools import Gate
 from nowtime.application.ports.actions import ActionRequest
 from nowtime.application.ports.registry import resolve
 from nowtime.core.observation import Activity, DesktopError
@@ -56,6 +57,39 @@ class ModelingTests(TestCase):
             turns.proposal(f.snapshot, dict(first.action), autonomous=True)
         with self.assertRaises(DesktopError):
             self.router.bind(ActionRequest(first, True), replace(f.snapshot, activity=Activity(False)))
+
+    def test_native_uses_only_final_user_parameters(self):
+        """模型只能选择原话要求的物体；不能换成点击、注入参数或第二次创建。"""
+        session = Mock(routines=(), after=0)
+        session.closed.is_set.return_value = False
+        session.options.operate = session.options.autonomous = True
+        session.feed.latest.return_value = scene()
+        gate = Gate(session)
+        gate.arm("建一个圆柱体，半径3")
+        for action in (dict(type="click", id=1), dict(type=modeling.CYLINDER, radius=7),
+                       dict(type=modeling.CUBE)):
+            with self.assertRaises(DesktopError):
+                gate.propose(dict(ticket=gate.observe()["ticket"], **action))
+        plan = gate.propose(dict(ticket=gate.observe()["ticket"], type=modeling.CYLINDER))
+        self.assertEqual(plan.action["radius"], 3)
+        self.assertTrue(plan.direct)
+        gate.executed(plan.summary)
+        session.feed.latest.return_value = scene()
+        with self.assertRaises(DesktopError):
+            gate.propose(dict(ticket=gate.observe()["ticket"], type=modeling.CYLINDER))
+        gate.arm()
+        with self.assertRaises(DesktopError):
+            gate.propose(dict(ticket=gate.observe()["ticket"], type=modeling.CYLINDER))
+
+    def test_occupation_precedes_lost_capability(self):
+        """用户进入编辑模式导致授权命令消失时，先报告接管。"""
+        from nowtime.core.observation import Takeover
+
+        first = scene()
+        item = self.router.resolve_local(first, "建圆柱体")
+        fresh = replace(first.snapshot, capabilities=(), activity=Activity(True, ((first.snapshot.hwnd, "前台"),)))
+        with self.assertRaises(Takeover):
+            self.router.bind(ActionRequest(item, True), fresh)
 
     def test_closed_mesh(self):
         """每条边被相向使用两次，三个物体的网格都闭合。"""

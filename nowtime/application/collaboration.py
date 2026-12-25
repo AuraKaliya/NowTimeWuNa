@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, replace
 from threading import Lock
 from time import monotonic
@@ -94,7 +95,7 @@ class Collaboration:
             self._checks = 0
             self._message = ""
             if text is None or text.strip().rstrip("。！!") in ("交还操作", "交还控制", "重新授权", "交还给乌娜") or (
-                    text.strip().startswith("重选") and len(self._yielded) == 1):
+                    re.fullmatch(r"重选第[一二三四五六七八九十0-9]+项[。！!]?", text.strip()) and len(self._yielded) == 1):
                 self._retired.clear()
                 self._yielded.clear()
 

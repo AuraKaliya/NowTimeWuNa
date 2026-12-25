@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import win32gui as gui
 
 from nowtime.adapters.windows import foreground as d
-from nowtime.core.observation import Activity, Group, Screen
+from nowtime.core.observation import Activity, Group, Screen, Takeover
 
 
 class _Gui(c.Structure):
@@ -104,26 +104,27 @@ def activity(snapshot, previous=None):
 
 
 def require_background(root):
+    """接管发生在资源线程也要按冲突处理，防止下一轮静默重试。"""
     state = current()
     if not state.known:
-        raise d.DesktopError("输入焦点尚未稳定，已暂停本步。")
+        raise Takeover("输入焦点尚未稳定，已暂停本步。")
     if not state.foreground or any(
         handle and d.within(root, handle)
         for handle, _ in state.owners()
     ):
-        raise d.DesktopError("请先切到其他窗口，再继续后台操作。")
+        raise Takeover("请先切到其他窗口，再继续后台操作。")
 
 
 def verify(before, after, root):
     """仅检查目标引起的路由变化，不抢回其它窗口的输入。"""
     if not before.known or not after.known:
-        raise d.DesktopError("暂时无法核实输入焦点，请检查本步结果。")
+        raise Takeover("暂时无法核实输入焦点，请检查本步结果。")
     if before.foreground != after.foreground and after.foreground == root:
-        raise d.DesktopError("目标应用自行切到前台，已暂停，请检查结果。")
+        raise Takeover("目标应用自行切到前台，已暂停，请检查结果。")
     if before.keyboard != after.keyboard and after.keyboard and d.within(root, after.keyboard):
-        raise d.DesktopError("目标应用切换了键盘焦点，已暂停，请检查结果。")
+        raise Takeover("目标应用切换了键盘焦点，已暂停，请检查结果。")
     if before.capture != after.capture and after.capture and d.within(root, after.capture):
-        raise d.DesktopError("目标应用捕获了鼠标，已暂停，请检查结果。")
+        raise Takeover("目标应用捕获了鼠标，已暂停，请检查结果。")
     for (old, _), (new, label) in zip(before.owners()[3:], after.owners()[3:]):
         if old != new and new and d.within(root, new):
-            raise d.DesktopError(f"目标应用改变了{label}归属，已暂停，请检查结果。")
+            raise Takeover(f"目标应用改变了{label}归属，已暂停，请检查结果。")

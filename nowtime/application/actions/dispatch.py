@@ -140,17 +140,28 @@ def execute(c, automatic):
         session.candidate = None
         facts.preparing(item)
 
+    def revalidate():
+        """资源线程即将提交时再核对同一授权、目标及用户接管。不得改选处理器。"""
+        frame = session.feed.latest(max_age=1.5)
+        if (not frame or not frame.snapshot or not session.owns(frame.snapshot)
+                or frame.snapshot.created < item.snapshot.created):
+            raise DesktopError("共享已结束或缺少可核对的新画面。")
+        facts.guard(item)
+        handler.bind(request, frame.snapshot)
+        if task:
+            task.validate(session, item)
+
     def confirmed(stop, post):
         """仅执行已批准的实例，先等嵌套执行实际退出再交付结果。"""
         context = ExecutionContext(item.action_id, stop, post, collaboration=facts,
-                                   validate=(lambda: task.validate(session, item)) if task else None)
+                                   validate=revalidate if facts else None)
         try:
             if not virtual and stop.wait(0.10):
                 raise DesktopError("本步已取消。")
             if virtual and not item.object_action:
                 with virtual_pointer.tracking(item, post) as mouse:
                     if item.action["type"] == "click":
-                        mouse.at(0, True)
+                        context.on_commit = lambda: mouse.at(0, True)
                     result = handler.execute(request, context)
                     mouse.at(1, False)
             else:
@@ -159,6 +170,8 @@ def execute(c, automatic):
                 stop.wait(0.18)
         except Exception as exc:
             result = context.failed(exc)
+            if facts and isinstance(exc, Takeover):
+                facts.yield_window(item, exc.windows)
         finally:
             context.drain()
             if facts:

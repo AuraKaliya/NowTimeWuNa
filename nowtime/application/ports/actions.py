@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Protocol
 
 from nowtime.core.actions import Plan
+from nowtime.core.guidance import Knowledge
 from nowtime.core.observation import Capability, Snapshot
 
 
@@ -59,6 +60,8 @@ class ObjectPlugin(Protocol):
 
     name: str
     commands: dict[str, str]
+    knowledge: Knowledge
+    reusable: tuple[str, ...]
 
     # 只读检查这个窗口是否已启用协作。
     def inspect(self, snapshot: Snapshot) -> Capability | None: ...
@@ -68,3 +71,13 @@ class ObjectPlugin(Protocol):
 
     # 在本机再次验证软件对象及版本，退出前回读结果。
     def apply(self, snapshot: Snapshot, capability: Capability, command: str, context) -> ActionResult: ...
+
+
+class LocalObjectPlugin(ObjectPlugin, Protocol):
+    """可选的本机参数扩展。只有用户原话或显式选择的常用流程可构造参数。"""
+
+    local_commands: tuple[str, ...]
+
+    def parse_local(self, snap: Snapshot, text: str) -> dict | None: ...
+    def describe_local(self, action) -> str: ...
+    def apply_local(self, snapshot: Snapshot, capability: Capability, action, context) -> ActionResult: ...

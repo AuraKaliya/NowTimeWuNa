@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from nowtime.adapters.windows import controls as uia
+from nowtime.core.observation import Takeover
 import ctypes
 import hashlib
 import os
@@ -352,7 +353,10 @@ def execute(plan, stop, *, with_evidence=False):
                     entry.check(api, stop)
                 if snap.activity:
                     for entry in entries:
-                        input_focus.require_background(d.foreground_root(entry.snap.hwnd))
+                        try:
+                            input_focus.require_background(d.foreground_root(entry.snap.hwnd))
+                        except Takeover as exc:
+                            raise Takeover(str(exc), windows=((entry.snap.hwnd, entry.snap.pid),)) from exc
 
             source = entries[0]
             if action["type"] == "open":

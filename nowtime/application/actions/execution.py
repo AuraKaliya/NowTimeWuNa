@@ -47,6 +47,7 @@ class ExecutionContext:
         self.action_id, self.stop, self.post = action_id, stop, post
         self.collaboration = collaboration
         self._validate = validate
+        self.on_commit = None
         self._lock = Lock()
         self.submission = "未发出"
         self._children = []
@@ -61,6 +62,8 @@ class ExecutionContext:
             self.submission = "可能已发出"
             if self.collaboration:
                 self.collaboration.submitted(self.action_id)
+            if self.on_commit:
+                self.on_commit()
 
     def is_set(self):
         """供原有输入路径即时读取停止信号。"""
