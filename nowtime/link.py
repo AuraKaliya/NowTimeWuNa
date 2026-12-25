@@ -1,0 +1,273 @@
+"""Bridge the screen sampler, the foreground conversation and cancellable notices."""
+
+from __future__ import annotations
+
+from time import monotonic
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+from . import deep_model, turns
+from .deep_link import DeepRoom
+from .dialogs import DeepPicker, LivePicker
+from .realtime import Session
+
+
+class LiveLink(QObject):
+    update_ready = Signal(object, str, object)
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.current = None
+        self.update_ready.connect(self.deliver)
+        self.timer = QTimer(self)
+        self.timer.setInterval(160)
+        self.timer.timeout.connect(self.tick)
+
+    def choose(self):
+        c = self.owner
+        c.panel.live.setChecked(bool(self.current))
+        if c.modal or c.working:
+            return
+        if self.current:
+            c.disarm()
+            return
+        c.open()
+        # No microphone or screen feed whilst the consent dialog is open.
+        had_mic = c.panel.mic.isChecked()
+        c.silence()
+        c.modal = dlg = LivePicker(c.panel, c.cfg)
+        dlg.voice.setChecked(had_mic)
+        accepted = dlg.exec()
+        c.modal = None
+        if accepted and not c.closing:
+            self.begin(dlg.result_options)
+        elif had_mic and not c.closing:
+            c.panel.mic.setChecked(True)
+        dlg.deleteLater()
+
+    def choose_deep(self):
+        c = self.owner
+        c.panel.deep.setChecked(bool(c.deep))
+        if c.modal or c.working or c.closing:
+            return
+        if self.current:
+            c.disarm()
+            return
+        c.open()
+        c.silence()
+        c.modal = dlg = DeepPicker(c.panel, c.cfg)
+        accepted = dlg.exec()
+        c.modal = None
+        if accepted and not c.closing:
+            self.begin(dlg.result_options)
+        dlg.deleteLater()
+
+    def begin(self, options):
+        c = self.owner
+        c.silence()
+        c.panel.reset()
+        c.history.clear()
+        w = c.panel
+        s = self.current = Session(options, self.update_ready.emit)
+        w.set_live(True)
+        c.dock()
+        w.scope_title.setText("正在连接…")
+        w.scope_text.setText("Esc 停止共享")
+        if options.source is None and options.text_reply:
+            tip = "麦克风在本机转写，不读取屏幕。可直接说话或打字，按 Esc 结束。"
+        elif options.source is None:
+            tip = "仅语音模式。麦克风在本机转写，可以直接插话。按 Esc 结束。"
+        elif options.operate:
+            tip = "已开启连续导航。" if options.auto else "每步操作都会先征求确认。"
+            tip += "说“停一下”或直接提出修改。"
+            if options.autonomous:
+                tip = "已开启自主操作。后台直接执行，每轮最多 12 步。说“停一下”或按 Esc 可停止。"
+        else:
+            tip = "正在持续观察，可随时提问。当前只读，不会操作鼠标或键盘。"
+        w.add(tip, "hint")
+        if options.alerts:
+            w.add("变化提醒已开启" + (" · " + options.topic if options.topic else "。"), "hint")
+        try:
+            s.start()
+            self.owner.panel.end_live.setToolTip("关闭实时观察和麦克风 (Esc)")
+        except Exception:
+            self.fail("无法开始观察，请重新选择共享范围。")
+            return
+        self.timer.start()
+        if options.deep:
+            try:
+                c.deep = DeepRoom(c, s)
+                c.deep.begin()
+            except Exception:
+                self.fail("双工语音初始化失败，请检查本地语音组件。")
+                return
+        elif options.native:
+            w.live.setChecked(False)
+            w.native.setChecked(True)
+            try:
+                c.native.begin(s)
+            except Exception:
+                self.fail("原生音视频初始化失败。")
+                return
+        elif options.mic:
+            w.mic.setChecked(True)
+        c.refresh()
+        w.entry.setFocus()
+
+    def end(self):
+        s = self.current
+        if s:
+            self.current = None
+            self.timer.stop()
+            if self.owner.deep:
+                room, self.owner.deep = self.owner.deep, None
+                room.close()
+                self.owner.launch(room.join)
+            self.owner.native.end()
+            self.owner.panel.native.setChecked(False)
+            s.close()
+            self.owner.panel.set_live(False)
+            self.owner.dock()
+            if s.feed:
+                self.owner.launch(lambda: s.feed.wait_closed(1.5))
+
+    def fail(self, message):
+        self.owner.silence()
+        self.owner.panel.add(message + " 已停止共享。", "alert")
+
+    def tick(self):
+        s = self.current
+        c = self.owner
+        if s is None or c.closing:
+            return
+        now = monotonic()
+        frame = s.sample(now) if s.feed else None
+        if s.closed.is_set() or (s.stale and not s.source.monitor):
+            self.fail("采样中断，未使用旧画面。")
+            return
+        if s.stale:
+            if c.deep:
+                c.deep.tick(now, None)
+            c.panel.wait_for_frame()
+            return
+        mode = s.options.mode
+        if frame and not s.options.native:
+            if not s.source.vision:
+                mode += " · 文字"
+            c.panel.show_frame(frame, mode, s.sent, s.alerts)
+        if s.deferred is not None and s.feed.latest(max_age=1.5):
+            token, proposal, automatic = s.deferred
+            if token != c.generation or c.pending is not proposal or c.stop.is_set():
+                s.deferred = None
+            elif not c.near and not c.modal:
+                s.deferred = None
+                c.execute(automatic=automatic)
+        if s.options.native:
+            c.native.tick(frame, mode, now)
+            return
+        if c.deep:
+            c.deep.tick(now, frame)
+            if not s.feed:
+                return
+        if c.pending and now - c.pending.snapshot.created > 60:
+            c.hold()
+            c.panel.add("上一步已超时，请重新说出要求。", "hint")
+            return
+        if (
+            c.busy
+            or c.narrating
+            or c.near
+            or c.modal
+            or c.pending
+            or (c.deep and (c.deep.floor.waiting or c.deep.preview or c.deep.prefix))
+            or (c.deep and c.deep.analysis and c.deep.analysis.active)
+            or now < c.not_before
+            or c.panel.entry.toPlainText().strip()
+        ):
+            return
+        packet = s.notice(now)
+        if not packet:
+            return
+        cancel, frame, previous = packet
+        provider = (
+            s.options.provider
+            if s.options.text_reply
+            else (deep_model.FLASH if c.deep else c.cfg.provider)
+        )
+        if provider is None:
+            s.stop_notice()
+            return
+        # Do not provide full chat history or send prior tool results on passive requests.
+        notes = [{"role": "assistant", "content": s.last_note}] if s.last_note else []
+        c.refresh()
+
+        def analyze():
+            def post(kind, value):
+                if not cancel.is_set() and not s.closed.is_set():
+                    self.update_ready.emit(s, "alert", (cancel, value))
+
+            try:
+                turns.live(provider, frame, previous, s.options.topic, notes, [], "alert", cancel, post)
+            except Exception:
+                if not cancel.is_set() and not s.closed.is_set():
+                    self.update_ready.emit(s, "alert_error", cancel)
+
+        c.launch(analyze)
+
+    def deliver(self, s, kind, value):
+        c = self.owner
+        if s is not self.current or c.closing:
+            return
+        if kind == "error":
+            self.fail(value)
+            return
+        if kind == "alert_error":
+            if s.notice_stop is value:
+                s.stop_notice()
+                s.alerts = False
+                c.panel.add("变化分析失败，已暂停自动提醒。仍可主动提问。", "alert")
+                c.refresh()
+            return
+        token, text = value
+        if s.notice_stop is not token or token.is_set():
+            return
+        s.acknowledge(token)
+        if text and text != s.last_note and not (c.busy or c.near or c.narrating):
+            s.last_note = text
+            c.panel.add("观察到  " + text, "hint")
+            s.remember("assistant", text)
+            if c.cfg.read_aloud:
+                if c.deep:
+                    c.deep.alert(text)
+                else:
+                    c.voice.say(turns.speakable(text))
+        c.refresh()
+
+    def request(self):
+        c = self.owner
+        if c.deep:
+            c.deep.request()
+            return
+        s = self.current
+        provider = c.cfg.provider
+        mode = "act" if s.options.operate else "chat"
+        goal, steps, dialogue = c.question, c.steps.copy(), s.dialogue.copy()
+        since = s.after
+        fence = c.action_fence
+
+        def ask(stop, post):
+            packet = s.frame_for_turn(stop, since, fence)
+            if packet is not None and not (stop.is_set() or s.closed.is_set()):
+                frame, history = packet
+                if frame.autonomous and not steps:
+                    from .file_tasks import direct_plan
+
+                    plan = direct_plan(frame, goal)
+                    if plan:
+                        post("proposal", plan)
+                        return
+                post("status", "正在看…" if mode == "chat" else "正在分析窗口…")
+                turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post)
+
+        c.work(ask)

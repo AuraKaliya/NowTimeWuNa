@@ -1,0 +1,5 @@
+sherpa-onnx==2.0.4
+sounddevice==0.5.5
+pywebrtc-audio==0.2.0
+duplexturn==2.3.0
+onnxruntime==1.32.0

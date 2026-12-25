@@ -1,0 +1,12 @@
+/build/
+/data/
+/models/
+/dist/
+/本地开发记录/
+/本地发布测试/
+__pycache__/
+*.py[cod]
+*.log
+*.env
+.pytest_cache/
+.ruff_cache/

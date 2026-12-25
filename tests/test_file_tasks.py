@@ -1,0 +1,264 @@
+"""在内存视图与专用临时目录内验证文件定位、实际移动和取消。"""
+
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from threading import Event
+from time import monotonic
+from unittest.mock import Mock, patch
+
+from nowtime import desktop as d
+from nowtime import (
+    deep_model,
+    explorer_controls,
+    explorer_files,
+    file_tasks,
+    native_tools,
+    turns,
+    watch,
+    workspace,
+)
+
+
+def frame():
+    """模拟具有一个选中项的文件视图。"""
+    nodes = (
+        d.Control(50007, "项目", "样本.txt", (20, 10, 100, 30), (1,), True, False, selected=True),
+        d.Control(50007, "项目", "示例", (20, 60, 100, 80), (2,), True, False, selected=False),
+    )
+    s = d.Snapshot(1, "测试目录", 17, (0, 0, 200, 100), nodes, "image", monotonic())
+    return watch.Frame(1, s.created, True, None, s.text, s, s.rect, autonomous=True)
+
+
+class FilePlanTests(unittest.TestCase):
+    """验证本地意图与模型使用的同一份控件契约。"""
+
+    def setUp(self):
+        """只把本测试的合成窗口标记为资源管理器。"""
+        self.frame = frame()
+        self.s = self.frame.snapshot
+        self.enterContext(patch.object(explorer_controls, "explorer", return_value=True))
+
+    def test_local(self):
+        """普通指令只请求移动，明确演示时才选择拖放。"""
+        for text in ("拖到 示例的文件夹里", "把样本.txt移动到示例", "帮我把选中的文件拖入示例文件夹"):
+            plan = file_tasks.direct_plan(self.frame, text)
+            self.assertEqual(plan.action, {"type": "move", "id": 1, "to_id": 2})
+            self.assertTrue(plan.direct)
+            self.assertFalse(plan.demonstrate)
+        self.assertTrue(file_tasks.direct_plan(self.frame, "演示把样本.txt拖入示例").demonstrate)
+        self.assertEqual(file_tasks.direct_plan(self.frame, "点击打开").action, {"type": "open", "id": 1})
+        self.assertEqual(file_tasks.direct_plan(self.frame, "打开示例").action["id"], 2)
+        self.assertEqual(file_tasks.direct_plan(self.frame, "拖到存档里").action["folder"], "存档")
+
+    def test_no_unrequested_move(self):
+        """否定、询问、只读和越界路径不产生自动任务。"""
+        for words in ("不要拖到示例", "拖到示例吗？", "如何打开示例", "拖到示例，然后打开"):
+            self.assertIsNone(file_tasks.direct_plan(self.frame, words))
+        self.assertIsNone(file_tasks.direct_plan(replace(self.frame, autonomous=False), "拖到示例"))
+        for words in ("拖到..", r"拖到..\上层", "拖到D:/示例"):
+            with self.assertRaises(d.DesktopError):
+                file_tasks.direct_plan(self.frame, words)
+        with self.assertRaises(d.DesktopError):
+            turns.proposal(self.s, {"type": "move", "id": 1, "folder": "本地专用"}, autonomous=True)
+
+    def test_ambiguous(self):
+        """多个同名目录或多个选中项目必须先明确目标。"""
+        node = replace(self.s.controls[1], selected=True, runtime_id=(3,))
+        f = replace(self.frame, snapshot=replace(self.s, controls=(*self.s.controls, node)))
+        for words in ("把样本.txt拖到示例", "点击打开"):
+            with self.assertRaisesRegex(d.DesktopError, "多个"):
+                file_tasks.direct_plan(f, words)
+
+    def test_filename_is_not_a_command(self):
+        """文件名中出现动作词仍可在文件任务里定位，普通点击保持原规则。"""
+        file = replace(self.s.controls[0], name="提交记录.txt", blocked=True)
+        snap = replace(self.s, controls=(file, self.s.controls[1]))
+        plan = file_tasks.direct_plan(replace(self.frame, snapshot=snap), "把提交记录.txt移动到示例")
+        self.assertEqual(file_tasks.endpoints(snap, plan.action)[0][1], file)
+        with self.assertRaises(d.DesktopError):
+            d.describe(snap, {"type": "click", "id": 1})
+
+    def test_rebind(self):
+        """控件顺序变化时根据身份重定位，选中对象改变即失效。"""
+        plan = file_tasks.direct_plan(self.frame, "拖到示例")
+        other = replace(self.s, controls=self.s.controls[::-1])
+        self.assertEqual(file_tasks.rebind(plan, other).action, {"type": "move", "id": 2, "to_id": 1})
+        changed = replace(self.s.controls[0], selected=False)
+        with self.assertRaises(d.DesktopError):
+            file_tasks.rebind(plan, replace(self.s, controls=(changed, self.s.controls[1])))
+
+    def test_group(self):
+        """跨窗口移动依据两个窗口各自的项目身份，保留全局编号。"""
+        left = replace(self.s, controls=self.s.controls[:1], image=None)
+        right = replace(self.s, hwnd=2, controls=self.s.controls[1:], image=None)
+        source = watch.Source(1, left.title, left.pid, False, peers=(watch.Source(2, right.title, right.pid, False),))
+        group = workspace.combine(source, [left, right], monotonic())
+        plan = file_tasks.direct_plan(replace(self.frame, snapshot=group), "拖到示例")
+        ends = file_tasks.endpoints(group, plan.action)
+        self.assertEqual([win.hwnd for win, _ in ends], [1, 2])
+
+    def test_drag_and_tools(self):
+        """视觉工具与纯文字工具都能提议准确的文件操作。"""
+        action = dict(type="drag", x=200, y=200, to_x=200, to_y=700)
+        plan = turns.proposal(self.s, action, autonomous=True)
+        self.assertTrue(plan.demonstrate)
+        self.assertEqual(plan.action["type"], "move")
+        self.assertIn("to_id", deep_model._tool(False, True)["function"]["parameters"]["properties"])
+        self.assertNotIn("to_id", native_tools.tools(True)[1]["parameters"]["properties"])
+        with self.assertRaises(d.DesktopError):
+            turns.proposal(self.s, plan.action)
+        with self.assertRaisesRegex(d.ActionParameterError, "整数"):
+            turns.proposal(self.s, dict(plan.action, id="1"), autonomous=True)
+
+    def test_correct_before_dispatch(self):
+        """未发出的错误动作可修正一次，排队的只有纠正后的有效提议。"""
+        post = Mock()
+        with patch.object(turns.providers, "stream", side_effect=[
+            ['{"type":"move","id":1,"to_id":88}'],
+            ['{"type":"move","id":1,"to_id":2}'],
+        ]) as stream:
+            turns._proposal(None, [], self.s, [], Event(), post, autonomous=True)
+        self.assertEqual(stream.call_count, 2)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(post.call_args.args[1].action["to_id"], 2)
+
+    def test_repair_has_a_limit(self):
+        """持续错误的字段不能触发循环请求或提交执行。"""
+        post = Mock()
+        with patch.object(turns.providers, "stream", return_value=['{"type":"open","id":9}']) as stream:
+            with self.assertRaises(d.ActionParameterError):
+                turns._proposal(None, [], self.s, [], Event(), post, autonomous=True)
+        self.assertEqual(stream.call_count, 2)
+        post.assert_not_called()
+
+
+class MoveTests(unittest.TestCase):
+    """用真实 Windows 文件接口验证目标和源状态。"""
+
+    def setUp(self):
+        """创建本轮独立的合成文件与目录。"""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = root / "样本.txt"
+        self.path.write_bytes(b"NowTime")
+        self.folder = root / "文件夹"
+        self.folder.mkdir()
+        self.target = self.folder / self.path.name
+        self.stop = Event()
+
+    def test_move(self):
+        """移动恰好一次，结果与源内容相同。"""
+        result = explorer_files.move(self.path, self.folder, self.stop, Mock())
+        self.assertIn("已核对", result)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.target.read_bytes(), b"NowTime")
+
+    def test_cross_volume(self):
+        """在项目构建区与系统临时区位于不同卷时实测跨卷结果核对。"""
+        base = Path(__file__).resolve().parents[1] / "build" / "tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir=base)))
+        if self.path.stat().st_dev == folder.stat().st_dev:
+            self.skipTest("系统临时目录与项目在同一卷")
+        result = explorer_files.move(self.path, folder, self.stop, Mock())
+        self.assertIn("已核对", result)
+        self.assertFalse(self.path.exists())
+        self.assertEqual((folder / self.path.name).read_bytes(), b"NowTime")
+
+    def test_document_open(self):
+        """只测试系统受理和失败回执，禁止实际启动关联应用。"""
+        entry = Mock(path=self.path)
+        with patch.object(os, "startfile") as launch:
+            result = explorer_files._open(entry, self.stop)
+            self.assertIn("已接收", result)
+            launch.assert_called_once()
+            launch.side_effect = OSError()
+            with self.assertRaisesRegex(d.DesktopError, "关联"):
+                explorer_files._open(entry, self.stop)
+
+    def test_unknown_does_not_repeat(self):
+        """底层仅受理但文件仍留在原位时，不能自行重发或返回成功。"""
+        with (
+            patch.object(explorer_files.win32api, "MoveFileEx") as move,
+            patch.object(explorer_files, "monotonic", side_effect=[0, 5]),
+            self.assertRaisesRegex(d.DesktopError, "无法确认"),
+        ):
+            explorer_files.move(self.path, self.folder, self.stop, Mock())
+        move.assert_called_once()
+        self.assertTrue(self.path.exists())
+
+    def test_preexisting_target(self):
+        """同名目标在执行前已存在时，不覆盖也不误判已完成。"""
+        self.target.write_bytes(b"NowTime")
+        with self.assertRaisesRegex(d.DesktopError, "同名"):
+            explorer_files.move(self.path, self.folder, self.stop, Mock())
+        self.assertTrue(self.path.exists())
+
+    def test_drop(self):
+        """真实 Shell 协商、静默交付和普通移动使用相同的完成判据。"""
+        import pythoncom
+
+        pythoncom.CoInitialize()
+        try:
+            result = explorer_files.move(self.path, self.folder, self.stop, Mock(), drop_point=(5, 8))
+        finally:
+            pythoncom.CoUninitialize()
+        self.assertIn("已核对", result)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.target.read_bytes(), b"NowTime")
+
+    def test_drop_cancel_after_negotiation(self):
+        """目标接受拖放后、提交前的取消会保留源文件。"""
+        import pythoncom
+
+        check = Mock(side_effect=[None, d.DesktopError("已取消")])
+        pythoncom.CoInitialize()
+        try:
+            with self.assertRaisesRegex(d.DesktopError, "取消"):
+                explorer_files.move(self.path, self.folder, self.stop, check, drop_point=(5, 8))
+        finally:
+            pythoncom.CoUninitialize()
+        self.assertEqual(check.call_count, 2)
+        self.assertEqual(self.path.read_bytes(), b"NowTime")
+        self.assertFalse(self.target.exists())
+
+    def test_silent_transfer_aborted(self):
+        """只交付同一份拖放数据，遇到系统中止不允许弹窗重试或再次提交。"""
+        import pythoncom
+        from win32com.shell import shellcon
+
+        data, target, operation = Mock(), Mock(), Mock()
+        target.DragEnter.return_value = target.DragOver.return_value = 2
+        operation.GetAnyOperationsAborted.return_value = True
+        with (
+            patch.object(explorer_files, "_object", side_effect=(data, target)),
+            patch.object(pythoncom, "CoCreateInstance", return_value=operation),
+            patch.object(d, "_checkpoint"),
+            self.assertRaisesRegex(d.DesktopError, "没有重复移动"),
+        ):
+            explorer_files.move(self.path, self.folder, self.stop, Mock(), drop_point=(5, 8))
+        target.DragLeave.assert_called_once()
+        target.Drop.assert_not_called()
+        flags = operation.SetOperationFlags.call_args.args[0]
+        self.assertTrue(flags & shellcon.FOF_SILENT)
+        self.assertFalse(flags & shellcon.FOF_NOCONFIRMATION)
+        self.assertIs(operation.MoveItems.call_args.args[0], data)
+        operation.PerformOperations.assert_called_once()
+        self.assertTrue(self.path.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_no_overwrite(self):
+        """核对过程中产生同名目标时保留两份原始数据。"""
+        with self.assertRaisesRegex(d.DesktopError, "同名"):
+            explorer_files.move(self.path, self.folder, self.stop, lambda: self.target.write_bytes(b"old"))
+        self.assertEqual(self.target.read_bytes(), b"old")
+        self.assertTrue(self.path.exists())
+
+    def test_cancel(self):
+        """最后一次身份核对时取消，不交给文件系统。"""
+        with self.assertRaisesRegex(d.DesktopError, "取消"):
+            explorer_files.move(self.path, self.folder, self.stop, self.stop.set)
+        self.assertTrue(self.path.exists())
+        self.assertFalse(self.target.exists())

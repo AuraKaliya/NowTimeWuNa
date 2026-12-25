@@ -1,0 +1,306 @@
+"""资源管理器文件任务。用 Shell 视图定位，用系统返回值和文件身份核对结果。"""
+
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+from time import monotonic
+
+import win32api
+import win32con as wc
+import win32gui as gui
+
+from . import desktop as d
+from . import background, displays, explorer_controls, file_tasks, watch
+
+_CHANGED = "资源管理器的位置、标签或文件已改变，请重新核对。"
+_CONFLICT = "目标中已有同名项目，未覆盖。请指定其他目录或先处理重名。"
+_UNKNOWN = "移动已经提交，暂时无法确认文件落点，请核对两边目录。没有重复移动。"
+_dangerous = ctypes.WinDLL("shlwapi").AssocIsDangerous
+_dangerous.argtypes = [ctypes.c_wchar_p]
+_dangerous.restype = ctypes.c_int
+
+
+@dataclass
+class Entry:
+    """仅在本次操作的 STA 线程内持有 Shell 对象。"""
+
+    window: object
+    browser: object
+    pane: int
+    folder: Path
+    path: Path
+    control: d.Control
+    snap: d.Snapshot
+    identity: os.stat_result
+
+    def check(self, api, stop):
+        """提交前复核标签、工作目录、控件及文件身份。"""
+        d._checkpoint(stop)
+        s = self.snap
+        if (
+            self.browser.QueryActiveShellView().GetWindow() != self.pane
+            or Path(self.window.Document.Folder.Self.Path) != self.folder
+            or d._target(s.hwnd) != (s.pid, s.title)
+            or d._rect(s.hwnd) != s.rect
+            or not os.path.samestat(self.identity, self.path.stat())
+        ):
+            raise d.DesktopError(_CHANGED)
+        root = api.ElementFromHandle(self.pane)
+        if not explorer_controls.safe_view(s, root):
+            raise d.DesktopError(_CHANGED)
+        controlled = background._find(root, api, s, self.control, stop, file_view=True)
+        if self.control.selected is not None:
+            selection = background._pattern(controlled, "SelectionItem")
+            if not selection or bool(selection.CurrentIsSelected) != self.control.selected:
+                raise d.DesktopError("选中项目已改变，已取消本步。")
+        d._checkpoint(stop)
+
+
+def _entry(api, win, control, stop):
+    """由已授权的文件列表反查活动标签，不接受外部路径、窗口句柄或命令。"""
+    import pythoncom
+    from win32com.client import dynamic
+    from win32com.shell import shell
+
+    if not explorer_controls.explorer(win):
+        raise d.DesktopError("请指定资源管理器文件列表中的项目。")
+    owner = d.foreground_root(win.hwnd)
+    windows = dynamic.Dispatch("Shell.Application").Windows()
+    for i in range(windows.Count):
+        d._checkpoint(stop)
+        try:
+            window = windows.Item(i)
+            if not window or int(window.HWND) != owner:
+                continue
+            provider = window._oleobj_.QueryInterface(pythoncom.IID_IServiceProvider)
+            browser = provider.QueryService(shell.SID_STopLevelBrowser, shell.IID_IShellBrowser)
+            pane = browser.QueryActiveShellView().GetWindow()
+            if not d.within(win.hwnd, pane) or not gui.IsWindowVisible(pane):
+                continue
+            root = api.ElementFromHandle(pane)
+            if not explorer_controls.safe_view(win, root):
+                continue
+        except (pythoncom.com_error, AttributeError, gui.error, OSError):
+            continue
+        folder = window.Document.Folder
+        parent = Path(folder.Self.Path)
+        if not parent.is_absolute() or not parent.is_dir():
+            raise d.DesktopError("请打开文件实际所在的目录。")
+        # 文件扩展名隐藏时，显示名必须能唯一映射到实际项目。
+        item = folder.ParseName(control.name)
+        if not item or item.Name != control.name or Path(item.Path).name != control.name:
+            items = folder.Items()
+            candidates = []
+            for j in range(items.Count):
+                d._checkpoint(stop)
+                candidate = items.Item(j)
+                if candidate and candidate.Name == control.name:
+                    candidates.append(candidate)
+                    if len(candidates) > 1:
+                        break
+            if len(candidates) != 1:
+                raise d.DesktopError("无法唯一定位文件，请显示扩展名或指定完整名称。")
+            item = candidates[0]
+        path = Path(item.Path)
+        if not item.IsFileSystem or path.parent != parent or not path.is_absolute():
+            raise d.DesktopError(_CHANGED)
+        entry = Entry(window, browser, pane, parent, path, control, win, path.stat())
+        entry.check(api, stop)
+        return entry
+    raise d.DesktopError("无法核对当前标签，请在资源管理器文件列表中指定项目。")
+
+
+def _digest(path, stop):
+    """仅在跨卷复制时核对内容，读取过程中响应用户打断。"""
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            d._checkpoint(stop)
+            result.update(chunk)
+    return result.digest()
+
+
+def _object(path, iid):
+    """从本机已核实的项目取得 Shell 数据对象或拖放目标。"""
+    from win32com.shell import shell
+
+    pidl = shell.SHParseDisplayName(str(path), 0)[0]
+    parent = shell.SHGetDesktopFolder().BindToObject(pidl[:-1], None, shell.IID_IShellFolder)
+    return parent.GetUIObjectOf(0, [pidl[-1:]], iid, 0)[1]
+
+
+def _notify_directories(*folders):
+    """移动已经核实后通知 Shell 更新视图。通知失败不能触发第二次移动。"""
+    from win32com.shell import shell, shellcon
+
+    for folder in folders:
+        try:
+            shell.SHChangeNotify(
+                shellcon.SHCNE_UPDATEDIR, shellcon.SHCNF_PATHW | shellcon.SHCNF_FLUSHNOWAIT,
+                str(folder), None,
+            )
+        except (OSError, gui.error, TypeError):
+            continue
+
+
+def _drop(source, folder, point, stop, check):
+    """通过文件夹拖放接口协商移动，将同一数据对象交给静默文件操作。"""
+    import pythoncom
+    from win32com.shell import shell, shellcon
+
+    from .virtual_pointer import progress
+
+    data = _object(source, pythoncom.IID_IDataObject)
+    target = _object(folder, pythoncom.IID_IDropTarget)
+    keys, move = wc.MK_LBUTTON | wc.MK_SHIFT, 2
+    # 明确演示时逐步展示虚拟指针轨迹，不占用系统鼠标。
+    for step in range(21):
+        progress(step / 20, True)
+        d._checkpoint(stop, 0.025)
+    effect = target.DragEnter(data, keys, point, move)
+    try:
+        if not effect & move or not target.DragOver(keys, point, move) & move:
+            raise d.DesktopError("此文件夹未接受移动拖放，未发出放下操作。")
+    finally:
+        # 文件夹默认的 Drop 会激活进度窗口。先释放悬停反馈，避免两个接口重复提交。
+        target.DragLeave()
+
+    operation = pythoncom.CoCreateInstance(
+        shell.CLSID_FileOperation, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IFileOperation
+    )
+    operation.SetOperationFlags(
+        shellcon.FOF_SILENT | shellcon.FOF_NOERRORUI | shellcon.FOFX_EARLYFAILURE
+        | shellcon.FOF_NO_CONNECTED_ELEMENTS
+    )
+    destination = shell.SHCreateItemFromParsingName(str(folder), None, shell.IID_IShellItem)
+    operation.MoveItems(data, destination)
+    check()
+    d._checkpoint(stop)
+    progress(1, False)
+    try:
+        operation.PerformOperations()
+        if operation.GetAnyOperationsAborted():
+            raise d.DesktopError(_UNKNOWN)
+    except pythoncom.com_error as exc:
+        raise d.DesktopError(_UNKNOWN) from exc
+
+
+def move(source, folder, stop, check, *, drop_point=None):
+    """无覆盖移动单个项目，分别核实原位置、目标身份或跨卷内容。"""
+    d._checkpoint(stop)
+    if not folder.is_dir():
+        raise d.DesktopError("没有找到指定的目标文件夹，请核对目录名称或让它出现在共享视图中。")
+    source_info, folder_info = source.stat(), folder.stat()
+    target = folder / source.name
+    if source.parent.samefile(folder):
+        raise d.DesktopError("该项目已经在目标文件夹中。")
+    if source.is_dir() and folder.resolve().is_relative_to(source.resolve()):
+        raise d.DesktopError("不能把文件夹移入它自己或它的子目录。")
+    if os.path.lexists(target):
+        raise d.DesktopError(_CONFLICT)
+    cross = source_info.st_dev != folder_info.st_dev
+    if cross and not stat.S_ISREG(source_info.st_mode):
+        raise d.DesktopError("跨卷文件夹需要逐项核对，尚未移动。")
+    digest = _digest(source, stop) if cross else None
+
+    def ready():
+        """提交前最后一次确认源、目标目录和同名冲突。"""
+        check()
+        if not os.path.samestat(folder_info, folder.stat()) or not os.path.samestat(source_info, source.stat()):
+            raise d.DesktopError(_CHANGED)
+        if os.path.lexists(target):
+            raise d.DesktopError(_CONFLICT)
+        d._checkpoint(stop)
+
+    ready()
+    try:
+        if drop_point is not None:
+            _drop(source, folder, drop_point, stop, ready)
+        else:
+            # 不使用 REPLACE_EXISTING。跨卷由 Windows 完成复制与源项移除。
+            win32api.MoveFileEx(str(source), str(target), 0x02 | 0x08)
+    except (OSError, gui.error) as exc:
+        if getattr(exc, "winerror", None) in (80, 183):
+            raise d.DesktopError(_CONFLICT) from exc
+        if getattr(exc, "winerror", None) in (5, 32, 33):
+            raise d.DesktopError("文件正被占用或目录拒绝访问，请检查文件和权限。") from exc
+        raise d.DesktopError(_UNKNOWN) from exc
+
+    deadline = monotonic() + 3
+    while monotonic() < deadline:
+        if not os.path.lexists(source) and target.exists():
+            if not os.path.samestat(folder_info, folder.stat()):
+                break
+            if (not cross and os.path.samestat(source_info, target.stat())) or (
+                cross and target.stat().st_size == source_info.st_size and _digest(target, stop) == digest
+            ):
+                _notify_directories(source.parent, folder)
+                return "已核对，项目已移入目标文件夹，原位置已移出。"
+            break
+        d._checkpoint(stop, 0.08)
+    raise d.DesktopError(_UNKNOWN)
+
+
+def _open(entry, stop):
+    """目录在原标签导航并回读，文档交给系统关联应用并明确受理状态。"""
+    path = entry.path
+    d._checkpoint(stop)
+    if path.is_dir():
+        entry.window.Navigate2(str(path))
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            d._checkpoint(stop, 0.08)
+            try:
+                if Path(entry.window.Document.Folder.Self.Path) == path and not entry.window.Busy:
+                    return "已核对，资源管理器已打开指定文件夹。"
+            except (AttributeError, OSError):
+                continue
+        raise d.DesktopError("已请求打开目录，尚未核实当前视图。没有重复打开。")
+    if _dangerous(path.suffix):
+        raise d.DesktopError("Windows 将此类型标为潜在危险项目，请在资源管理器中确认打开。")
+    try:
+        os.startfile(str(path), "open", show_cmd=wc.SW_SHOWNOACTIVATE)
+    except OSError as exc:
+        raise d.DesktopError("系统未能打开该文档，请检查文件关联和访问权限。") from exc
+    return "系统已接收打开文档的请求，尚未核实应用中的内容。"
+
+
+def execute(plan, stop):
+    """在一个 STA 工作线程内完成绑定、操作和结果核对，不传递 COM 对象给界面。"""
+    snap, action = plan.snapshot, plan.action
+    d.describe(snap, action)
+    pairs = file_tasks.endpoints(snap, action)
+    if "folder" in action and not plan.direct:
+        raise d.DesktopError("请使用当前画面中的目标文件夹编号。")
+    if not d._actions.acquire(blocking=False):
+        raise d.DesktopError("上一动作尚未结束。")
+    try:
+        with explorer_controls.apartment(pairs[0][0]), d._session() as api:
+            entries = [_entry(api, win, control, stop) for win, control in pairs]
+
+            def check():
+                """两个窗口各自复查授权与实际控件，防止目标窗口中途变化。"""
+                for entry in entries:
+                    if isinstance(snap, displays.Screen):
+                        if (
+                            watch._monitor(snap.monitor)[0] != snap.rect
+                            or watch._protected(api, entry.snap.hwnd)
+                            or not d.within(entry.snap.hwnd, gui.WindowFromPoint(entry.control.center))
+                        ):
+                            raise d.DesktopError("文件项目被遮挡或显示器已改变。")
+                    entry.check(api, stop)
+
+            source = entries[0]
+            if action["type"] == "open":
+                check()
+                return _open(source, stop)
+            folder = entries[1].path if len(entries) == 2 else source.folder / action["folder"]
+            point = entries[1].control.center if plan.demonstrate else None
+            return move(source.path, folder, stop, check, drop_point=point)
+    finally:
+        d._actions.release()
