@@ -51,8 +51,8 @@ class Objects:
         return isinstance(name, str) and name.startswith("app_")
 
     def _find(self, snap, action):
-        """插件只能使用本机已证明存在的对象，禁止模型传窗口、代码或参数。"""
-        if (not snap or isinstance(snap, (Screen, Group)) or set(action) != {"type"}
+        """固定命令不接受额外字段。用户直接给出的参数由对应插件二次校验。"""
+        if (not snap or isinstance(snap, (Screen, Group))
                 or not self.recognizes(action) or monotonic() - snap.created > 120):
             raise DesktopError("专用操作需要当前单窗观察及完整的固定命令。")
         key = action["type"]
@@ -60,11 +60,17 @@ class Objects:
         caps = [cap for cap in snap.capabilities if key in cap.commands]
         if not plugin or len(caps) != 1 or caps[0].provider != plugin.name:
             raise DesktopError("此窗口没有启用该专业能力，请核对软件内的协作设置。")
+        if key in getattr(plugin, "local_commands", ()):
+            plugin.describe_local(action)
+        elif set(action) != {"type"}:
+            raise DesktopError("专业操作只接受当前固定命令。")
         return plugin, caps[0]
 
     def describe(self, snap, action):
         """仅从插件静态目录取得可读说明。"""
         plugin, _ = self._find(snap, action)
+        if action["type"] in getattr(plugin, "local_commands", ()):
+            return plugin.describe_local(action)
         return plugin.commands[action["type"]]
 
     def parse(self, frame, text):
@@ -72,6 +78,10 @@ class Objects:
         if not frame or not frame.autonomous:
             return None
         for plugin in self.plugins:
+            local = getattr(plugin, "parse_local", None)
+            if local and (action := local(frame.snapshot, text)):
+                return Plan(frame.snapshot, action, self.describe(frame.snapshot, action),
+                            direct=True, object_action=True)
             if key := plugin.command(text):
                 action = {"type": key}
                 summary = self.describe(frame.snapshot, action)
@@ -100,4 +110,8 @@ class Objects:
         plugin, cap = self._find(plan.snapshot, plan.action)
         if not request.autonomous or context.is_set():
             raise DesktopError("专用操作已停止。")
+        if plan.action["type"] in getattr(plugin, "local_commands", ()):
+            if not plan.direct:
+                raise DesktopError("该操作需要用户明确给出参数。")
+            return plugin.apply_local(plan.snapshot, cap, plan.action, context)
         return plugin.apply(plan.snapshot, cap, plan.action["type"], context)

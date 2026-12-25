@@ -10,6 +10,7 @@ import pywintypes
 
 from nowtime.adapters.apps.blender.nowtime_blender import Channel
 from nowtime.adapters.apps.blender.knowledge import PACK
+from nowtime.adapters.apps.blender import modeling
 from nowtime.adapters.windows import foreground, input_focus, window_tree
 from nowtime.core.observation import Capability, DesktopError
 
@@ -64,9 +65,22 @@ def _decode(data):
     version = data.get("version", [0, 0])
     if not isinstance(version, list) or len(version) != 2 or any(type(i) is not int or not 0 <= i <= 99 for i in version):
         raise DesktopError(_CHANGED)
+    scale = None
+    if data.get("modeling") is True:
+        scale = data.get("scale")
+        if (version[0] != 5 or data["writable"] or data.get("render") is not None
+                or type(data.get("ready")) is not bool or (scale is not None and
+                (type(scale) not in (float, int) or not 1e-9 <= scale <= 1e9))):
+            raise DesktopError(_CHANGED)
+        if data["ready"] and data["mode"] in ("OBJECT", "NONE"):
+            writes = tuple(modeling.NAMES)
+            commands += writes
+            state += "。已允许在 3D 游标处新增基础物体"
+        else:
+            state += "。当前模式或在途操作不允许新增物体"
     return Capability("Blender", data["identity"], data["revision"],
                       f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes,
-                      version=tuple(version))
+                      version=tuple(version), unit_scale=scale)
 
 
 def _verify(snap):
@@ -82,14 +96,30 @@ class Blender:
 
     name = "Blender"
     knowledge = PACK
-    commands = {READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
+    local_commands = tuple(modeling.NAMES)
+    commands = {**{key: "创建" + name for key, name in modeling.NAMES.items()}, READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
                 ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
+
+    def parse_local(self, snap, text):
+        """只有选中 Blender 单窗或已取得专业能力时才匹配建模指令。"""
+        cap = next((c for c in snap.capabilities if c.provider == self.name), None)
+        if not cap and "blender" not in snap.title.casefold():
+            return None
+        return modeling.parse(text, cap)
+
+    def describe_local(self, action):
+        """在预告中明确物体、尺寸和位置。"""
+        return "在 3D 游标处创建" + modeling.label(action)
+
+    def apply_local(self, snapshot, capability, action, context):
+        """执行已由用户直接指定的有界几何操作。"""
+        return self._dispatch(snapshot, capability, action["type"], context, modeling.spec(action))
 
     def command(self, text):
         """只解析独立的、肯定式的完整指令。"""
         clean = re.sub(r" +", "", text.strip().rstrip("。！!")).casefold()
         return next((key for key, label in self.commands.items()
-                     if clean == label.replace(" ", "").casefold()), None)
+                     if key not in self.local_commands and clean == label.replace(" ", "").casefold()), None)
 
     def inspect(self, snapshot):
         """未开启插件的普通应用没有对应共享区，不尝试激活目标程序。"""
@@ -103,6 +133,12 @@ class Blender:
             return None
 
     def apply(self, snapshot, capability, command, context):
+        """固定命令不能代替本机解析的用户建模参数。"""
+        if command in self.local_commands:
+            raise DesktopError("请直接说出建模要求。")
+        return self._dispatch(snapshot, capability, command, context)
+
+    def _dispatch(self, snapshot, capability, command, context, mesh=None):
         """写入时限定同一版本和物理视口，不激活应用，不接管系统键鼠。"""
         try:
             _verify(snapshot)
@@ -119,17 +155,21 @@ class Blender:
                     input_focus.require_background(snapshot.hwnd)
                     before = input_focus.current()
                     until = perf_counter() + 0.8
-                    data["request"] = dict(id=context.action_id, identity=capability.identity, stats=command == ON,
+                    data["request"] = dict(id=context.action_id, identity=capability.identity,
                                            revision=capability.revision, until=until)
+                    if mesh is not None:
+                        data["request"]["mesh"] = mesh
+                    else:
+                        data["request"]["stats"] = command == ON
                     context.before_write()
                     channel.write(data)
-                result = self._wait(channel, capability, context, until, command == ON)
+                result = self._wait(channel, capability, context, until, command == ON, mesh=mesh)
                 input_focus.verify(before, input_focus.current(), snapshot.hwnd)
                 return result
         except (OSError, pywintypes.error, ValueError) as exc:
             raise DesktopError("Blender 协作连接不可用，请检查视口。") from exc
 
-    def _wait(self, channel, capability, context, until, wanted):
+    def _wait(self, channel, capability, context, until, wanted, *, mesh=None):
         """只读等待原请求的回执。取消尚未受理的请求，不重发或恢复旧命令。"""
         while perf_counter() < until + 0.2:
             canceled = context.wait(0.02)
@@ -140,6 +180,17 @@ class Blender:
                         break
                     if data.get("ack") == [context.action_id, True]:
                         current = _decode(data)
+                        if mesh is not None:
+                            result = data.get("result")
+                            if (not isinstance(result, dict) or result.get("id") != context.action_id
+                                    or type(result.get("uid")) is not int or result["uid"] <= 0
+                                    or result.get("mesh") != mesh or current.revision <= capability.revision):
+                                break
+                            key = "app_blender_" + mesh["shape"]
+                            action = {k: v for k, v in mesh.items() if k != "shape"}
+                            desc = modeling.label({"type": key, **action})
+                            return context.accepted(f"已在 3D 游标处创建并核对{desc}（场景内部单位）。未保存工程。",
+                                                    verified=True)
                         if data["stats"] is wanted and current.revision > capability.revision:
                             return context.accepted(current.state, verified=True)
                         break
@@ -153,4 +204,6 @@ class Blender:
                         break
             except TimeoutError:
                 continue
+        if mesh is not None:
+            raise DesktopError("新增物体的结果未核实，请先检查场景，勿重复创建。")
         raise DesktopError("视口统计的实际状态未确认，请重新检查。")

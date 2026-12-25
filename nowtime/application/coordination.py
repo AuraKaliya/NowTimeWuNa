@@ -214,7 +214,7 @@ def on_message(self, token, kind, value):
         item, outcome = value
         remember_outcome = True
         self.working = False
-        if item.direct:
+        if item.direct and not self.native.call:
             kind, value = "result", outcome
         else:
             kind, value = "executed", item.summary

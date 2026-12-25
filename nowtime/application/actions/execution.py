@@ -146,6 +146,9 @@ class ActionDispatcher:
         if self.objects.recognizes(plan.action):
             if not autonomous:
                 raise DesktopError("专业软件操作需明确开启自主操作。")
+            plugin = self.objects.commands.get(plan.action["type"])
+            if plan.action["type"] in getattr(plugin, "local_commands", ()):
+                raise DesktopError("该操作须由用户明确指定，请直接说明目标和参数。")
             return replace(plan, object_action=True)
         if autonomous:
             for handler in self.handlers:

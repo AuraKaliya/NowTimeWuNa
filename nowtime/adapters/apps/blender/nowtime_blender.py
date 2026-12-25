@@ -3,7 +3,7 @@
 bl_info = {
     "name": "NowTime · 视口协作",
     "author": "NowTime",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > NowTime",
     "category": "3D View",
@@ -11,6 +11,7 @@ bl_info = {
 
 import ctypes as c
 import json
+import math
 import mmap
 import os
 import secrets
@@ -108,16 +109,113 @@ class Channel:
             self.handle = None
 
 
+def geometry(spec):
+    """只接受有界的固定几何，返回顶点和朝外的面。插件和主程序各校验一次。"""
+    if not isinstance(spec, dict):
+        raise ValueError("参数无效")
+    shape = spec.get("shape")
+    fields = {"cylinder": {"radius", "height", "segments"}, "cube": {"size"}, "sphere": {"radius"}}
+    if not isinstance(shape, str) or shape not in fields or set(spec) != {"shape"} | fields[shape]:
+        raise ValueError("未知几何参数")
+    for key in fields[shape]:
+        number = spec[key]
+        if type(number) not in (int, float) or not 0.000001 <= number <= 100000:
+            raise ValueError("尺寸必须在 0.000001 到 100000 之间")
+    if shape == "cube":
+        half = spec["size"] / 2
+        points = [(x * half, y * half, z * half) for z in (-1, 1)
+                  for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        return points, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    n = spec.get("segments", 32)
+    if type(n) is not int or not 3 <= n <= 128:
+        raise ValueError("圆柱体的顶点数须为 3 到 128 的整数")
+    radius = spec["radius"]
+    if shape == "cylinder":
+        rings = [(radius, spec["height"] * sign / 2) for sign in (-1, 1)]
+    else:
+        rings = [(radius * math.sin(i * math.pi / 16), -radius * math.cos(i * math.pi / 16))
+                 for i in range(1, 16)]
+    points = [(r * math.cos(math.tau * i / n), r * math.sin(math.tau * i / n), z)
+              for r, z in rings for i in range(n)]
+    faces = []
+    for row in range(len(rings) - 1):
+        for i in range(n):
+            a, b = row * n + i, row * n + (i + 1) % n
+            faces.append((a, b, b + n, a + n))
+    if shape == "cylinder":
+        faces += [tuple(reversed(range(n))), tuple(range(n, n * 2))]
+    else:
+        pole = len(points)
+        points += [(0, 0, -radius), (0, 0, radius)]
+        for i in range(n):
+            j = (i + 1) % n
+            faces += [(pole, j, i), (pole + 1, pole - n + i, pole - n + j)]
+    return points, faces
+
+
+def matches(obj, spec, position):
+    """核对目标物体的局部坐标、拓扑和位置，使用网格实际存储精度。"""
+    points, faces = geometry(spec)
+    mesh = obj.data
+    if len(mesh.vertices) != len(points) or len(mesh.polygons) != len(faces):
+        return False
+
+    def same(a, b):
+        """允许 Blender 单精度浮点舍入。"""
+        return all(math.isclose(x, y, rel_tol=2e-6, abs_tol=1e-10) for x, y in zip(a, b, strict=True))
+
+    return (same(obj.location, position) and same(obj.scale, (1, 1, 1))
+            and same(obj.rotation_euler, (0, 0, 0))
+            and all(same(v.co, p) for v, p in zip(mesh.vertices, points))
+            and all(tuple(p.vertices) == face for p, face in zip(mesh.polygons, faces)))
+
+
+def add_mesh(data, window, spec, position):
+    """通过数据接口创建未选中的独立物体，不切换模式、不保存文件。失败只回收本次新建数据。"""
+    points, faces = geometry(spec)
+    scene, layer = window.scene, window.view_layer
+    active = layer.objects.active
+    if active and active.mode != "OBJECT":
+        raise ValueError("用户正在编辑")
+    name = {"cylinder": "Cylinder", "cube": "Cube", "sphere": "Sphere"}[spec["shape"]]
+    mesh = data.meshes.new(name)
+    obj = None
+    try:
+        mesh.from_pydata(points, [], faces)
+        if mesh.validate():
+            raise ValueError("网格无效")
+        mesh.update()
+        obj = data.objects.new(name, mesh)
+        obj.location = position
+        scene.collection.objects.link(obj)
+        layer.update()
+        if (scene.objects.get(obj.name) != obj or obj.data != mesh or layer.objects.active != active
+                or obj.select_get(view_layer=layer) or not matches(obj, spec, position)):
+            raise ValueError("新增物体未通过核实")
+        return obj
+    except Exception:
+        if obj is not None:
+            data.objects.remove(obj, do_unlink=True)
+        if mesh.users == 0:
+            data.meshes.remove(mesh)
+        raise
+
+
 class Viewport:
     """在 Blender 主线程内保存场景、区域和用户授予的能力。"""
 
-    def __init__(self, window, area, hwnd, writable, *, render_check=False):
+    def __init__(self, window, area, hwnd, writable, *, render_check=False, modeling=False):
         """只授权这一个区域，切换工程或工作区后失效。"""
         self.window, self.area, self.hwnd = window, area, hwnd
         import bpy
         self.version = list(bpy.app.version[:2])
         self.writable = writable
-        self.render_check = render_check and not writable
+        self.render_check = render_check and not writable and not modeling
+        self.modeling = modeling and not writable and self.version[0] == 5
+        self.created = None
+        self.pending = None
+        self.result = None
+        self.view_layer = window.view_layer.as_pointer()
         self.identity = secrets.token_hex(12)
         self.scene = window.scene.session_uid
         self.screen = window.screen.as_pointer()
@@ -144,8 +242,19 @@ class Viewport:
             render = dict(camera=scene.camera is not None, x=settings.resolution_x, y=settings.resolution_y,
                           percent=settings.resolution_percentage, start=scene.frame_start,
                           end=scene.frame_end, step=scene.frame_step)
+        model = None
+        if self.modeling:
+            layer = w.view_layer
+            if layer.as_pointer() != self.view_layer:
+                raise ValueError("视图层已改变")
+            units = w.scene.unit_settings
+            scale = units.scale_length if units.system == "METRIC" else None
+            position = tuple(w.scene.cursor.location)
+            idle = (not w.modal_operators and not a.spaces.active.local_view and
+                    (not active or active.mode == "OBJECT") and not w.scene.library)
+            model = (idle, scale, position, w.scene.collection.session_uid)
         state = (active.session_uid if active else 0, active.mode if active else "NONE",
-                 len(w.scene.objects), bool(overlay.show_stats), bool(overlay.show_overlays), render)
+                 len(w.scene.objects), bool(overlay.show_stats), bool(overlay.show_overlays), render, model)
         if state != self.last:
             self.last = state
             self.revision += 1
@@ -159,10 +268,12 @@ class Viewport:
             if isinstance(request, dict) and request.get("id") != self.previous:
                 self.apply(request, overlay)
                 self.sample()
-            _, mode, count, stats, overlays, render = self.last
+            _, mode, count, stats, overlays, render, model = self.last
             channel.write(dict(identity=self.identity, revision=self.revision, at=perf_counter(), mode=mode,
                                count=count, stats=stats, overlays=overlays, writable=self.writable,
-                               render=render, ack=self.ack, version=self.version))
+                               render=render, ack=self.ack, version=self.version, modeling=self.modeling,
+                               ready=bool(model and model[0]), scale=model[1] if model else None,
+                               result=self.result))
 
     def apply(self, request, overlay):
         """不接收脚本、路径或任意属性。固定操作无需改变活动物体、模式或选区。"""
@@ -173,13 +284,35 @@ class Viewport:
             return
         self.previous = key
         self.ack = [key, False]
-        if (not self.writable or request.get("identity") != self.identity
-                or request.get("revision") != self.revision or type(wanted) is not bool
-                or not overlay.show_overlays or type(deadline) is not float
+        if (request.get("identity") != self.identity or type(request.get("revision")) is not int
+                or request.get("revision") != self.revision or type(deadline) is not float
                 or not 0 < deadline - perf_counter() <= 1.0):
             return
         foreground = _active()
         if not foreground or _belongs(foreground) or not _belongs(self.hwnd):
+            return
+        if self.modeling:
+            if set(request) != {"id", "identity", "revision", "until", "mesh"} or not self.last[-1][0]:
+                return
+            import bpy
+            spec = request["mesh"]
+            try:
+                geometry(spec)
+                self.pending = (spec, self.last[-1][2], deadline)
+                self.created = None
+                with bpy.context.temp_override(window=self.window, area=self.area):
+                    status = bpy.ops.nowtime.create_mesh("EXEC_DEFAULT", True)
+                if "FINISHED" in status and self.created is not None:
+                    self.result = dict(id=key, uid=self.created.session_uid, mesh=spec)
+                    self.ack = [key, True]
+                    self.area.tag_redraw()
+            except (ValueError, RuntimeError, TypeError, ReferenceError):
+                return
+            finally:
+                self.pending = self.created = None
+            return
+        if (not self.writable or not overlay.show_overlays or type(wanted) is not bool
+                or set(request) != {"id", "identity", "revision", "until", "stats"}):
             return
         overlay.show_stats = wanted
         self.area.tag_redraw()
@@ -224,11 +357,33 @@ def register():
     import bpy
     global _classes
 
+    class NOWTIME_OT_create_mesh(bpy.types.Operator):
+        bl_idname = "nowtime.create_mesh"
+        bl_label = "乌娜添加基础物体"
+        bl_options = {"UNDO", "INTERNAL"}
+
+        def execute(self, context):
+            """主线程最后核对一次授权，单次创建进入 Blender 撤销栈。"""
+            host = _host
+            if not host or not host.modeling or not host.pending or host.window != context.window:
+                return {"CANCELLED"}
+            spec, position, deadline = host.pending
+            host.pending = None
+            revision = host.revision
+            host.sample()
+            active = _active()
+            if (not active or _belongs(active) or not _belongs(host.hwnd) or host.revision != revision
+                    or not host.last[-1][0] or perf_counter() >= deadline or len(context.window_manager.windows) != 1):
+                return {"CANCELLED"}
+            host.created = add_mesh(bpy.data, host.window, spec, position)
+            return {"FINISHED"}
+
     class NOWTIME_OT_view(bpy.types.Operator):
         bl_idname = "nowtime.viewport"
         bl_label = "视口协作"
         mode: bpy.props.EnumProperty(items=[("READ", "只读", ""), ("CHECK", "只读检查渲染设置", ""),
-                                           ("STATS", "视口统计", ""), ("OFF", "关闭", "")])
+                                           ("STATS", "视口统计", ""), ("MESH", "新增基础物体", ""),
+                                           ("OFF", "关闭", "")])
 
         def execute(self, context):
             """必须从用户选定的 3D 视口启动。"""
@@ -245,7 +400,7 @@ def register():
                 return {"CANCELLED"}
             try:
                 _host = Viewport(context.window, context.area, hwnd, self.mode == "STATS",
-                                 render_check=self.mode == "CHECK")
+                                 render_check=self.mode == "CHECK", modeling=self.mode == "MESH")
                 _host.tick()
                 if not bpy.app.timers.is_registered(_refresh):
                     bpy.app.timers.register(_refresh)
@@ -269,17 +424,24 @@ def register():
                 ui.label(text="已共享模式、物体数与统计开关")
                 if _host.render_check:
                     ui.label(text="含相机是否已指定、尺寸与帧范围")
-                ui.label(text="允许后台切换统计" if _host.writable else "只读")
+                if _host.modeling:
+                    ui.label(text="允许在 3D 游标处新增基础物体")
+                else:
+                    ui.label(text="允许后台切换统计" if _host.writable else "只读")
                 ui.operator("nowtime.viewport", text="停止共享").mode = "OFF"
             else:
                 ui.label(text="本机共享模式、物体数与统计开关")
                 ui.operator("nowtime.viewport", text="只读共享当前视口").mode = "READ"
                 ui.operator("nowtime.viewport", text="共享并允许后台切换统计").mode = "STATS"
                 ui.separator()
+                ui.label(text="仅物体模式，添加到场景根集合")
+                ui.label(text="同一登录会话的本地程序可请求新增")
+                ui.operator("nowtime.viewport", text="共享并允许新增基础物体").mode = "MESH"
+                ui.separator()
                 ui.label(text="附加相机是否已指定、尺寸与帧范围")
                 ui.operator("nowtime.viewport", text="只读共享视口与渲染设置").mode = "CHECK"
 
-    _classes = (NOWTIME_OT_view, NOWTIME_PT_view)
+    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_view, NOWTIME_PT_view)
     for cls in _classes:
         bpy.utils.register_class(cls)
     bpy.app.handlers.load_pre.append(bpy.app.handlers.persistent(_stop))
