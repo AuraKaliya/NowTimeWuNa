@@ -1,9 +1,14 @@
 {
   "id": "COOP-001",
-  "revision": 2,
+  "revision": 3,
   "scope": "Offline",
   "goal": "模拟用户接管、独立目标继续和提交前依赖改变",
   "targets": [
+    "tests.actions.test_input_state.InputStateTests.test_auxiliary_owners_block_only_their_window",
+    "tests.actions.test_input_state.InputStateTests.test_virtual_target_and_handover",
+    "tests.actions.test_worklist.WorkflowTests.test_single_action_occupied_at_commit",
+    "tests.actions.test_task_memory.TaskMemoryTests.test_compression",
+    "tests.actions.test_task_memory.TaskMemoryTests.test_readonly_menu_keeps_execution_and_disallows_stale_scope",
     "tests.actions.test_collaboration.ActivityTests.test_same_pixels_different_activity",
     "tests.actions.test_collaboration.ActivityTests.test_watcher_filters_focus_and_plugin_scope",
     "tests.actions.test_collaboration.ActivityTests.test_equal_is_not_new",
@@ -16,6 +21,8 @@
     "tests.actions.test_worklist.WorkflowTests.test_model_takes_fresh_look_and_cannot_return_to_previously_held_window"
   ],
   "checks": [
+    "提交前最后一帧发生接管时动作未发出，菜单只读查询不影响原任务",
+    "长程步骤压缩保留早期约束和未核实的回执",
     "同画面不同输入去向的协作状态可区分，授权外窗口信息不可见",
     "用户接管后只能继续独立项，已提交动作不重复，停止后不能续写",
     "预告期和工作线程临近提交时分别改变前置结果，依赖目标不提交",
