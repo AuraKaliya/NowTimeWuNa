@@ -1,5 +1,6 @@
 """独立工作端的撤销、定稿、核验与跨轮隔离。全程替换采集、输入和模型边界。"""
 
+from contextlib import contextmanager, nullcontext
 from threading import Event
 from time import monotonic
 from types import SimpleNamespace
@@ -8,8 +9,9 @@ from unittest.mock import Mock, patch
 
 from nowtime.adapters.windows import workspace_task as task
 from nowtime.application import session
+from nowtime.application.ports.actions import ActionResult
 from nowtime.application.workspace import Dispatch, Scope, Worker
-from nowtime.core.observation import Activity, DesktopError
+from nowtime.core.observation import Activity, DesktopError, Takeover
 from tests.actions import test_agent_transfer as transfer
 
 
@@ -83,6 +85,81 @@ class Protocol(TestCase):
         self.assertEqual(self.parent.state, "releasing")
         self.executor.run.assert_called_once()
 
+    def test_takeover_requires_release(self):
+        """已改选又切回时旧授权仍被冻结，即使尚未提交输入也必须手动交还。"""
+        self.executor.run.return_value = ("takeover","已让出窗口",0)
+        self.worker.handle(self.parent.run("只操作当前窗口"))
+        self.worker.handle(self.deliver())
+        self.worker.thread.join(1)
+        self.worker.collect()
+        self.deliver()
+        self.assertEqual(self.parent.last["result"], "takeover")
+        self.assertEqual(self.parent.state, "review")
+        with self.assertRaises(DesktopError):
+            self.parent.run("再读一次")
+        with self.assertRaises(DesktopError):
+            self.worker.handle({"op":"run", "id":2, "text":"再读一次"})
+        self.assertFalse(self.worker.handle(self.parent.release()))
+        with self.assertRaises(DesktopError):
+            self.worker.handle({"op":"arm"})
+        self.executor.ready.assert_called_once()
+
+    def test_disconnect_discards_staged_command(self):
+        """已受理但尚未启动时断开，暂存原话和租约必须同时作废。"""
+        self.worker.handle(self.parent.run("请稍后再启动"))
+        permit = self.worker.current
+        start = self.deliver()
+        self.link.receive.side_effect = DesktopError("已断开")
+        with self.assertRaises(DesktopError):
+            self.worker.serve()
+        self.assertIsNone(self.worker.staged)
+        self.assertIsNone(self.worker.current)
+        self.assertTrue(permit.is_set())
+        with self.assertRaises(DesktopError):
+            self.worker.handle(start)
+        self.executor.run.assert_not_called()
+        self.executor.close.assert_called_once()
+
+    def test_same_words_new_request(self):
+        """重复包不得启动第二次。用户再次显式发令时，同一原话可用于新任务。"""
+        self.executor.run.return_value = ("complete","已确认",1)
+        for index in (1,2):
+            packet = self.parent.run("继续")
+            self.worker.handle(packet)
+            start = self.deliver()
+            self.worker.handle(start)
+            permit = self.worker.current
+            with self.assertRaises(DesktopError):
+                self.worker.handle(start)
+            self.worker.thread.join(1)
+            self.worker.collect()
+            self.deliver()
+            self.assertTrue(permit.is_set())
+            with self.assertRaises(DesktopError):
+                self.worker.handle(packet)
+            self.assertEqual(self.executor.run.call_count,index)
+
+    def test_duplicate_action_receipt(self):
+        """延迟或重复回执不能令旧动作编号再次提交，也不能清除未决写入。"""
+        receipts = task.Receipts()
+        receipts.start("A")
+        first = ActionResult("A","已受理","已满足")
+        self.assertTrue(receipts.finish(first))
+        with self.assertRaises(DesktopError):
+            receipts.start("A")
+        receipts.start("B")
+        self.assertFalse(receipts.finish(first))
+        self.assertFalse(receipts.released.is_set())
+        self.assertTrue(receipts.finish(ActionResult("B","可能已发出","待核对")))
+        with self.assertRaises(DesktopError):
+            receipts.start("C")
+        receipts.post("result","已完成")
+        stop = Event()
+        stop.set()
+        self.assertEqual(receipts.outcome(stop,False)[::2],("uncertain",1))
+        receipts.reply = ("takeover","已暂停")
+        self.assertEqual(receipts.outcome(stop,False)[::2],("uncertain",1))
+
     def test_readiness_before_arm(self):
         """预检失败时保留配对，允许调整前后台后再授权。"""
         worker = Worker(self.link, Event(), self.scope, self.executor)
@@ -131,8 +208,9 @@ class Transfer(TestCase):
         fixture.feed.refresh.side_effect = refresh
         self.permission = Event()
         self.permission.check = Mock()
-        bound = SimpleNamespace(child=73, permit=self.permission, source=fixture.source, foreground=True, check=Mock())
-        self.enterContext(patch.object(task, "Binding", return_value=bound))
+        bound = self.bound = SimpleNamespace(child=73, permit=self.permission, source=fixture.source, guest=None, taken=Event(),
+                                             foreground=True, check=Mock(), monitor=nullcontext)
+        self.binding = self.enterContext(patch.object(task, "Binding", return_value=bound))
         self.enterContext(patch.object(transfer.surface.visual_input.workspace_input, "channel", return_value=bound))
         self.work = task.Executor(fixture.session.options, (123,"SplineDock"),
                                   SimpleNamespace(provider=SimpleNamespace(vision=True)))
@@ -179,10 +257,48 @@ class Transfer(TestCase):
         self.assertEqual(self.fixture.device.selected, 2)
         self.assertEqual(len(self.fixture.device.writes), 1)
 
+    def test_duplicate_arm_and_closed_executor(self):
+        """同线程重复申请命名互斥锁也会叠加计数，必须保证每次配对只持有一份。"""
+        self.assertTrue(self.work.ready(Mock()))
+        self.assertFalse(self.work.ready(Mock()))
+        self.work.close()
+        self.assertFalse(self.work.ready(Mock()))
+        self.work.close()
+        self.mutex.CreateMutex.assert_called_once()
+        self.mutex.ReleaseMutex.assert_called_once()
+
+    def test_guest_guard_between_tasks(self):
+        """授权时的输入基线贯穿多轮。第二轮开始前出现接管，必须先交还。"""
+        guard = self.bound.guest = object()
+        self.assertEqual(self.request()[0], "complete")
+        self.assertIs(self.binding.call_args.kwargs["guest"], guard)
+        self.binding.side_effect = Takeover("授权后发生了其它输入")
+        self.assertEqual(self.work.run("继续", self.permission)[0], "takeover")
+        self.assertIs(self.binding.call_args.kwargs["guest"], guard)
+        self.assertEqual(len(self.fixture.device.writes), 1)
+        self.work.close()
+        self.assertIsNone(self.work._guest)
+
+    def test_takeover_before_monitor_exit(self):
+        """最终核查后监听才发现接管也要冻结授权，保留回读步数并回收采集权限。"""
+        @contextmanager
+        def monitor():
+            """延迟至最后一个窗口检查后观察到本轮输入接管。"""
+            yield
+            raise Takeover("输入切换")
+
+        self.bound.monitor = monitor
+        with patch.object(task.window_capture, "authorize") as capture:
+            result, _, count = self.request()
+            self.assertEqual((result,count), ("takeover",1))
+            capture.assert_called_once_with(self.bound)
+            capture.return_value.close.assert_called_once()
+        self.assertEqual(len(self.fixture.device.writes), 1)
+
     def test_unknown_input(self):
-        """未知活动不可因处在独立桌面而忽略。"""
+        """未知活动也要冻结整次授权，不能只拒绝当前一步。"""
         self.activity = Activity(False)
-        self.assertEqual(self.request()[0], "blocked")
+        self.assertEqual(self.request()[0], "takeover")
         self.assertFalse(self.fixture.device.writes)
 
     def test_unrelated_change(self):

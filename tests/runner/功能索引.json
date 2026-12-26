@@ -2,14 +2,16 @@
   "Workspace": {
     "title": "双工作环境、独立输入、任务交还与工作副本",
     "skills": ["nowtime-desktop", "nowtime-background", "nowtime-session", "nowtime-apps"],
-    "paths": ["tools/workspace/*", "工作桌面.cmd", "nowtime/paths.py", "nowtime/bootstrap.py",
+    "paths": ["tools/workspace/*", "tools/capture/*", "工作桌面.cmd", "虚拟机工作端.cmd",
+      "nowtime/adapters/windows/window_capture.py", "nowtime/adapters/windows/foreground.py", "nowtime/paths.py", "nowtime/bootstrap.py",
       "nowtime/ui/controller.py", "nowtime/ui/workspace*.py", "nowtime/application/workspace.py",
       "nowtime/adapters/windows/workspace_*.py", "nowtime/adapters/windows/visual_input.py",
       "nowtime/application/actions/daily.py", "nowtime/adapters/windows/controls.py", "nowtime/adapters/windows/window.py", "nowtime/adapters/apps/exploration.py"],
     "l1": ["tests.actions.test_work_desk.Protocol", "tests.desktop.test_workspace_host.Parent"],
     "l2": ["tests.desktop.test_workspace_pipe", "tests.desktop.test_workspace_host.Conversation", "tests.desktop.test_workspace_host.Viewer",
       "tests.desktop.test_workspace_viewer", "tests.desktop.test_workspace_worker", "tests.desktop.test_workspace_files",
-      "tests.desktop.test_workspace_input", "tests.session.test_work_desk", "tests.session.test_work_session",
+      "tests.desktop.test_workspace_vm", "tests.desktop.test_workspace_stream", "tests.desktop.test_window_capture",
+      "tests.desktop.test_workspace_input", "tests.session.test_workspace_vm", "tests.session.test_work_desk", "tests.session.test_work_session",
       "tests.actions.test_work_desk.Transfer", "tests.actions.test_visual_input", "tests.actions.test_daily"]
   },
   "VisualExplore": {

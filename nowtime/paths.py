@@ -44,6 +44,7 @@ class Locations:
     features: tuple[str, ...] = ()
     installed: bool = False
     work_session: int | None = None
+    guest: bool = False
 
 
 def locations(root=ROOT):
@@ -81,12 +82,23 @@ def work_paths(paths, expected, current, console):
                    instance=paths.instance + "." + suffix, work_session=current)
 
 
+def guest_paths(paths, current, console):
+    """独立目录只标识启动角色。实际授权还要验证虚拟机、宿主和实时配对。"""
+    if (paths.installed or paths.work_session is not None or type(current) is not int
+            or type(console) is not int or not 0 < current == console < 0xFFFFFFFF):
+        raise ValueError("虚拟机工作端只支持来宾中的本地开发版控制台。")
+    suffix = f"guest-{current}"
+    return replace(paths, data=paths.data / suffix, cache=paths.cache / suffix,
+                   instance=paths.instance + "." + suffix, work_session=current, guest=True)
+
+
 def active_paths(paths, args):
     """没有显式工作会话选项时沿用原有单实例和目录，不查询桌面。"""
-    if not any(arg.partition("=")[0] in ("--work-session", "--workspace-agent") for arg in args):
+    if not any(arg.partition("=")[0] in ("--work-session", "--workspace-agent", "--vm-agent") for arg in args):
         return paths
     agent = tuple(args) == ("--workspace-agent",)
-    if not agent and (len(args) != 2 or args[0] != "--work-session" or not args[1].isdecimal()):
+    guest = tuple(args) == ("--vm-agent",)
+    if not guest and not agent and (len(args) != 2 or args[0] != "--work-session" or not args[1].isdecimal()):
         raise ValueError("请单独使用 --workspace-agent 或指定 --work-session 和会话编号。")
     import ctypes
     import os
@@ -96,6 +108,8 @@ def active_paths(paths, args):
     session = ctypes.c_uint32()
     if not kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
         raise ValueError("无法读取本进程的会话编号。")
+    if guest:
+        return guest_paths(paths, session.value, kernel.WTSGetActiveConsoleSessionId())
     expected = str(session.value) if agent else args[1]
     return work_paths(paths, expected, session.value, kernel.WTSGetActiveConsoleSessionId())
 

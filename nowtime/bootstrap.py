@@ -32,7 +32,7 @@ def create_application():
 
 def run():
     """唤回已有实例，或为新的会话装配界面并回收资源。"""
-    agent = sys.argv[1:] == ["--workspace-agent"]
+    agent = sys.argv[1:] in (["--workspace-agent"], ["--vm-agent"])
     app = create_application()
     tmp = PATHS.cache / "tmp"
     name = PATHS.instance

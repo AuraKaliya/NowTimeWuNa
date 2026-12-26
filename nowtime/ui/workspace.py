@@ -1,16 +1,18 @@
 """主桌面只负责查看、派发和撤销。实时协作仍由原来的会话持有。"""
 
 from functools import partial
+from secrets import token_hex
 from threading import Event, Thread
 from time import monotonic
 
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QPlainTextEdit, QTabWidget, QWidget
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QTabWidget, QWidget
 
 from nowtime.adapters.windows import workspace_host as host, workspace_pipe as pipe
 from nowtime.application.workspace import Dispatch, Outbox, require
 from nowtime.core.observation import DesktopError
+from nowtime.ui.choices import Choice
 from nowtime.ui.style import box, btn, label
 from nowtime.ui.workspace_files import Copies
 
@@ -57,7 +59,7 @@ class Workspace(QWidget):
         """)
         self.viewer = self.peer = self.dispatch = self.child = None
         self.mode = self.pending = self.code = ""
-        self.failed = self.recovering = False
+        self.failed = self.recovering = self.virtual = False
         self.updated = monotonic()
         self.changed.connect(self._receive, Qt.QueuedConnection)
         self.timer = QTimer(self)
@@ -73,6 +75,16 @@ class Workspace(QWidget):
         self.copies = Copies()
         tabs.addTab(self.copies, "工作副本")
         stack = box(area, True, 9, (12, 14, 12, 12))
+        self.environment = Choice()
+        self.environment.setAccessibleName("独立输入环境")
+        self.environment.addItems(["Windows 本机子会话", "已有 Hyper-V 虚拟机 · 实验性"])
+        self.environment.currentIndexChanged.connect(self._environment)
+        stack.addWidget(self.environment)
+        self.vmid = QLineEdit()
+        self.vmid.setMaxLength(80)
+        self.vmid.setAccessibleName("目标虚拟机 VMId")
+        self.vmid.setPlaceholderText("目标 VMId · 在宿主用 Get-VM 查看")
+        stack.addWidget(self.vmid)
         self.status = label("", "option")
         stack.addWidget(self.status)
 
@@ -80,7 +92,7 @@ class Workspace(QWidget):
             """一行只显示当前可用的状态转换。"""
             row = box()
             for name, caption, slot in items:
-                button = btn(caption, text=caption, kind="act" if name in ("launch","arm","send") else "flat")
+                button = btn(caption, text=caption, kind="act" if name in ("launch","vm_pair","arm","send") else "flat")
                 button.clicked.connect(slot)
                 row.addWidget(button)
                 setattr(self, name, button)
@@ -91,6 +103,8 @@ class Workspace(QWidget):
                 ("show_view","只读查看",lambda: self._view("show")),
                 ("hide_view","隐藏",lambda: self._view("hide")), ("setup","进入设置",lambda: self._view("setup")),
                 ("disconnect","断开",self._disconnect))
+        buttons(("vm_pair","配对虚拟机",self._pair_vm),
+                ("vm_reset","已核对来宾与结果，清除断线状态",self._acknowledge))
         self.hint = label("", "hint", True)
         self.hint.setTextFormat(Qt.PlainText)
         stack.addWidget(self.hint)
@@ -121,10 +135,28 @@ class Workspace(QWidget):
         """主界面长时间失去响应时，通信线程不再续期。"""
         self.updated = monotonic()
 
+    def _environment(self, index):
+        """仅在所有连接都已结束时允许切换，草稿不会跨环境迁移。"""
+        if self.viewer or self.peer or self.failed or self.state or self.pending or index not in (0, 1):
+            if index != int(self.virtual):
+                self.environment.setCurrentIndex(int(self.virtual))
+            return
+        self.virtual = bool(index)
+        self.words.clear()
+        self.result.clear()
+        self._refresh()
+
+    def _available(self):
+        """子会话要求只读查看器，来宾只依赖独立连接，不能在两者间降级。"""
+        if self.failed or self.pending or not self.peer or not self.peer.alive():
+            return False
+        if self.virtual:
+            return self.viewer is None and self.child is None
+        return self.mode in ("hidden", "visible") and self.viewer and self.viewer.alive()
+
     def _ready(self):
-        """只读与配对必须同时成立，才允许投递。"""
-        return (not self.failed and not self.pending and self.mode in ("hidden","visible")
-                and self.state == "idle" and self.viewer and self.viewer.alive() and self.peer and self.peer.alive())
+        """可派发仅由授权回执和实时连接共同决定。"""
+        return self.state == "idle" and self._available()
 
     def _enable(self):
         """指令草稿在本地修改，只有按下发送才派发。"""
@@ -137,15 +169,24 @@ class Workspace(QWidget):
         online = bool(self.child and self.viewer and not self.viewer.stop.is_set())
         change = online and not self.pending
         setup = self.mode == "setup"
-        self.launch.setVisible(self.viewer is None and not self.failed)
-        self.resume.setVisible(self.viewer is None)
+        free = not (self.viewer or self.peer or self.failed or state or self.pending)
+        self.environment.setEnabled(free)
+        self.vmid.setVisible(self.virtual)
+        self.vmid.setEnabled(free)
+        self.vm_pair.setVisible(self.virtual and free)
+        self.vm_reset.setVisible(self.virtual and self.failed and not self.peer)
+        self.launch.setVisible(not self.virtual and free)
+        self.resume.setVisible(not self.virtual and self.viewer is None)
+        self.arm.setText("已关闭查看器，授权操作" if self.virtual else "锁定为只读并授权")
+        change = change or (self.virtual and self._available())
         self.show_view.setVisible(change and self.mode == "hidden")
         self.hide_view.setVisible(change and self.mode in ("visible","setup"))
-        self.setup.setVisible(change and not setup and state in ("","pairing","bound") and not self.failed)
+        self.setup.setVisible(not self.virtual and change and not setup and state in ("","pairing","bound") and not self.failed)
         self.disconnect.setVisible(bool(self.viewer and not self.viewer.stop.is_set() and not self.pending
-                                        and (not state or self.failed or state == "stopping")))
+                                        and (not state or self.failed or state == "stopping")
+                                        or self.virtual and state == "stopping"))
         self.disconnect.setText("中止连接" if state == "stopping" else "断开")
-        self.pair.setVisible(change and setup and not state and not self.failed)
+        self.pair.setVisible(not self.virtual and change and setup and not state and not self.failed)
         self.cancel.setVisible(state == "pairing")
         self.arm.setVisible(change and state == "bound" and not self.failed)
         self.release.setVisible(change and state in ("bound","idle","review") and not self.failed)
@@ -161,16 +202,23 @@ class Workspace(QWidget):
         status = {"pairing":"等待配对","bound":"待核对授权","arming":"正在授权","idle":"可派发",
                   "sending":"正在发送","running":"执行中","stopping":"正在停止","review":"结果待查",
                   "releasing":"正在交还"}
+        if state == "review" and self.dispatch.last["result"] == "takeover":
+            status["review"] = "输入已暂停，等待交还"
         modes = {"hidden":"已隐藏","visible":"只读查看","setup":"手动设置"}
-        if not online:
+        if self.virtual:
+            text = "独立来宾  ·  " + status.get(state, "未配对")
+        elif not online:
             text = "未连接" if not self.viewer else "正在断开" if self.viewer.stop.is_set() else "正在连接…"
         else:
             text = modes[self.mode] + "  ·  " + status.get(state,"未配对")
         self.status.setText(text)
-        if not online:
+        if self.virtual and not state:
+            hint = "在专用 Windows 虚拟机基本会话中打开目标和「虚拟机工作端.cmd」。此入口不会启动或配置虚拟机。"
+        elif not self.virtual and not online:
             hint = "需要 Windows 本机子会话。不会自动修改系统设置。断开保留会话。恢复只尝试接回当前用户已断开的原桌面，不重放任务。"
         elif state == "pairing":
-            hint = f"配对码  {self.code}  ·  两分钟内在工作端输入。请勿分享。"
+            code = " ".join(self.code[i:i+4] for i in range(0, len(self.code), 4))
+            hint = f"配对码  {code}\n两分钟内在工作端输入。请勿分享。"
         elif self.dispatch:
             scope = self.dispatch.scope
             actions = {"click":"点击", "scroll":"滚动", "drag":"拖动"}
@@ -183,11 +231,14 @@ class Workspace(QWidget):
             hint = "在工作桌面打开目标应用，再运行项目目录的「工作桌面.cmd」，选择目标和权限。"
         else:
             hint = "进入设置可手动操作。只读查看或隐藏不暂停任务。断开前请保存作品，结束时可在工作桌面内注销。"
+        if self.virtual and self.dispatch and state != "pairing":
+            hint += ("\n无法锁定外部查看器。请关闭查看器后再授权。" if state == "bound" else
+                     "\n虚拟机查看器不受主控锁定。需要接管时请先交还操作。")
         self.hint.setText(hint)
 
     def _launch(self, recover=False):
         """不在应用启动或打开面板时创建会话。"""
-        if self.viewer or self.failed and not recover:
+        if self.virtual or self.viewer or self.failed and not recover:
             return
         self.recovering = recover
         self.result.clear()
@@ -196,6 +247,11 @@ class Workspace(QWidget):
 
     def _view(self, command):
         """交互入口受配对状态约束。只读确认前禁止授权。"""
+        if self.virtual:
+            if command == "watch" and self.state == "bound" and self._available():
+                self.peer.commands.put(self.dispatch.arm())
+                self._refresh()
+            return
         if not self.child or self.pending or not self.viewer or not self.viewer.alive():
             return
         if command == "setup" and (self.failed or self.state not in ("","pairing","bound")):
@@ -208,7 +264,7 @@ class Workspace(QWidget):
 
     def _pair(self):
         """一套配对码只用于一次连接。主控和工作端都不能远程改变对方的设置。"""
-        if self.state or self.failed or self.pending or self.mode != "setup":
+        if self.virtual or self.state or self.failed or self.pending or self.mode != "setup":
             return
         self.dispatch = Dispatch()
         self.code = code = pipe.pairing_code()
@@ -225,6 +281,40 @@ class Workspace(QWidget):
 
         self.peer = Channel(self.changed.emit, serve)
         self._refresh()
+
+    def _pair_vm(self):
+        """只为指定来宾监听一次，绑定后复用单窗工作端和逐步执行协议。"""
+        from nowtime.adapters.windows import workspace_vm as vm
+
+        if not self.virtual or self.viewer or self.peer or self.failed or self.state or self.pending:
+            return
+        try:
+            target = vm.target_id(self.vmid.text())
+            vm.host_ready()
+        except DesktopError as exc:
+            self.result.setPlainText(str(exc))
+            return
+        self.result.clear()
+        self.dispatch = Dispatch()
+        self.code = code = token_hex(16).upper()
+
+        def serve(commands, stop, emit):
+            """来宾没有本机查看器，主控和来宾仍须持续互相确认存活。"""
+            link = vm.accept(code, target, stop)
+            try:
+                host.serve_parent(link, stop, commands, emit, lambda: monotonic() - self.updated < 2)
+            finally:
+                link.close()
+
+        self.peer = Channel(self.changed.emit, serve)
+        self._refresh()
+
+    def _acknowledge(self):
+        """人工核对后只清除本地断线状态，不恢复任务或授权。"""
+        if self.virtual and self.failed and not self.peer and not self.viewer:
+            self.failed = False
+            self.result.setPlainText("已清除本地断线状态。继续操作需重新配对。")
+            self._refresh()
 
     def _cancel(self):
         """尚未授权时撤销配对，迟到的作用域不会被采用。"""
@@ -256,12 +346,12 @@ class Workspace(QWidget):
 
     def _disconnect(self):
         """明确断开，查看器隐藏只改变可见性。"""
-        if self.viewer and self.state == "stopping":
+        if (self.viewer or self.virtual) and self.state == "stopping":
             # 卡在应用回收阶段也能断开，不能据此开放交互或宣称已停止。
             self._lost(False)
         if self.viewer and (not self.state or self.failed):
             self.viewer.stop.set()
-            self._refresh()
+        self._refresh()
 
     def _receive(self, sender, data):
         """从不同线程送达的事件只能作用于创建它的连接。"""
@@ -292,7 +382,10 @@ class Workspace(QWidget):
             self.viewer.stop.set()
             self.viewer = self.child = None
             self.mode = ""
-        if self.failed:
+        if self.virtual:
+            self.result.setPlainText("请在来宾核对工作端已退出和作品结果。旧任务不会重放。"
+                                     if self.failed else "虚拟机连接中断，请重新核对环境和配对码。")
+        elif self.failed:
             self.result.setPlainText("未确认工作端已退出。请先只读查看，断开后可尝试恢复原桌面，重新配对前请核对已有操作。")
         else:
             self.result.setPlainText("连接未建立或已中断。请检查子会话设置及查看器构建状态。")
@@ -313,7 +406,9 @@ class Workspace(QWidget):
         elif (reason := host.disconnect_reason(data)) is not None:
             require(not self.child and not self.peer and not self.viewer.stop.is_set())
             self.viewer = None
-            self.result.setPlainText(f"未建立 Windows 本机子会话连接（断开码 {reason}）。请核对本机子会话服务和连接条件。未向主桌面派发任务。")
+            advice = ("连接超时。可检查本机子会话服务或选用已配置的独立虚拟机。"
+                      if reason == 516 else "请核对本机子会话服务和连接条件。")
+            self.result.setPlainText(f"未建立 Windows 本机子会话连接（断开码 {reason}）。{advice}未向主桌面派发任务。")
         elif data == "disabled":
             require(not self.child and not self.peer)
             self.viewer = None
@@ -340,21 +435,23 @@ class Workspace(QWidget):
         require(type(data) is dict)
         start = self.dispatch.update(data)
         if start:
-            require(not self.failed and self.mode in ("hidden","visible") and self.viewer.alive())
+            require(self._available())
             self.peer.commands.put(start)
         self.code = ""
         if data["op"] == "unready":
-            self.result.setPlainText("工作窗口未就绪。请进入设置核对窗口身份、遮挡和前后台，再授权。")
+            self.result.setPlainText("工作窗口未就绪。请核对来宾窗口、前后台与输入状态，再授权。" if self.virtual
+                                     else "工作窗口未就绪。请进入设置核对窗口身份、遮挡和前后台，再授权。")
         elif data["op"] == "accepted":
             self.result.setPlainText("工作端已受理，正在核对目标。" if start else "已请求撤销，等待确认。")
         elif data["op"] == "done":
             labels = {"complete":"已核验", "located":"已定位", "blocked":"未完成",
-                      "stopped":"已停止", "uncertain":"待核对"}
+                      "stopped":"已停止", "uncertain":"待核对", "takeover":"已暂停"}
             self.result.setPlainText(f"{labels[data['result']]}  ·  已核实 {data['steps']} 步\n{data['message']}")
         elif self.state == "released":
             self.peer = self.dispatch = None
             self.words.clear()
-            self.result.appendPlainText("工作端已交还。进入设置后可手动操作。")
+            self.result.appendPlainText("工作端已交还，可在虚拟机内手动操作。" if self.virtual
+                                        else "工作端已交还。进入设置后可手动操作。")
 
     def shutdown(self):
         """退出主程序先撤销配对，再通知查看器关闭。工作线程持有资源直到真实退出。"""

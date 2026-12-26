@@ -74,6 +74,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The offline speech recognizer could not load its model.' }
     & (Join-Path $PSScriptRoot 'tools\workspace\Workspace.ps1') -Mode Build
     if ($LASTEXITCODE -ne 0) { throw 'The workspace viewer build failed.' }
+    try {
+        & (Join-Path $PSScriptRoot 'tools\capture\Capture.ps1')
+    } catch {
+        Write-Warning "Optional isolated window capture unavailable. $($_.Exception.Message)"
+    }
     & (Join-Path $PSScriptRoot 'tools\build_launcher.ps1')
     Write-Host 'Ready. Double-click NowTime.exe.'
 }

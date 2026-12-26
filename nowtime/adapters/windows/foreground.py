@@ -365,6 +365,13 @@ def _jpeg(image):
 
 
 def _client_pixels(hwnd, rect):
+    """工作端按当前任务的视觉许可取景。所有调用方保持相同的客户区约定。"""
+    from nowtime.adapters.windows import window_capture
+
+    return window_capture.pixels(hwnd, rect, _print_pixels)
+
+
+def _print_pixels(hwnd, rect):
     """Print the selected client only. Never crop the whole display on failure."""
 
     def paint(dest):

@@ -8,9 +8,11 @@ import win32ts
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QLineEdit, QScrollArea, QWidget
 
+from nowtime.adapters.models.compatible import check_credentials
+from nowtime.core.profiles import ProviderError
 from nowtime.adapters.settings import Settings
 from nowtime.adapters.apps.exploration import workspace_target
-from nowtime.adapters.windows import foreground, window_tree, workspace_pipe
+from nowtime.adapters.windows import foreground, window_capture, window_tree, workspace_pipe
 from nowtime.application.session import Options
 from nowtime.application.workspace import Scope, Worker
 from nowtime.core.observation import DesktopError, Source
@@ -54,7 +56,11 @@ class _Connection(Thread):
         try:
             from nowtime.adapters.windows.workspace_task import Executor
 
-            link = workspace_pipe.connect(self.code, self.stop)
+            if PATHS.guest:
+                from nowtime.adapters.windows import workspace_vm
+                link = workspace_vm.connect(self.code.replace(" ", "").upper(), self.stop)
+            else:
+                link = workspace_pipe.connect(self.code, self.stop)
             self.code = ""
             if self.stop.is_set():
                 return
@@ -102,6 +108,9 @@ class AgentWindow(QWidget):
         body = box(self.form, True, 10, (0, 0, 6, 0))
         scroll.setWidget(self.form)
         shell.addWidget(scroll, 1)
+        if PATHS.guest:
+            body.addWidget(label("虚拟机工作端 · 请使用基本会话。配对后关闭查看器再授权，"
+                                 "期间请勿向来宾输入。接管后请重新配对。", "hint", True))
         body.addWidget(label("选择一个工作窗口", "option"))
         row = box()
         self.source = Sources()
@@ -133,7 +142,7 @@ class AgentWindow(QWidget):
         self.code.setAccessibleName("配对码")
         self.code.setPlaceholderText("输入主桌面显示的一次性配对码")
         self.code.setEchoMode(QLineEdit.Password)
-        self.code.setMaxLength(32)
+        self.code.setMaxLength(40 if PATHS.guest else 32)
         self.code.textChanged.connect(self._controls)
         body.addWidget(self.code)
         body.addStretch()
@@ -159,7 +168,11 @@ class AgentWindow(QWidget):
             self.provider.clear()
             self.provider.setToolTip("")
             try:
-                workspace_pipe.assert_child(PATHS.work_session)
+                if PATHS.guest:
+                    from nowtime.adapters.windows import workspace_vm
+                    workspace_vm.guest_console(PATHS.work_session)
+                else:
+                    workspace_pipe.assert_child(PATHS.work_session)
                 cfg = Settings.load()
                 self.source.fill(False, True)
                 for index in range(self.source.count()-1, 0, -1):
@@ -243,6 +256,12 @@ class AgentWindow(QWidget):
             owner = _owner(source)
             if owner != self._owners.get(hwnd):
                 raise DesktopError(_CHANGED)
+            if visual and not window_capture.available():
+                raise DesktopError("视觉探索需要有效的单窗采集组件，请在工作端运行 tools/capture/Capture.ps1。")
+            try:
+                check_credentials(self._settings.provider)
+            except ProviderError as exc:
+                raise DesktopError(f"{exc} 请检查工作端的 {self._settings.provider.key_env}。") from None
             options = Options(source, operate=True, autonomous=True, progressive=True,
                               visual_explore=visual, visual_gestures=gestures)
             scope = Scope(self.source.currentText(), self.provider.currentText(), "visual" if visual else "controls", gestures)

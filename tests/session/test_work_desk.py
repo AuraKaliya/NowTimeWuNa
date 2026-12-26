@@ -128,6 +128,33 @@ def _offline():
         desk.arm.click()
         receive(viewer, "visible")
         receive(desk.peer, {"op":"armed"})
+        active = desk.peer
+        assert active.commands.get_nowait() == {"op":"arm"}
+        desk.words.setPlainText("新任务")
+        desk.send.click()
+        assert active.commands.get_nowait()["id"] == 1
+        receive(peer, {"op":"done","id":1,"result":"complete","steps":1,"message":"迟到回执"})
+        assert desk.state == "sending" and "迟到回执" not in desk.result.toPlainText()
+        receive(active, {"op":"accepted","id":1})
+        assert active.commands.get_nowait() == {"op":"start","id":1}
+        receive(active, {"op":"done","id":1,"result":"takeover","steps":0,"message":"目标已变化"})
+        assert desk.state == "review" and "等待交还" in desk.status.text()
+        assert "已暂停" in desk.result.toPlainText()
+        desk.words.setPlainText("接管后不能发出")
+        desk.send.click()
+        desk._view("setup")
+        assert active.commands.empty() and not desk.send.isEnabled()
+        desk.release.click()
+        assert active.commands.get_nowait() == {"op":"release"}
+        receive(active, {"op":"released"})
+        assert not desk.state
+        desk.setup.click()
+        receive(viewer, "setup")
+        desk.pair.click()
+        receive(desk.peer, scope)
+        desk.arm.click()
+        receive(viewer, "visible")
+        receive(desk.peer, {"op":"armed"})
         receive(desk.peer, None)
         assert desk.failed
         desk._view("setup")

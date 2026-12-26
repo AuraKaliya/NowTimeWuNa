@@ -210,6 +210,61 @@ class LocalPipe(TestCase):
                     receiver.receive(.1)
                 self.assertIsNone(receiver._pipe)
 
+    def wire(self, sender, packet):
+        """保留一帧本次离线测试的字节，供真实管道重放反例使用。"""
+        with patch.object(ip.win32file, "WriteFile", wraps=ip.win32file.WriteFile) as write:
+            self.assertTrue(sender.send(packet))
+            return write.call_args.args[1]
+
+    def test_replay_after_repair(self):
+        """双方即使复用了测试配对码和动作编号，新连接也不接受旧任务或旧结果。"""
+        for from_host in (True, False):
+            with self.subTest(from_host=from_host):
+                first, second = self.pair()
+                sender, receiver = (first,second) if from_host else (second,first)
+                packet = {"op":"start" if from_host else "done", "id":1}
+                saved = self.wire(sender, packet)
+                self.assertEqual(receiver.receive(.2), packet)
+                first.close()
+                second.close()
+                first, second = self.pair()
+                sender, receiver = (first,second) if from_host else (second,first)
+                ip.win32file.WriteFile(sender._pipe, saved)
+                with self.assertRaises(DesktopError):
+                    receiver.receive(.2)
+                self.assertIsNone(receiver._pipe)
+                sender.close()
+
+    def test_duplicate_and_reflected_frame(self):
+        """重复帧和投给原发送者的同序号反向帧都不能作为新的输入授权。"""
+        for reflected in (False, True):
+            with self.subTest(reflected=reflected):
+                host, worker = self.pair()
+                saved = self.wire(host, {"op":"run", "id":1, "text":"仅一次"})
+                self.assertEqual(worker.receive(.2)["text"], "仅一次")
+                sender, receiver = (worker,host) if reflected else (host,worker)
+                ip.win32file.WriteFile(sender._pipe, saved)
+                with self.assertRaises(DesktopError):
+                    receiver.receive(.2)
+                self.assertIsNone(receiver._pipe)
+                sender.close()
+
+    def test_missing_frame_or_header(self):
+        """无当前配对前缀的原始 JSON 和跳号的合法帧都不得进入工作端。"""
+        for skipped in (False, True):
+            with self.subTest(skipped=skipped):
+                host, worker = self.pair()
+                if skipped:
+                    host.send({"op":"stop","id":1})
+                    ip.win32file.ReadFile(worker._pipe, 4096)
+                    host.send({"op":"start","id":2})
+                else:
+                    ip.win32file.WriteFile(host._pipe, ip._encode({"op":"start","id":1}))
+                with self.assertRaises(DesktopError):
+                    worker.receive(.2)
+                self.assertIsNone(worker._pipe)
+                host.close()
+
     def test_wrong_code(self):
         """双方只传随机数和带有角色及会话绑定的证明，错误配对时不得取得通信许可。"""
         proof_frames = []

@@ -10,7 +10,8 @@ from nowtime.core.observation import DesktopError
 HEARTBEAT = .4
 TIMEOUT = 3.0
 MODES = ("controls", "visual")
-RESULTS = ("complete", "located", "blocked", "stopped", "uncertain")
+_REVIEW = ("takeover", "uncertain")
+RESULTS = ("complete", "located", "blocked", "stopped", *_REVIEW)
 GESTURES = ("click", "scroll", "drag")
 
 
@@ -79,7 +80,7 @@ class Dispatch:
         self.accepted = False
 
     def arm(self):
-        """仅在查看器已确认阻断交互后调用。"""
+        """子会话确认只读，独立来宾核对范围后授权。"""
         require(self.state == "bound")
         self.state = "arming"
         return {"op":"arm"}
@@ -133,7 +134,7 @@ class Dispatch:
                     and set(data)=={"op","id","result","message","steps"} and data["result"] in RESULTS
                     and _text(data["message"],1600) and type(data["steps"]) is int and 0 <= data["steps"] <= 36)
             self.last = data
-            self.state = "review" if data["result"] == "uncertain" else "idle"
+            self.state = "review" if data["result"] in _REVIEW else "idle"
 
 
 class Permit:
@@ -145,7 +146,7 @@ class Permit:
 
     def is_set(self):
         """一旦超时立即锁死，迟到心跳不会使旧操作恢复。"""
-        if (self.worker.stop.is_set() or self.worker.current is not self
+        if (self.worker.closed or self.worker.stop.is_set() or self.worker.current is not self
                 or monotonic() >= self.worker.until):
             self.cancel.set()
         return self.cancel.is_set()
@@ -157,7 +158,11 @@ class Permit:
     def check(self):
         """写入临界点重新核对本机连接及作用域。"""
         require(not self.is_set())
-        self.worker.link.check()
+        try:
+            self.worker.link.check()
+        except DesktopError:
+            self.cancel.set()
+            raise
         require(not self.is_set())
 
 
@@ -169,7 +174,7 @@ class Worker:
         self.until = monotonic() + TIMEOUT
         self.number = self.pulse = 0
         self.current = self.thread = self.staged = None
-        self.armed = self.review = False
+        self.armed = self.review = self.closed = False
         self.outcomes = SimpleQueue()
 
     def execute(self, words, permit):
@@ -193,18 +198,20 @@ class Worker:
             return
         self.thread.join()
         result, message, steps = self.outcomes.get_nowait()
+        self.current.cancel.set()
         self.thread = self.current = None
-        self.review = result == "uncertain"
+        self.review = result in _REVIEW
         self.link.send({"op":"done","id":self.number,"result":result,"message":message,"steps":steps})
 
     def handle(self, data):
         """封闭的双向协议，父端不能指定活动窗口、路径或执行参数。"""
-        require(type(data) is dict and monotonic() < self.until and not self.stop.is_set())
+        now = monotonic()
+        require(type(data) is dict and not self.closed and now < self.until and not self.stop.is_set())
         op = data.get("op")
         if op == "ping":
             require(set(data) == {"op","n"} and type(data["n"]) is int and data["n"] == self.pulse+1)
             self.pulse += 1
-            self.until = monotonic() + TIMEOUT
+            self.until = now + TIMEOUT
             self.link.send({"op":"alive","n":self.pulse})
         elif op == "arm":
             require(self.pulse and not self.armed and set(data)=={"op"})
@@ -213,6 +220,7 @@ class Worker:
         elif op == "release":
             require(self.current is None and set(data)=={"op"})
             self.armed = False
+            self.closed = True
             return False
         elif op == "stop":
             require(self.armed and self.number > 0 and set(data)=={"op","id"}
@@ -243,6 +251,7 @@ class Worker:
 
     def serve(self):
         """断联只执行撤销和回收，不对另一端宣称安全交还。"""
+        require(not self.closed)
         released = False
         try:
             self.link.send(self.scope.packet())
@@ -254,10 +263,13 @@ class Worker:
                     released = True
                     break
         finally:
+            # 原连接只允许交还一次。先撤销所有输入，再等旧线程完成释放，不能带走暂存定稿。
+            self.closed, self.armed, self.staged = True, False, None
             if self.current:
                 self.current.cancel.set()
             if self.thread and self.thread.ident is not None:
                 self.thread.join()
+            self.thread = self.current = None
             self.executor.close()
         if released and not self.stop.is_set():
             self.link.send({"op":"released"})

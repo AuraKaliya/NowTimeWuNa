@@ -143,6 +143,8 @@ def _offscreen():
 
         given(ui, "PATHS", new=replace(PATHS, work_session=8))
         given(ui, "workspace_target", return_value=True)
+        credentials = given(ui, "check_credentials")
+        available = given(ui.window_capture, "available", return_value=True)
         valid = given(ui.workspace_pipe, "assert_child")
         connect = given(ui.workspace_pipe, "connect")
         build = given(workspace_task, "Executor")
@@ -196,6 +198,19 @@ def _offscreen():
         connect.assert_not_called()
         owner.side_effect = None
         owner.return_value = 0
+
+        # 输入配对码也不能绕过工作端自身的凭据和组件检查。
+        credentials.side_effect = ui.ProviderError("缺少配置")
+        panel.pair.click()
+        assert "缺少配置" in panel.status.text()
+        credentials.side_effect = None
+        panel.visual.click()
+        available.return_value = False
+        panel.pair.click()
+        assert "单窗采集" in panel.status.text()
+        connect.assert_not_called()
+        available.return_value = True
+        panel.visual.click()
 
         # 连接阶段目标被另一个进程替换，尚未派发授权。
         link = connect.return_value = _Link()

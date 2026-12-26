@@ -9,6 +9,7 @@ import math
 import os
 import re
 import secrets
+import struct
 from threading import Lock
 from time import monotonic
 
@@ -27,6 +28,8 @@ from nowtime.paths import PATHS
 
 
 _MAX = 1 << 20
+_HEADER = struct.Struct("!16sQ")
+_WIRE_MAX = _MAX + _HEADER.size
 _LOST = "工作桌面连接已中断，请核对两侧状态后重新配对。"
 _SESSION = "无法确认本机主桌面与工作桌面的会话归属，已停止。"
 _BAD = "工作桌面消息格式或大小不符合约定。"
@@ -121,6 +124,9 @@ def _sessions(child, server):
 
 def assert_child(child: int):
     """工作进程每次提交前独立复查，禁止根据启动参数推断实际输入归属。"""
+    if getattr(PATHS, "guest", False):
+        from .workspace_vm import assert_guest
+        return assert_guest(child)
     _sessions(child, False)
 
 
@@ -144,7 +150,7 @@ def _listen(name):
     return win32pipe.CreateNamedPipe(
         name, win32pipe.PIPE_ACCESS_DUPLEX | win32pipe.FILE_FLAG_FIRST_PIPE_INSTANCE,
         win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_NOWAIT
-        | win32pipe.PIPE_REJECT_REMOTE_CLIENTS, 1, _MAX, _MAX, 0, attrs)
+        | win32pipe.PIPE_REJECT_REMOTE_CLIENTS, 1, _WIRE_MAX, _WIRE_MAX, 0, attrs)
 
 
 def _client(name):
@@ -230,6 +236,8 @@ class Link:
         """成功构造后接管管道。持有进程句柄直至断连，防止进程号复用。"""
         self._pipe, self._stop, self._lock = pipe, stop, Lock()
         self._parent, self._child, self._server = parent, child, server
+        self._outbound = self._inbound = None
+        self._sent = self._received = 0
         self._pid, session = _peer(pipe, server)
         if session != (child if server else parent) or win32ts.ProcessIdToSessionId(self._pid) != session:
             raise DesktopError(_SESSION)
@@ -251,9 +259,22 @@ class Link:
                 or _peer(self._pipe, self._server) != (self._pid, self._child if self._server else self._parent)):
             raise DesktopError(_SESSION)
         _, available, first = win32pipe.PeekNamedPipe(self._pipe, 0)
-        if not 0 <= first <= min(available, _MAX) or available and not first:
+        if not 0 <= first <= min(available, _WIRE_MAX) or available and not first:
             raise DesktopError(_BAD)
         return first
+
+    def _unpack(self, frame):
+        """已配对的每个方向都需要本连接的收端标记和连续序号。协议异常直接断开。"""
+        if self._inbound is None:
+            return _decode(frame)
+        if len(frame) <= _HEADER.size:
+            raise DesktopError(_BAD)
+        tag, number = _HEADER.unpack_from(frame)
+        if tag != self._inbound or number != self._received + 1:
+            raise DesktopError(_BAD)
+        value = _decode(frame[_HEADER.size:])
+        self._received = number
+        return value
 
     def _transfer(self, mode, deadline, data=None, valid=None):
         """只在未写入任何字节时等待空间。断线、超时或坏帧终止整个连接。"""
@@ -268,16 +289,22 @@ class Link:
                             raise DesktopError(_LOST)
                         if valid is not None and not valid():
                             return False
-                        error, sent = win32file.WriteFile(self._pipe, data)
-                        if error or sent not in (0, len(data)):
+                        frame = data
+                        if self._outbound is not None:
+                            frame = _HEADER.pack(self._outbound, self._sent + 1) + data
+                        error, sent = win32file.WriteFile(self._pipe, frame)
+                        if error or sent not in (0, len(frame)):
                             raise DesktopError(_LOST)
                         if sent:
+                            # 写入零字节或被撤销均不占用序号，下条停止指令仍能送达。
+                            if self._outbound is not None:
+                                self._sent += 1
                             return True
                     elif size:
                         error, frame = win32file.ReadFile(self._pipe, size)
                         if error or len(frame) != size:
                             raise DesktopError(_BAD)
-                        decoded = _decode(frame)
+                        decoded = self._unpack(frame)
                         self._ready()
                         return decoded
                 left = deadline - monotonic()
@@ -328,11 +355,12 @@ class Link:
         self.send({"challenge": nonce})
         reply = read()
         other = reply.get("challenge")
-        if set(reply) != {"challenge"} or type(other) is not str or not re.fullmatch("[0-9a-f]{32}", other):
+        if (set(reply) != {"challenge"} or type(other) is not str or other == nonce
+                or not re.fullmatch("[0-9a-f]{32}", other)):
             raise DesktopError(_AUTH)
         local, remote = f"{os.getpid()}/{nonce}", f"{self._pid}/{other}"
         sides = (local, remote) if self._server else (remote, local)
-        binding = f"NowTime/1/{self._parent}/{self._child}/{sides[0]}/{sides[1]}".encode("ascii")
+        binding = f"NowTime/2/{self._parent}/{self._child}/{sides[0]}/{sides[1]}".encode("ascii")
         proofs = [hmac.digest(key, role + binding, "sha256").hex() for role in (b"worker/", b"host/")]
         self.send({"proof": proofs[int(self._server)]})
         reply = read()
@@ -341,6 +369,8 @@ class Link:
                 or not hmac.compare_digest(proof, proofs[int(not self._server)])):
             raise DesktopError(_AUTH)
         self.check()
+        # 公开挑战值仅用来区分连接和方向，不能代替身份、权限及配对证明。
+        self._inbound, self._outbound = bytes.fromhex(nonce), bytes.fromhex(other)
 
 
 def _open(code, child, server, stop):
