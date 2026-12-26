@@ -237,6 +237,14 @@ class Source:
             raise DesktopError("请选择一个有效的窗口或启用视觉后选择一块显示器。")
 
 
+@dataclass(frozen=True, repr=False)
+class WindowDetail:
+    """仅供只读问答裁切的单窗原尺寸 JPEG。与采样快照一起在观察历史内过期。"""
+
+    source: Snapshot
+    jpeg: bytes
+
+
 @dataclass(frozen=True)
 class Frame:
     version: int
@@ -249,6 +257,7 @@ class Frame:
     title: str = field(default="", repr=False)
     autonomous: bool = False
     collaboration: str = field(default="", repr=False, compare=False)
+    detail: WindowDetail | None = field(default=None, kw_only=True, repr=False, compare=False)
 
 
 def inside(point, box):

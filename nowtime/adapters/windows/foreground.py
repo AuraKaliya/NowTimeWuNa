@@ -345,7 +345,7 @@ def _capture(hwnd, rect):
     return _jpeg(_client_pixels(hwnd, rect))
 
 
-def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False):
+def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False, detail=None):
     # Timestamp the start, so a frame sampled during an input is not accepted
     # as post-action evidence simply because JPEG encoding completed later.
     started = time.monotonic()
@@ -357,6 +357,22 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False):
     try:
         # 文本探索也需遇到密码控件即停止，检查完整可见树但不因此采集图像。
         nodes = _scan(api, hwnd, rect, vision or strict_text)
+        _checkpoint(stop)
+        if vision and detail is not None:
+            # 两种分辨率共用一次客户区采样。采样后若新出现敏感字段，连缩图一起丢弃。
+            pixels = _client_pixels(hwnd, rect)
+            _checkpoint(stop)
+            _scan(api, hwnd, rect, True)
+            _checkpoint(stop)
+            # 限制持续观察的开销。小窗已是原始尺寸，超过预算只保留原有全局缩图。
+            if max(pixels.size) > 1440 and pixels.width * pixels.height <= 10_000_000:
+                pixels.save(detail, "JPEG", quality=90)
+                if detail.tell() > 2 * 1024 * 1024:
+                    detail.seek(0)
+                    detail.truncate()
+            image = _jpeg(pixels)
+        else:
+            image = _capture(hwnd, rect) if vision else None
     except comtypes.COMError as exc:
         # UIA_E_ELEMENTNOTAVAILABLE。页面切换可能在读取缓存节点时令其失效。
         # 只废弃本次只读采样，交给既有同源重采和超时逻辑，不能重发任何输入。
@@ -364,7 +380,6 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False):
             raise FrameMoved("控件树正在更新。") from exc
         raise
     _checkpoint(stop)
-    image = _capture(hwnd, rect) if vision else None
     current_pid, current_title = _target(hwnd)
     if pid != current_pid or not same_title(title, current_title):
         raise DesktopError("观察期间目标已变化，请重新选择。")

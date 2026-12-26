@@ -24,8 +24,7 @@ from PIL import Image, ImageChops, ImageDraw
 from nowtime.adapters.windows import foreground as d
 from nowtime.application.actions import pointer as virtual_pointer
 
-from nowtime.core.observation import Source, Frame
-from nowtime.core.observation import Rect
+from nowtime.core.observation import Source, Frame, Rect, WindowDetail
 
 _PERIOD = 0.2
 _TIMEOUT = 4.0
@@ -175,21 +174,28 @@ def _screen(api, source, expected, stop, version):
 def _sample(api, source, expected, stop, version):
     if source.monitor:
         return _screen(api, source, expected, stop, version)
+    detail = None
     if source.peers:
         snap = expected.sample(api, source.vision, stop)
     elif source.follow:
         snap = expected.sample(api, source.vision, stop, observe=d._observe)
     else:
-        snap = d._observe(api, source.hwnd, source.vision, expected=source, stop=stop)
-    return Frame(version, snap.created, False, snap.image, snap.text, snap, snap.rect, snap.title)
+        # 仅固定单窗保留同帧细节。文字授权、弹窗、整屏及窗口组沿用原采集方式。
+        with BytesIO() as data:
+            snap = d._observe(api, source.hwnd, source.vision, expected=source, stop=stop,
+                              detail=data if source.vision else None)
+            if snap.image and source.vision:
+                detail = WindowDetail(snap, data.getvalue())
+    return Frame(version, snap.created, False, snap.image, snap.text, snap, snap.rect, snap.title, detail=detail)
 
 
-def _thumbnail(frame):
+def _thumbnail(frame, size=(128, 72)):
+    """在授权概览上取样比较，不解码或复制原尺寸附图。"""
     if not frame.image:
         return None
     with Image.open(BytesIO(base64.b64decode(frame.image)), formats=["JPEG"]) as im:
-        im.draft("RGB", (128, 72))
-        return im.convert("RGB").resize((128, 72), Image.Resampling.BILINEAR)
+        im.draft("RGB", size)
+        return im.convert("RGB").resize(size, Image.Resampling.BILINEAR)
 
 
 def _different(a, b):
@@ -198,6 +204,21 @@ def _different(a, b):
     # Ignore JPEG noise and small blinking carets, keep localized/color-only changes.
     hist = ImageChops.difference(a, b).histogram()
     return any(sum(hist[i + 19 : i + 256]) >= 20 for i in (0, 256, 512))
+
+
+def _local_change(previous, current):
+    """捕捉全局缩图容易漏掉的小图标变化。空闲、细插入符或散布的压缩噪声不触发。"""
+    if not previous.detail or not current.detail or previous.image == current.image:
+        return False
+    a, b = (_thumbnail(f, (720, 405)) for f in (previous, current))
+    red, green, blue = ImageChops.difference(a, b).split()
+    delta = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+    mask = delta.point(lambda n: 255 if n >= 40 else 0)
+    box = mask.getbbox()
+    if not box:
+        return False
+    width, height = box[2] - box[0], box[3] - box[1]
+    return 3 <= width <= 180 and 3 <= height <= 144 and mask.histogram()[255] >= 8
 
 
 class Watch:
@@ -342,6 +363,7 @@ class Watch:
                         or getattr(previous.snapshot, "identities", None)
                         != getattr(frame.snapshot, "identities", None)
                         or _different(baseline, thumb)
+                        or _local_change(previous, frame)
                     )
                     if changed:
                         baseline = thumb
