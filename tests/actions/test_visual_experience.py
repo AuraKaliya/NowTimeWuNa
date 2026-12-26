@@ -41,6 +41,40 @@ class VisualExperienceTests(TestCase):
             self.assertEqual(self.file.read_bytes(), old)
             self.assertEqual(list(self.store.glob(".visual-*.tmp")), [])
 
+    def test_revoked_during_final_identity_check(self):
+        """写盘前核对程序版本也需时间，其间撤销授权不能替换原件或删除其它记录。"""
+        self.assertTrue(self.app.remember("crop", ["crop", "top_left"]))
+        old = self.file.read_bytes()
+        for action, args in ((self.app.remember, ("crop", ["crop", "top_right"])), (self.app.clear, ())):
+            with self.subTest(action=action.__name__), patch.object(xp, "_binding", return_value=self.app._owner) as bind:
+                self.assertFalse(action(*args, active=lambda: bind.call_count < 2))
+                self.assertEqual(self.file.read_bytes(), old)
+                self.assertEqual(list(self.store.iterdir()), [self.file])
+
+    def test_version_changes_during_read(self):
+        """读取历史期间软件被替换时，旧版线索不能交给下一步定位。"""
+        self.assertTrue(self.app.remember("crop", ["crop", "top_left"]))
+        original = xp._load
+
+        def upgrade(file):
+            """原件读出后、返回给调用方之前模拟就地升级。"""
+            rows = original(file)
+            self.info.return_value["FileVersionLS"] += 1
+            return rows
+
+        with patch.object(xp, "_load", side_effect=upgrade):
+            self.assertEqual(self.app.paths("crop"), [])
+
+    def test_executable_updated_during_version_query(self):
+        """文件身份不变时，就地更新程序也不能继续沿用旧版本的绑定。"""
+        def update(*args):
+            """在两次核实程序文件之间改写同一份文件。"""
+            self.exe.write_bytes(b"updated fixture")
+            return self.info.return_value
+
+        self.info.side_effect = update
+        self.assertFalse(self.app.available)
+
     def test_verified_history_only(self):
         """查询不创建记录，新会话按最近核实的经验排序，仅保留当前也存在的候选。"""
         self.assertTrue(self.app.available)

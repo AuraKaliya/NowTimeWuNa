@@ -83,6 +83,8 @@ class LocalLabels(TestCase):
         draft = ("草稿", (805,365,860,389))
         background = ("背景", (805,405,860,429))
         draw = ImageDraw.Draw(self.image)
+        draw.ellipse((740,370,759,383), outline="white", width=2)
+        draw.ellipse((747,374,752,379), fill="white")
         draw.line((738,417,764,417), fill="white")
         with self.assertRaises(DesktopError):
             self.run_check(eye, [draft, background])
@@ -92,6 +94,12 @@ class LocalLabels(TestCase):
                       [("草稿", (804,390,852,404)), background], [draft, background, ("关闭", eye.box)]):
             with self.subTest(lines=lines), self.assertRaises(DesktopError):
                 self.run_check(eye, lines)
+
+        draw.rectangle((739,369,760,384), fill="#303030")
+        draw.line((740,370,759,383), fill="white", width=2)
+        draw.line((740,383,759,370), fill="white", width=2)
+        with self.assertRaises(DesktopError):
+            self.run_check(eye, [draft, background])
 
     def test_scroll(self):
         """滚动前至少三行纵向排列，含危险文字或纯数字控件时放弃。"""
@@ -106,6 +114,40 @@ class LocalLabels(TestCase):
                       rows[:2]+[("颜色", (856,490,912,510))], rows+[("Export", (740,550,820,580))]):
             with self.assertRaises(DesktopError):
                 self.run_check(target, lines)
+
+    def test_free_layer_box_cannot_choose_between_two_columns(self):
+        """即使自由框选只提交一列，整行另一列的眼睛仍应否决点击。"""
+        self.goal = Goal("layer", "草稿一", "hidden")
+        draw = ImageDraw.Draw(self.image)
+        lines = [("草稿一", (805,365,860,389)), ("背景", (805,405,860,429))]
+        for x in (700, 740):
+            for y in (370, 410):
+                draw.ellipse((x, y, x+19, y+13), outline="white", width=2)
+                draw.ellipse((x+7, y+4, x+12, y+9), fill="white")
+        for x in (700, 740):
+            with self.assertRaises(DesktopError):
+                self.run_check(Target("layer", "goal", (x, 370, x+20, 384)), lines)
+
+    def test_free_layer_retry_cannot_replace_full_column(self):
+        """局部补读只补足同排后缀，不能推翻整列读到的名称、低分同名或禁用证据。"""
+        self.goal = Goal("layer", "草稿一", "hidden")
+        draw = ImageDraw.Draw(self.image)
+        for y in (370, 410):
+            draw.ellipse((740, y, 759, y+13), outline="white", width=2)
+            draw.ellipse((747, y+4, 752, y+9), fill="white")
+        eye = Target("layer", "goal", (740, 370, 760, 384))
+        row = (805, 365, 860, 389)
+        peer = ("背景", (805,405,860,429), .99)
+        full = [("草稿", row, .99), peer]
+        local = [("草稿一", row, .99), peer]
+        with patch.object(labels, "_read", side_effect=[full, local]):
+            labels.check(self.image, eye, self.goal, self.grant)
+        for old in ([("边框", row, .99), peer], [("草稿一二", row, .99), peer],
+                    [("草稿一", row, .71), peer], full+[("禁用", (865,365,920,389), .99)],
+                    [("草稿一", peer[1], .98), full[0]]):
+            with self.subTest(old=old), patch.object(labels, "_read", side_effect=[old, local]):
+                with self.assertRaises(DesktopError):
+                    labels.check(self.image, eye, self.goal, self.grant)
 
     def test_stop_and_errors(self):
         """接管、中止、超时、识字器失败或未退出时不留下许可。"""

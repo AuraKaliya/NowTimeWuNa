@@ -56,6 +56,15 @@ def _program(pid):
         handle.Close()
 
 
+def _revision(path):
+    """仅接受普通文件，同时识别程序被替换和就地升级。"""
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or not info.st_ino or not info.st_size
+            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise OSError
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
 def _binding(hwnd, expected):
     """前后核对进程出生时间。前半摘要区分安装，后半区分版本和被替换的程序文件。"""
     try:
@@ -68,10 +77,7 @@ def _binding(hwnd, expected):
         if path.stem.casefold() in {"python", "pythonw", "java", "javaw", "dotnet", "electron",
                                     "node", "applicationframehost", "wscript", "cscript"}:
             return None
-        info = path.lstat()
-        if (not stat.S_ISREG(info.st_mode) or not info.st_ino or not info.st_size
-                or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            return None
+        info = _revision(path)
         try:
             version = win32api.GetFileVersionInfo(str(path), "\\")
             numbers = (version["FileVersionMS"], version["FileVersionLS"])
@@ -79,12 +85,11 @@ def _binding(hwnd, expected):
             if exc.winerror not in (1812, 1813, 1814, 1815):
                 raise
             numbers = ()  # 无版本资源的程序按文件身份、体积和更新时间区分。
-        revision = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, *numbers)
         if (win32process.GetWindowThreadProcessId(hwnd)[1] != pid or window_tree.process(pid) != owner
-                or not os.path.samestat(info, path.lstat())):
+                or info != _revision(path)):
             return None
         app = sha256(str(path).casefold().encode()).hexdigest()[:32]
-        build = sha256(str(revision).encode()).hexdigest()[:32]
+        build = sha256(str(info + numbers).encode()).hexdigest()[:32]
         return pid, owner[0], app + build
     except (*_ERRORS, KeyError, TypeError):
         return None
@@ -139,7 +144,7 @@ def _load(file, *, rebuild=False):
             and isinstance(r[0], str) and re.fullmatch("[a-f0-9]{64}", r[0]) and _valid(*r[1:])]
 
 
-def _save(file, rows, active):
+def _save(file, rows, owner, active):
     """同目录写完整后原子替换。失败仅清理本次临时文件，不改原件。"""
     file.parent.mkdir(parents=True, exist_ok=True)
     tmp = NamedTemporaryFile(dir=file.parent, prefix=".visual-", suffix=".tmp", delete=False)
@@ -152,7 +157,8 @@ def _save(file, rows, active):
             tmp.write(raw)
             tmp.flush()
             os.fsync(tmp.fileno())
-        if not active():
+        # 先核对耗时的窗口身份和程序版本，再检查请求是否仍有效。
+        if not owner.available or not active():
             raise InterruptedError
         pending.replace(file)
     except BaseException:
@@ -184,8 +190,10 @@ class Experience:
         try:
             with _locked() as file:
                 if self.available:
-                    return [tuple(keys) for app, name, keys in _load(file)
-                            if name == kind and app == self._owner[2]][:3]
+                    matches = [tuple(keys) for app, name, keys in _load(file)
+                               if name == kind and app == self._owner[2]][:3]
+                    if matches and self.available:
+                        return matches
         except _ERRORS:
             pass
         return []
@@ -215,7 +223,7 @@ class Experience:
                             continue
                         count += 1
                     rows.append(row)
-                _save(file, rows, lambda: active() and self.available)
+                _save(file, rows, self, active)
                 return True
         except _ERRORS:
             return False
@@ -229,7 +237,7 @@ class Experience:
                 rows = _load(file)
                 others = [row for row in rows if row[0][:32] != self._owner[2][:32]]
                 if len(rows) != len(others):
-                    _save(file, others, lambda: active() and self.available)
+                    _save(file, others, self, active)
                 return True
         except _ERRORS:
             return False

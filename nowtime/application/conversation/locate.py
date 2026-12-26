@@ -1,10 +1,12 @@
 """用已获准的单窗图像在预览上标出一个候选。无采集、操作或持久化入口。"""
 
+from dataclasses import replace
 import json
 import re
 from time import monotonic
 
 from nowtime.application.actions.online import unique
+from nowtime.application.actions import visual, visual_goal
 from nowtime.application.conversation import local_intent, scene, turns
 from nowtime.application.conversation.interaction import same_view
 from nowtime.application.ports.registry import resolve
@@ -46,8 +48,18 @@ def requested(words):
 
 def matches(frame, live):
     """取景、工作线程和展示端共用帧身份核对，不能仅比较缩图。"""
-    return (scene._window(live) and live.version >= frame.version and live.created >= frame.created
-            and same_view(frame, live) and live.detail.jpeg == frame.detail.jpeg)
+    if (not scene._window(live) or live.version < frame.version or live.created < frame.created
+            or live.detail.jpeg != frame.detail.jpeg):
+        return False
+    if same_view(frame, live):
+        return True
+    # 部分自绘树每次读取都会重建单元格。只读标注不使用这些编号，仍逐一比对内容和位置。
+    def stable(source):
+        """仅消去树节点的瞬时编号，保留其余属性和采样来源。"""
+        nodes = tuple(replace(n, runtime_id=()) if n.role == 50024 else n for n in source.snapshot.controls)
+        return replace(source, snapshot=replace(source.snapshot, controls=nodes))
+
+    return same_view(stable(frame), stable(live))
 
 
 def _same(frame, current, stop):
@@ -105,13 +117,27 @@ def mark(provider, frame, words, stop, current):
     if len(controls) > 1:
         return _UNCLEAR, None
     try:
-        found = _ask(provider, _FIND, target, [frame.image], stop)
+        pixels = resolve("visual_regions")
+        image = scene._crop(frame, (0, 0, *scene._size(frame))) if target.endswith(("图标", "工具")) else None
+        choices, sheet = (pixels.icon_choices(image, visual_goal.Goal("find", target, "located").category)
+                          if image else ((), None))
         if not _same(frame, current, stop):
             return _STALE, None
-        boxes = found.get("matches")
-        if set(found) != {"matches"} or not isinstance(boxes, list) or len(boxes) != 1:
-            return _UNCLEAR, None
-        (x, y), detail = _inspect(frame, target, boxes[0])
+        found = (_ask(provider, visual.ICON, target, [frame.image, sheet], stop) if sheet else
+                 _ask(provider, _FIND, target, [frame.image], stop))
+        if not _same(frame, current, stop):
+            return _STALE, None
+        if sheet:
+            if set(found) != {"icon"}:
+                return _UNCLEAR, None
+            box = pixels.icon_at(choices, found["icon"])
+            x, y = pixels.center(box)
+            detail = pixels.jpeg(image, pixels.neighborhood(image.size, box), mark=box)
+        else:
+            boxes = found.get("matches")
+            if set(found) != {"matches"} or not isinstance(boxes, list) or len(boxes) != 1:
+                return _UNCLEAR, None
+            (x, y), detail = _inspect(frame, target, boxes[0])
         if controls and not inside((frame.rect[0] + x, frame.rect[1] + y), controls[0].box):
             return _UNCLEAR, None
         if not _same(frame, current, stop):

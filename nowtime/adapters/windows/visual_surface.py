@@ -32,6 +32,7 @@ class VisualSurface:
     def refresh(self):
         """每步回到完整视图，旧局部坐标和候选同时失效。"""
         self.view = (0, 0, *self.image.size)
+        self.indexed = False
         self.candidates = []
         self.target = self.probe = None
 
@@ -78,6 +79,55 @@ class VisualSurface:
         """一次只发送一种坐标系，局部定位仍映射至原始画面。"""
         return pixels.jpeg(self.image, self.view)
 
+    def proposal(self):
+        """从授权帧提名有文字和图形共同支持的对象。没有模型确认时没有动作。"""
+        if self.goal.kind == "connect":
+            from nowtime.adapters.vision import ports
+            found = ports.pair(self.image)
+            return pixels.Target("connect", "goal", *found) if found else None
+        if self.goal.kind == "layer":
+            from nowtime.adapters.vision import visual_layers
+            return visual_layers.proposal(self.image, self.goal, self.grant)
+        if self.goal.kind == "find":
+            from nowtime.adapters.vision import menu_view
+            if menu_view.requested(self.goal):
+                target = menu_view.proposal(self.image, self.goal, self.grant)
+                if not target:
+                    raise DesktopError("未能区分导出入口与快捷操作，没有点击。")
+                return target
+        if self.goal.kind == "find" and self.goal.target.endswith("工具"):
+            from nowtime.adapters.vision import list_view
+            if visual_labels.gpu_ocr.available():
+                return list_view.proposal(self.image, self.goal, self.grant)
+        return None
+
+    def suggest(self):
+        """候选归端口持有，外层只读其类型和当前帧证据。"""
+        target = self.proposal()
+        if not target:
+            return None
+        if not (target.role == self.goal.kind and target.key == "goal"
+                or target.key in NAVIGATION.get(target.role, ())):
+            raise ValueError("提名不属于本次目标")
+        self.candidates = [target]
+        return [target.role, target.key], target.evidence(self.image)
+
+    def icons(self):
+        """仅在明确的选工具任务使用当前原图的编号。"""
+        if self.goal.kind != "tool":
+            return (), None
+        return pixels.icon_choices(self.image, self.goal.category)
+
+    def identify(self, choices, index):
+        """编号转换为本帧候选，不能影响权限、动作类型或省略独立复核。"""
+        box = pixels.icon_at(choices, index)
+        target = pixels.Target("tool", "goal", box)
+        self.candidates = [target]
+        self.indexed = True
+        photos = target.evidence(self.image)
+        photos.append(pixels.jpeg(self.image, pixels.neighborhood(self.image.size, box, 38), scale=4))
+        return photos
+
     def zoom(self, raw):
         """只读放大从同一原图裁切，不操作软件滚轮。"""
         view = pixels.mapped(self.view, raw)
@@ -120,10 +170,23 @@ class VisualSurface:
             raise ValueError("没有唯一候选")
         return self.candidates[index-1]
 
-    def confirm(self, target):
+    def pointer_limit(self, target):
+        """应用专属限制只影响对应手势，定位和读图仍然可用。"""
+        from nowtime.adapters.apps.blender.input import pointer_limit
+        return pointer_limit(foreground.gui.GetClassName(self.root), target.kind)
+
+    def confirm(self, target, state):
         """复查文字与布局。对象和权限只能来自本轮，识字结果不进入模型或记忆。"""
+        if target.observation_only and state != "hidden":
+            raise DesktopError("未确认图层已经隐藏，没有点击。")
         try:
-            pixels.confirm_shape(self.image, target)
+            if target.role == "tool":
+                if not pixels.compatible_icon(self.image, target.box, self.goal.category):
+                    raise ValueError("图标轮廓与目标工具不一致，没有点击。")
+                if pixels.highlighted(self.image, target.box) != (state == "selected"):
+                    raise ValueError("选中标记与识别结果不一致，没有点击。")
+            if not self.indexed or state != "selected":
+                pixels.confirm_shape(self.image, target)
         except ValueError as exc:
             raise DesktopError(str(exc)) from exc
         visual_labels.check(self.image, target, self.goal, self.grant)
@@ -137,7 +200,7 @@ class VisualSurface:
 
     def arm(self, target, probe):
         """只为当前唯一候选授予一次提交机会，已通过的导航不能循环触发。"""
-        if (self.done or self.target or not any(c is target for c in self.candidates)
+        if (self.done or self.target or target.observation_only or not any(c is target for c in self.candidates)
                 or target.role == "find" or self._visit(target) in self.seen):
             raise DesktopError("没有新的安全操作，已停止探索。")
         self.target, self.probe = target, probe
@@ -163,7 +226,8 @@ class VisualSurface:
         before = self.image
         visited = self._visit(target)
         self.target = None
-        after = visual_input.perform(self.snap, stop, before, target.kind, target.box, target.end)
+        after = visual_input.perform(self.snap, stop, before, target.kind, target.box, target.end,
+                                     purpose=target.role)
         self.image = after
         try:
             if not target.changed(before, after):

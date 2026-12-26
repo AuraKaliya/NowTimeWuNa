@@ -41,7 +41,7 @@ class Goal:
     def category(self):
         """已知工具单独积累路径，其他任务按业务类型隔离。"""
         if self.kind in ("tool", "find"):
-            return _TOOL.get(self.target.removesuffix("工具"), self.kind)
+            return _TOOL.get(re.sub(r"(?:工具|图标)$", "", self.target), self.kind)
         return self.kind
 
 
@@ -105,13 +105,17 @@ def parse(words):
     words = _clean(words)
     if _BAD.search(words):
         return None
-    if match := re.fullmatch(r"(?:找一下|找到(?!并选中)|寻找|查找|找找|探索|定位|找(?!到))(?:一下)?(?:这个软件的)?"
-                             rf"({_LABEL})", words):
-        return Goal("find", match[1].strip(), "located") if match[1].strip() else None
-    if match := re.fullmatch(r"(?:选中|切换到|选择|切换为|启用|点击|使用|选用|打开|找到并选中)"
+    # “再次”仅修饰点名选工具，仍需本轮定位并核实选中状态，不接受上次对象或位置。
+    if match := re.fullmatch(r"(?:(?:再次|再|重新)?(?:选中|切换到|选择|切换为|选用|找到并选中)|启用|点击|使用|打开)"
                              r"(?:左侧|右侧|上方)?(?:工具栏(?:中|里|上)?的?)?(\w{1,10}?)(?:工具|图标)?", words):
         if match[1] in _TOOL:
             return Goal("tool", match[1], "selected")
+    # 避免将另一项动作整体吞入自由填写的查找名称、图层名或端口名。
+    if re.search(r"(?:并|再次?|重新|同时)(?:把|将|选中|选择|切换|点击|启用|使用|选用|打开|展开|隐藏|显示|连接|找到)", words):
+        return None
+    if match := re.fullmatch(r"(?:找一下|找到(?!并选中)|寻找|查找|找找|探索|定位|找(?!到))(?:一下)?(?:这个软件的)?"
+                             rf"({_LABEL})", words):
+        return Goal("find", match[1].strip(), "located") if match[1].strip() else None
     if match := re.fullmatch(r"(?:打开|展开|切换到|显示)(图层|属性|工具|颜色|历史|导航|预览|画笔|时间轴)(面板|选项卡)", words):
         return Goal("panel", match[1], "visible")
     action = r"(隐藏|显示出|显示|藏起)"

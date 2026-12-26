@@ -11,7 +11,7 @@ import unittest
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import win32con
 import win32gui
@@ -51,6 +51,17 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(d.same_title("*草稿", "草稿"))
         self.assertFalse(d.same_title("草稿", "另一个"))
         self.assertFalse(d.same_title("草稿", "**草稿"))
+
+    def test_document_modified_marker(self):
+        """仅相同文档与大小的中段未保存标记可以改变。"""
+        clean = "scene.ora (1.2 MiB)  - Krita"
+        dirty = "scene.ora (1.2 MiB) * - Krita"
+        self.assertTrue(d.same_title(clean, dirty))
+        self.assertTrue(d.same_title(dirty, clean))
+        self.assertTrue(d.same_title(d._clean(clean), d._clean(dirty)))
+        for other in (dirty.replace("1.2", "2.4"), dirty.replace("scene", "other"),
+                      dirty.replace("Krita", "editor"), dirty.replace("*", "**")):
+            self.assertFalse(d.same_title(clean, other))
 
     def test_window_reuse_fails_before_observing(self):
         with (
@@ -202,6 +213,30 @@ class SamplingTests(unittest.TestCase):
             release.set()
             self.assertTrue(watch.wait_closed())
         self.assertEqual(events, [])
+
+    def test_rebuild_only_failed_read_cache(self):
+        """工具切换时只重取只读缓存，权限错误、树上限和持续故障不能放行。"""
+        api, ui = Mock(), Mock()
+        root = api.ElementFromHandle.return_value
+        root.CurrentNativeWindowHandle = 0
+        root.CurrentIsPassword = False
+        root.CurrentName = "sample"
+        read = root.FindAllBuildCache
+        fail = d.comtypes.COMError(-2147467259, "繁忙", None)
+        denied = d.comtypes.COMError(-2147024891, "拒绝访问", None)
+        with (patch.object(d, "_UI", ui), patch.object(d.time, "sleep"),
+              patch.object(d.win32process, "GetWindowThreadProcessId", return_value=(4,19))):
+            read.side_effect = [fail, Mock(Length=0), Mock(Length=1401)]
+            self.assertEqual(d._scan(api, 10, RECT, True, complete=True), ())
+            self.assertEqual(read.call_count, 2)
+            with self.assertRaisesRegex(d.DesktopError, "过多"):
+                d._scan(api, 10, RECT, True, complete=True)
+            for error, attempts in ((fail, 3), (denied, 1)):
+                read.reset_mock()
+                read.side_effect = error
+                with self.assertRaises(d.comtypes.COMError):
+                    d._scan(api, 10, RECT, True, complete=True)
+                self.assertEqual(read.call_count, attempts)
 
     def test_expired_cached_control_discards_the_sample(self):
         """浏览器重新渲染时节点可能在读缓存前失效。整帧重采，不沿用先前控件或拍照。"""

@@ -171,7 +171,8 @@ def _session():
             _user.SetThreadDpiAwarenessContext(old)
 
 
-def _scan(api, hwnd, rect, vision):
+def _scan(api, hwnd, rect, vision, *, complete=False):
+    """普通快照限制展示项数。视觉输入在本机保留全部受检控件用于否决，仍受敏感扫描上限约束。"""
     from nowtime.adapters.windows.window_tree import process
 
     root = api.ElementFromHandle(hwnd)
@@ -204,7 +205,18 @@ def _scan(api, hwnd, rect, vision):
         cache.AddProperty(getattr(_UI, "UIA_" + prop + "PropertyId"))
     visible = api.CreatePropertyCondition(_UI.UIA_IsOffscreenPropertyId, False)
     condition = api.CreateAndCondition(api.ControlViewCondition, visible)
-    nodes = root.FindAllBuildCache(_UI.TreeScope_Descendants, condition, cache)
+    # 工具切换时无障碍提供者会短暂重建树，甚至只报告 E_FAIL。
+    # 仅重取当前树的只读缓存，仍需完整扫描，失败绝不拿旧控件或空列表放行。
+    for delay in (.025, .075, 0):
+        try:
+            nodes = root.FindAllBuildCache(_UI.TreeScope_Descendants, condition, cache)
+            break
+        except comtypes.COMError as exc:
+            if not delay or exc.hresult & 0xffffffff != 0x80004005:
+                raise
+            time.sleep(delay)
+    if (vision or complete) and nodes.Length > 1400:
+        raise DesktopError("窗口控件过多，无法完整检查敏感字段。请关闭视觉。")
     controls = []
     row_index = None
     x, y, right, bottom = rect
@@ -223,7 +235,7 @@ def _scan(api, hwnd, rect, vision):
             if vision:
                 raise DesktopError("页面含敏感字段，已阻止截图。请关闭视觉或切换窗口。")
             continue
-        if len(controls) >= 128 and not file_view:
+        if len(controls) >= 128 and not file_view and not complete:
             if not vision:
                 break
             continue
@@ -280,12 +292,10 @@ def _scan(api, hwnd, rect, vision):
                 focused=obj.GetCachedPropertyValueEx(_UI.UIA_HasKeyboardFocusPropertyId, True) is True,
             )
         )
-    if vision and nodes.Length > 1400:
-        raise DesktopError("窗口控件过多，无法完整检查敏感字段。请关闭视觉。")
     if file_view and len(controls) > 128:
         # 资源管理器可能在文件列表之前返回大量工具栏与导航控件。
         controls.sort(key=lambda node: (node.role not in (50007, 50029), node.selected is not True))
-    return tuple(controls[:128])
+    return tuple(controls if complete else controls[:128])
 
 
 def _bitmap(rect, draw):

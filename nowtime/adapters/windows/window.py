@@ -68,10 +68,12 @@ def _clean(value, limit=96):
 
 def same_title(a: str, b: str) -> bool:
     """仅允许未保存标记变化，避免把其他页面当作原始窗口。"""
+    from nowtime.adapters.apps.krita import modified_title
     return (
         a == b
         or (a.startswith("*") and a[1:].lstrip() == b)
         or (b.startswith("*") and b[1:].lstrip() == a)
+        or modified_title(a, b) or modified_title(b, a)
     )
 
 

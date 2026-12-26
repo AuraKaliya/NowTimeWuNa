@@ -34,7 +34,7 @@ def neighborhood(size, box, margin=80):
     return max(0, x-2*margin), max(0, y-margin), min(size[0], r+2*margin), min(size[1], b+margin)
 
 
-def jpeg(image, region=None, *, mark=None, limit=1440):
+def jpeg(image, region=None, *, mark=None, limit=1440, scale=1):
     """仅生成本次授权的传输副本。框线在候选区外，不污染原始像素。"""
     part = image.crop(region) if region else image.copy()
     if mark:
@@ -42,10 +42,56 @@ def jpeg(image, region=None, *, mark=None, limit=1440):
         x, y, r, b = mark
         draw = ImageDraw.Draw(part)
         draw.rectangle((x-l-3, y-t-3, r-l+2, b-t+2), outline="#ff31b0", width=2)
+    if scale > 1:
+        part = part.resize((part.width * scale, part.height * scale), Image.Resampling.BICUBIC)
     part.thumbnail((limit, limit), Image.Resampling.LANCZOS)
     buf = BytesIO()
     part.save(buf, format="JPEG", quality=92)
     return b64encode(buf.getvalue()).decode("ascii")
+
+
+def _crop_strokes(image, box):
+    """交叉点之外的笔画应伸向相对的两角，不能仅凭四条长线认定裁切。"""
+    l, t, r, b = box
+    try:
+        ink = _ink(image, (l-1, t-1, r+1, b+1))[1:-1, 1:-1]
+    except ValueError:
+        return False
+    h, w = ink.shape
+    return (ink[0, :w//2].any() and ink[-1, w//2:].any()
+            and ink[:h//2, 0].any() and ink[h//2:, -1].any()
+            and not ink[:max(1, h*2//25), w*3//4:].any()
+            and not ink[-max(1, h*2//25):, :w//4].any())
+
+
+def compatible_icon(image, box, category):
+    """自由框选与编号图共用轮廓否决。裁切的两条折线应在左上和右下相交。"""
+    from nowtime.adapters.vision import tool_grid
+    return tool_grid.plausible(image, box, category) and (category != "crop" or _crop_strokes(image, box))
+
+
+def icon_choices(image, category):
+    """从这一帧提名工具图标。稀疏场景沿用原有的全图定位和补看。"""
+    from nowtime.adapters.vision import tool_grid
+    boxes = tool_grid.tiles(image)
+    if len(boxes) < 4:
+        return (), None
+    # 形状只能否决，保留其它工具作为对照，禁止把仅剩一项当作语义证据。
+    valid = [compatible_icon(image, box, category) for box in boxes]
+    if category in ("crop", "rectangle") and any(valid):
+        # 保留相邻项供辨别，不让数十个无关笔画淹没小图标。
+        keep = [i for i in range(len(boxes)) if any(valid[max(0,i-1):i+2])]
+        boxes = [boxes[i] for i in keep]
+        valid = [valid[i] for i in keep]
+    choices = tuple(box if ok else None for box, ok in zip(boxes, valid))
+    return choices, tool_grid.sheet(image, boxes)
+
+
+def icon_at(choices, index):
+    """编号只在配套图表中有效，不接受空位、布尔值、越界或已否决项。"""
+    if type(index) is not int or not 1 <= index <= len(choices) or not choices[index-1]:
+        raise ValueError("未识别到匹配的工具图标")
+    return choices[index-1]
 
 
 def _ink(image, box):
@@ -81,6 +127,11 @@ def locate(image, view, raw, role):
     bound = 64 if role == "port" else 144
     if h > bound or w > (bound if icon else 460) or icon and not .38 <= w/h <= 2.6:
         raise ValueError("候选过大或跨越多个对象")
+    if role == "port":
+        from nowtime.adapters.vision import ports
+        contour = ports.refine(image, box)
+        if contour != box:
+            return contour
     ink = _ink(image, box)
     top, bottom = _span(ink.any(axis=1))
     if not icon:
@@ -128,6 +179,29 @@ def _linked(mask, start, end):
                 if mask[m,n] and (m,n) not in seen:
                     seen.add((m,n))
                     pending.append((m,n))
+    return False
+
+
+def highlighted(image, box):
+    """图标内圈须与同栏底色存在可见差异，不能把复核用的标记框当作已选中。"""
+    l, t, r, b = box
+    if l < 1 or t < 1 or r >= image.width or b >= image.height:
+        return False
+    patch = np.asarray(image.crop((l-1, t-1, r+1, b+1)), dtype=np.int16)
+    inside = np.median(np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1])), axis=0)
+    # 同一方向两侧应都有底板边界，避开贴窗口边缘时缺失的一侧。
+    for axis in (0, 1):
+        size = (b-t, r-l)[axis]
+        a, z = (t, b) if not axis else (l, r)
+        lo, hi = max(0, a-size), min(image.size[1-axis], z+size)
+        if not (a-lo >= 3 and hi-z >= 3):
+            continue
+        strip = np.asarray(image.crop((l,lo,r,hi) if not axis else (lo,t,hi,b)), dtype=np.int16)
+        colors = np.median(strip, axis=1-axis)
+        for step in range(2, min(a-lo, hi-z)+1):
+            left, right = colors[a-lo-step], colors[z-lo+step-1]
+            if np.max(abs(left-right)) < 15 and np.max(abs(left-inside)) >= 24:
+                return True
     return False
 
 
@@ -240,7 +314,9 @@ def _scrolled(before, after, box, downward):
     """验证列表中的多行内容按预期方向整体移动。保留有纹理的列，排除纯色背景。"""
     parts = []
     for frame in (before, after):
-        image = frame.crop(box).convert("L")
+        # 内容与右侧滚动条滑块的位移方向相反。只从文字主体取平移证据，整框仍限制外部变化。
+        l, t, r, bottom = box
+        image = frame.crop((l, t, r-(r-l)//12, bottom)).convert("L")
         image.thumbnail((240, 360))
         parts.append(np.asarray(image, dtype=np.int16))
     a, b = parts
@@ -267,6 +343,7 @@ class Target:
     key: str
     box: Box
     end: Box | None = None
+    observation_only: bool = False
 
     @property
     def kind(self):
@@ -277,8 +354,13 @@ class Target:
 
     def evidence(self, image, *, overview=True):
         """输出全图和原图局部。次序固定，两个端点分别供复查。"""
-        return ([jpeg(image)] if overview else []) + [jpeg(image, neighborhood(image.size, box, 120), mark=box)
-                                for box in (self.box, self.end) if box]
+        views = [jpeg(image)] if overview else []
+        for box in (self.box, self.end):
+            if box:
+                small = self.role in ("tool", "layer", "connect", "menu", "find") and box[2]-box[0] <= 120
+                region = neighborhood(image.size, box, 68 if small else 120)
+                views.append(jpeg(image, region, mark=box, scale=3 if small else 1))
+        return views
 
     def changed(self, before, after):
         """核对角色对应的变化位置。业务语义、方向及无关项还需独立复查。"""

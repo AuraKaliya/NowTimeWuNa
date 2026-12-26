@@ -15,6 +15,22 @@ from nowtime.application.actions import pointer
 from nowtime.core.observation import DesktopError, Snapshot, Takeover, contained, intersects
 
 
+_TREE, _CELL, _PANE, _LIST_ITEM = 50023, 50024, 50032, 50007
+
+
+def _same_nodes(before, after):
+    """树单元格可能每次采样都重建。只忽略这一类非接收对象的编号变化，连焦点也须一致。"""
+    if len(before) != len(after):
+        return False
+    for old, new in zip(before, after):
+        if old.focused != new.focused:
+            return False
+        if old != new and not (old.role == _CELL and old.runtime_id and new.runtime_id
+                               and replace(old, runtime_id=new.runtime_id) == new):
+            return False
+    return True
+
+
 def _scope(snap, stop):
     """只接纳原授权画面。新开启的专业对象权限也不能通过坐标使用。"""
     options, frame = stop.options, stop.frame
@@ -70,14 +86,12 @@ def _capture(api, snap, stop):
         raise DesktopError("软件实例已变化，请重新授权。")
     if process[1].casefold() in {"firefox", "iexplore", "chrome", "msedge", "explorer"}:
         raise DesktopError("浏览器和文件窗口请使用专用操作入口。")
-    nodes = d._scan(api, snap.hwnd, snap.rect, True)
-    if len(nodes) >= 128:
-        raise DesktopError("窗口可见控件过多，无法完整核实视觉操作区域。")
+    nodes = d._scan(api, snap.hwnd, snap.rect, True, complete=True)
     if _guard(snap, stop).title != bound.title:
         raise DesktopError("窗口标题正在变化，请重新观察。")
     image = d._client_pixels(snap.hwnd, snap.rect)
-    latest = d._scan(api, snap.hwnd, snap.rect, True)
-    if _guard(snap, stop).title != bound.title or nodes != latest:
+    latest = d._scan(api, snap.hwnd, snap.rect, True, complete=True)
+    if _guard(snap, stop).title != bound.title or not _same_nodes(nodes, latest):
         raise DesktopError("取景期间控件发生变化，请重新观察。")
     return image, nodes, bound
 
@@ -133,13 +147,92 @@ def _visible(hwnd, start, end):
             raise DesktopError("视觉目标或路径已被遮挡，已暂停。")
 
 
-def _receiver(api, snap, stop, nodes, first, last):
+def _icon_cell(box, cell):
+    """只接受完整落在一个紧凑单元格中部的视觉图标，拒绝整行、边缘及片段。"""
+    l, t, r, b = cell.box
+    w, h = r-l, b-t
+    x, y = _center(box)
+    return (contained(box, cell.box) and min(w, h) >= 12 and max(w, h) <= 80
+            and .65 <= w/h <= 1.5 and box[2]-box[0] >= w/3 and box[3]-box[1] >= h/3
+            and abs(x-cell.center[0]) <= w/4 and abs(y-cell.center[1]) <= h/4)
+
+
+def _tool_strip(panel, button):
+    """工具箱应是足以容纳一列或一排同类按钮的窄条。"""
+    a, b, c, e = panel.box
+    l, t, r, bottom = button.box
+    width, length = sorted((c-a, e-b))
+    return (contained(button.box, panel.box) and length >= 2*width
+            and length >= 3*max(r-l, bottom-t) and width <= 4*min(r-l, bottom-t))
+
+
+def _icon_control(goal, box, overlaps, nodes):
+    """仅否决视觉候选，控件几何不参与产生或调整坐标。"""
+    panels = [n for n in nodes if n.role == _PANE and contained(box, n.box)]
+    if goal.kind == "tool" and goal.result == "selected":
+        buttons = [n for n in overlaps if n.role == controls.TOGGLE]
+        if len(buttons) != 1:
+            return None
+        button = buttons[0]
+        if button.name or button.checked is not False or not _icon_cell(box, button):
+            return None
+        l, t, r, b = button.box
+        # 工具栏必须呈条状。列表项偶尔会虚报横跨整个边栏的范围，实际命中仍必须是工具。
+        bars = [p for p in panels if _tool_strip(p, button)]
+        if not bars:
+            return None
+        for item in overlaps:
+            if item is button:
+                continue
+            a, y, c, end = item.box
+            if (item.role != _LIST_ITEM or c-a < 5*(r-l) or end-y > 2*(b-t)
+                    or any(contained(item.box, panel.box) for panel in bars)):
+                return None
+        return button
+    elif goal.kind == "layer" and goal.result in ("hidden", "visible") and len(overlaps) == 2:
+        tree, cell = sorted(overlaps, key=lambda node: node.role)
+        if (tree.role == _TREE and not tree.name and cell.role == _CELL and cell.name == goal.target
+                and _icon_cell(box, cell) and contained(cell.box, tree.box)
+                and cell.box[0]-tree.box[0] <= (cell.box[2]-cell.box[0])/2
+                and tree.box[2]-tree.box[0] >= 3*(cell.box[2]-cell.box[0])
+                and any(contained(tree.box, p.box) for p in panels)):
+            # 同一行的多个单元格可共享名称，另一行出现同名则无法唯一核实。
+            if any(n.role == _CELL and n.name == cell.name and intersects(n.box, tree.box)
+                   and not n.box[1] <= cell.center[1] < n.box[3] for n in nodes):
+                return None
+            return tree
+    return None
+
+
+def _check_icon(api, snap, hwnd, point, expected):
+    """实时命中必须就是同进程的稳定工具开关或树视图，禁止向上寻找可接受的祖先。"""
+    if not expected.runtime_id:
+        raise DesktopError("无法确认图标所在控件的身份。")
+    hit = d._check_hit(api, point, expected, exact=True)
+    controls.safe(hit)
+    bounds = hit.CurrentBoundingRectangle
+    native = controls.native(hit)
+    if (hit.CurrentProcessId != snap.pid or native not in (0, hwnd)
+            or (bounds.left, bounds.top, bounds.right, bounds.bottom) != expected.box):
+        raise DesktopError("图标命中的控件或位置已变化。")
+    return native, hit.CurrentClassName
+
+
+def _receiver(api, snap, stop, nodes, first, last, purpose=None):
     """结构化控件和保护区域优先。起终点及拖动路径只接受同一自绘宿主。"""
     corridor = (min(first[0], last[0]), min(first[1], last[1]),
                 max(first[2], last[2]), max(first[3], last[3]))
-    for node in nodes:
-        if intersects(corridor, node.box) and (node.role not in d._CONTAINERS or not node.enabled
-                                               or node.blocked or controls.HIGH_IMPACT.search(node.name)):
+    nearby = [n for n in nodes if intersects(corridor, n.box)]
+    if any(not n.enabled or n.blocked or controls.HIGH_IMPACT.search(n.name)
+           or d._RISK.search(n.name) or d._SECRET.search(n.name) for n in nearby):
+        raise DesktopError("此处存在独立控件或受限区域，已停止视觉操作。")
+    overlaps = [n for n in nearby if n.role not in d._CONTAINERS]
+    expected = None
+    if overlaps:
+        goal = getattr(stop, "visual_goal", None)
+        if goal and purpose == goal.kind and purpose in ("tool", "layer"):
+            expected = _icon_control(goal, first, overlaps, nodes)
+        if not expected:
             raise DesktopError("此处存在独立控件或受限区域，已停止视觉操作。")
     start, end = _center(first), _center(last)
     hwnd = controls.recipient(snap, start, stop)
@@ -151,7 +244,8 @@ def _receiver(api, snap, stop, nodes, first, last):
     if host.CurrentControlType not in d._CONTAINERS or controls.native(host) not in (0, hwnd):
         raise DesktopError("此区域无法核实为自绘界面。")
     _visible(hwnd, start, end)
-    return hwnd, d._rect(hwnd), tuple(host.GetRuntimeId() or ())
+    checked = _check_icon(api, snap, hwnd, start, expected) if expected else None
+    return hwnd, d._rect(hwnd), (tuple(host.GetRuntimeId() or ()), checked)
 
 
 class _Permit:
@@ -162,20 +256,25 @@ class _Permit:
         self.is_set, self.wait = stop.is_set, stop.wait
         self.stop, self.recheck = stop, recheck
 
-    def before_write(self):
+    def before_write(self, *, check=None):
         """所有前置检查通过后才能将本步标记为可能已发出。"""
         self.recheck()
         if not self.stop.ctx or self.stop.ctx.submission != "未发出":
             raise DesktopError("本次视觉操作许可已失效或已使用。")
+        if check is not None:
+            # 先完成等待和委托对象复核，再采样点击的实际输入路由。
+            # 原许可仍须在采样后核对接管历史、取消信号，最后占用提交权。
+            check()
+            d._checkpoint(self.stop)
         self.stop.before_write()
 
 
-def _send(api, snap, stop, image, kind, first, last):
+def _send(api, snap, stop, image, kind, first, last, purpose):
     """同一授权仅发送一项定向手势，拒绝旧帧、重放和跨控件拖动。"""
     fresh, nodes, bound = _capture(api, snap, stop)
     if not canvas._same(image, fresh):
         raise DesktopError("视觉目标所在画面已变，已停止旧计划。")
-    receiver = _receiver(api, bound, stop, nodes, first, last)
+    receiver = _receiver(api, bound, stop, nodes, first, last, purpose)
     hwnd, rect, _ = receiver
     start, end = _center(first), _center(last)
 
@@ -192,17 +291,25 @@ def _send(api, snap, stop, image, kind, first, last):
         """首次按下或滚动之前，确认等待期间屏幕和接收者均未变化。"""
         d._checkpoint(stop, .04)
         current, latest, live = _capture(api, snap, stop)
-        if live.title != bound.title or not canvas._same(image, current) or latest != nodes:
+        if live.title != bound.title or not canvas._same(image, current) or not _same_nodes(nodes, latest):
             raise DesktopError("视觉目标已改变，未提交本步。")
-        if _receiver(api, live, stop, latest, first, last) != receiver:
+        if _receiver(api, live, stop, latest, first, last, purpose) != receiver:
             raise Takeover("视觉目标的接收窗口已改变。")
         in_progress()
 
     permit = _Permit(stop, recheck)
-    if kind == "drag":
+    from nowtime.adapters.apps import inkscape
+    inkscape.require_idle(bound)
+    ink = inkscape.owner(bound)
+    if ink:
+        if kind != "click":
+            raise DesktopError("这个 Inkscape 窗口未核实后台滚动或拖动。")
+        inkscape.select(bound, hwnd, start, permit, pointer.progress, ink, purpose)
+    elif kind == "drag":
         background._drag(bound, hwnd, start, end, nodes, permit, check=in_progress)
     elif kind == "click":
-        canvas._select(bound, hwnd, start, permit, progress=pointer.progress)
+        with input_focus.directed_click(hwnd) as click:
+            canvas._select(bound, hwnd, start, click.wrap(permit), progress=click.progress(pointer.progress))
     else:
         # 滚轮可由默认过程向父窗转发，因此只允许完整授权的顶层客户区。
         if d.foreground_root(snap.hwnd) != snap.hwnd:
@@ -213,9 +320,12 @@ def _send(api, snap, stop, image, kind, first, last):
         background._message(hwnd, wc.WM_MOUSEWHEEL, (delta & 65535) << 16, packed)
 
 
-def perform(snap, stop, image, kind, box, end_box=None):
+def perform(snap, stop, image, kind, box, end_box=None, *, purpose=None):
     """仅返回提交后连续两次读取一致的变化画面。业务结果仍须由上层独立核实。"""
     _scope(snap, stop)
+    from nowtime.adapters.apps.blender.input import pointer_limit
+    if reason := pointer_limit(gui.GetClassName(d.foreground_root(snap.hwnd)), kind):
+        raise DesktopError(reason)
     channel = "scroll" if kind in ("scroll_up", "scroll_down") else kind
     if channel not in stop.options.visual_gestures:
         raise DesktopError("此窗口的该项后台手势尚未确认可用。")
@@ -232,7 +342,7 @@ def perform(snap, stop, image, kind, box, end_box=None):
             root = d.foreground_root(snap.hwnd)
             before = input_focus.require_background(root)
             try:
-                _send(api, snap, stop, image, kind, first, last)
+                _send(api, snap, stop, image, kind, first, last, purpose if kind == "click" else None)
                 previous = None
                 for _ in range(10):
                     d._checkpoint(stop, .045)

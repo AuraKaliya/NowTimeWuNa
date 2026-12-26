@@ -81,18 +81,22 @@ def _near(box, other):
     return abs(pixels.center(box)[1] - pixels.center(other)[1]) <= max(4, (other[3]-other[1])*.36)
 
 
-def _named(lines, target, goal):
-    """文字必须直接落在候选上。顶栏菜单还须有同排其它标准菜单作旁证。"""
+def _named(lines, target, goal, *, image=None, grant=None):
+    """文字必须直接落在候选上。多菜单沿用同排旁证，孤立的文件菜单另验下拉标记。"""
     if target.role == "panel":
         names = _PANEL.get(goal.target, ())
     else:
         names = (_MENU if target.role == "menu" else _TAB).get(target.key, ())
+    row = [(re.sub(r"\s*[（(]&?[a-z][)）]$", "", text.casefold()), box, score)
+           for text, box, score in lines if _near(target.box, box)]
+    if (target.role == "menu" and target.key == "file" and image is not None and grant is not None
+            and not any(name in alternatives for name, _, _ in row
+                        for key, alternatives in _MENU.items() if key != "file")):
+        from nowtime.adapters.vision import menu_view
+        return menu_view.single_file(image, row, target, goal, grant)
     x, y = pixels.center(target.box)
     matched = peer = 0
-    for text, box, score in lines:
-        if not _near(target.box, box):
-            continue
-        name = re.sub(r"\s*[（(]&?[a-z][)）]$", "", text.casefold())
+    for name, box, score in row:
         a, b, c, d = box
         if a <= x < c and b <= y < d:
             if (score < .9 or name not in names
@@ -110,14 +114,23 @@ def _layer(image, lines, target, goal):
     """仅核对唯一同名行与可见性图标列的关系，拒绝靠近另一行或文字上的候选。"""
     l, t, r, b = target.box
     w, h = r-l, b-t
-    if w < h or w > 3*h:
+    from nowtime.adapters.vision import visual_layers
+    if target.observation_only:
+        if goal.result != "hidden" or not visual_layers.hollow(image, target.box):
+            return False
+    elif w < h or w > 3*h or not visual_layers._eye(image, target.box):
         return False
     matches = [(box, score) for text, box, score in lines if text.casefold() == goal.target.casefold()]
     if len(matches) != 1:
         return False
     row, score = matches[0]
+    if any(_near(row, box) and re.search(r"禁用|锁定|disabled|locked", name, re.I)
+           for name, box, _ in lines):
+        return False
     gap = max(row[0]-r, l-row[2])
-    if score < .9 or not _near(target.box, row) or not 0 <= gap <= min(144, 6*w):
+    if not .9 <= score <= 1 or not _near(target.box, row) or not 0 <= gap <= min(144, 6*w):
+        return False
+    if not visual_layers.consistent_column(image, row, target.box):
         return False
     # 目标区域不能有文本覆盖，邻行也要存在同一列的图标轮廓。
     for text, box, _ in lines:
@@ -163,10 +176,23 @@ def check(image, target, goal, grant):
         grant.check(grant.frame)
         if target.role == "layer":
             ok = _layer(image, lines, target, goal)
+            blocked = any(_near(target.box, box) and re.search(r"禁用|锁定|disabled|locked", name, re.I)
+                          for name, box, _ in lines)
+            if not ok and not blocked and not any(t.casefold() == goal.target.casefold() for t, _, _ in lines):
+                # 小字号的末尾单笔字在整列识别时可能丢失。局部补读只允许修正同一行，
+                # 其它行仍以全列查重，已有同名、低置信或错误行不能被替换。
+                l, t, r, b = target.box
+                near = max(0, l-8), max(0, t-40), min(image.width, r+220), min(image.height, b+80)
+                local = _read(image, near, grant)
+                grant.check(grant.frame)
+                from nowtime.adapters.vision import visual_layers
+                if visual_layers.recovered(lines, local, goal.target):
+                    ok = _layer(image, local, target, goal)
         elif target.role.startswith("scroll_"):
-            ok = _list(lines, target)
+            from nowtime.adapters.vision import list_view
+            ok = _list(lines, target) or list_view.matches(image, target, lines)
         else:
-            ok = _named(lines, target, goal)
+            ok = _named(lines, target, goal, image=image, grant=grant)
         if ok:
             return
     except (OSError, ValueError, OverflowError):
