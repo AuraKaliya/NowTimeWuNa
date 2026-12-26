@@ -327,7 +327,7 @@ def _jpeg(image):
     return base64.b64encode(data.getvalue()).decode("ascii")
 
 
-def _capture(hwnd, rect):
+def _client_pixels(hwnd, rect):
     """Print the selected client only. Never crop the whole display on failure."""
 
     def paint(dest):
@@ -337,7 +337,12 @@ def _capture(hwnd, rect):
     image = _bitmap(rect, paint)
     if not image.getbbox():
         raise DesktopError("窗口截图全黑，请关闭视觉后重试。")
-    return _jpeg(image)
+    return image
+
+
+def _capture(hwnd, rect):
+    """仅对需要向视觉模型提供图像的入口生成缩略图。"""
+    return _jpeg(_client_pixels(hwnd, rect))
 
 
 def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False):

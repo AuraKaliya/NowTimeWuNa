@@ -54,7 +54,7 @@ def select(combo, hwnd):
     combo.setCurrentIndex(rows[0])
 
 
-def share(c, ports, idle):
+def share(c, ports, idle, *, canvas=False):
     """从实时协作按钮进入模态对话框。只选择本次创建的窗口与控件文字。"""
     from PySide6.QtCore import QTimer
     from nowtime.ui.dialogs import LivePicker
@@ -85,6 +85,10 @@ def share(c, ports, idle):
             if (not dlg.planning() or not dlg.progressive.isChecked() or dlg.images.isChecked()
                     or not dlg.ok.isEnabled() or not dlg.progressive.isVisible()):
                 raise RuntimeError("逐步规划或共享配置未生效。")
+            if canvas:
+                if not dlg.canvas.isVisible() or dlg.canvas.isChecked():
+                    raise RuntimeError("画布授权没有按默认关闭显示")
+                dlg.canvas.click()
             dlg.ok.click()
             if dlg.isVisible():
                 raise RuntimeError("共享对话框未接受配置。")
@@ -111,14 +115,14 @@ def share(c, ports, idle):
     if errors:
         raise errors[0]
     s = c.session
-    if (not s or not s.options.progressive or s.planner is not None or s.options.mic or s.source.vision
+    if (not s or s.options.canvas != canvas or not s.options.progressive or s.planner is not None or s.options.mic or s.source.vision
             or [w.hwnd for w in (s.source, *s.source.peers)] != handles):
         raise RuntimeError("共享窗口绑定或模型路径不符。")
     return s
 
 
 @contextmanager
-def audit(c, task, idle):
+def audit(c, task, idle, intervene=None):
     """只记录网络调用、真实执行轨迹和暂停时刻。不代答、不改模型参数或授权。"""
     from nowtime.application.actions import daily, workflow
     from nowtime.adapters.models import compatible, tool_calls
@@ -152,6 +156,8 @@ def audit(c, task, idle):
             raise AssertionError("请求不满足本轮出站授权")
         state["net"] += 1
         yield from stream(provider, messages, stop)
+        if intervene:
+            intervene(state, messages[0]["content"] == workflow.STEP)
 
     def barrier(guard, index, stop, post):
         """仅暂停用例在已核实的步骤与下一请求之间给真实停止按钮留出点击时间。"""
@@ -345,7 +351,7 @@ def clean_start(record):
             and not record["全局输入"] and not record["中止"])
 
 
-def run(tasks, typing):
+def run(tasks, typing, *, suite=None):
     """每个批次启动一次真实桌宠，每项都从面板选择新的专用窗口。"""
     from nowtime.adapters.models import compatible, tool_calls
     from nowtime.adapters.settings import Settings
@@ -356,7 +362,7 @@ def run(tasks, typing):
     from PySide6.QtCore import QLockFile
     from nowtime.adapters.apps.browser.session import close_all
 
-    idle = Idle()
+    idle = Idle(preparing_reference=True)
     cfg = Settings.load()
     if cfg.provider != tool_calls.FLASH:
         raise RuntimeError("当前未选择许可范围内的官方 Flash 服务。")
@@ -364,7 +370,9 @@ def run(tasks, typing):
     cfg = Settings(profiles=[cfg.provider], read_aloud=False)
     report = {"构建": live_tasks.build_id(), "模型": cfg.provider.model, "并发": typing,
               "计划": [t["id"] for t in tasks], "任务": [], "已退出": False}
-    folder = ROOT / "build" / "daily-runs" / uuid4().hex
+    if suite:
+        report["专项"] = suite.KEY
+    folder = ROOT / "build" / ("visual-runs" if suite else "daily-runs") / uuid4().hex
     folder.mkdir(parents=True)
     print(folder.relative_to(ROOT), flush=True)
 
@@ -383,6 +391,8 @@ def run(tasks, typing):
     try:
         with Host("reference") as ref:
             reference(ref, idle)
+            idle.preparing_reference = False
+            idle.check()
 
             def launch(interrupted):
                 """首次调用走产品相同的图形初始化和界面构造。"""
@@ -406,12 +416,14 @@ def run(tasks, typing):
                     idle.check()
                     if report["任务"][:-1]:
                         reference(ref, idle)
-                    ports, row["启动"] = startup(ref, idle, typing, lambda event: open_targets(stack, task, idle, event))
+                    prepare = suite.open_targets if suite else open_targets
+                    ports, row["启动"] = startup(ref, idle, typing, lambda event: prepare(stack, task, idle, event))
                     if not clean_start(row["启动"]):
                         print(task["id"], "开窗干扰", row["启动"], flush=True)
                         return 2
                     try:
-                        ok = execute(app, c, task, ports, ref, idle, typing, row)
+                        perform = suite.execute if suite else execute
+                        ok = perform(app, c, task, ports, ref, idle, typing, row)
                     except BaseException:
                         if not c.action_fence.released.is_set() or any(t.is_alive() for t in c.threads):
                             stack.pop_all()
@@ -420,7 +432,8 @@ def run(tasks, typing):
                 row["通过"] = ok
                 persist()
                 print(task["id"], "通过" if ok else "未通过", row["步数"], row["请求"], row["耗时毫秒"], flush=True)
-                if row["全局输入"] or any(row["干扰"].values()):
+                expected = suite and task["id"] == "RACE-02" and ok
+                if row["全局输入"] or (not expected and any(row["干扰"].values())):
                     return 2
         return int(not all(row["通过"] for row in report["任务"]))
     except Exception as exc:

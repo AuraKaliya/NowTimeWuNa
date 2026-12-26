@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from math import degrees
+from dataclasses import replace
 from contextlib import closing
 from time import perf_counter
 
@@ -185,8 +186,12 @@ class Blender:
     def inspect(self, snapshot):
         """未开启插件的普通应用没有对应共享区，不尝试激活目标程序。"""
         try:
+            # 首次编辑可在标题前增加未保存标记。只读复查仍须匹配原进程、软件和插件身份。
             with closing(Channel(snapshot.pid, snapshot.hwnd)) as channel:
-                _verify(snapshot)
+                pid, title = foreground._target(snapshot.hwnd)
+                if pid != snapshot.pid or not foreground.same_title(title, snapshot.title):
+                    return None
+                _verify(replace(snapshot, title=title))
                 with channel.locked(5):
                     cap = _decode(channel.read())
                 return cap

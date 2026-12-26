@@ -17,7 +17,8 @@ STEP = """你是乌娜，正在操作用户授权的窗口。根据用户原话�
 只返回一个 JSON 对象。每次只选当前菜单一个数字序号，例如 {"choose":3}。需要文本的操作使用 {"choose":2,"value":"原话或页面中的准确值"}，其它操作不填 value。编号随每次观察变化，禁止复用旧编号。
 观察当前内容和已生效历史，不重做。查找资料要逐层浏览，展开正确的版本或条目。输入查询后要实际点击检索。遇到未显示的信息请继续导航，严禁猜测、遍历无关详情。用户明确要求筛选时先启用筛选再打开结果。查阅多条指定记录时，每次都要回到已筛选的列表（可再次点击同一筛选项），按名称选择下一条，不猜相邻记录。
 原话的“再、接着、随后、然后、最后”限定严格的先后。跨应用任务要先查齐全部来源，多个查询结果全部拿到后才能切换到下一个应用，不要一边查一边写。若需填写文档，一行一次，保留前文，用户要求最终选中某行时，必须核对实际行数和最后一行均已齐全，再选一次。选中不代表写入，不能重复选中。文件只能按要求复制或移动，已存在的不覆盖。做完一个目标后继续其余目标。
-所有要求都已实际满足才返回 {"finish":[]}。若要求回答查询结果，finish 数组中按用户原话顺序各放一个纯值，不能带前缀。写入文档无需再返回这些值。明确无法完成才返回 {"blocked":true}。"""
+画布操作按照原话指定的图形、方向和顺序，不猜相似对象。选择或拖动成功后无需复述，查询颜色时返回含“色”的颜色名。目标缺失、重名又未说明方位或没有可用操作时，不能宣称成功，直接返回 {"blocked":true}。专业对象只执行一次已授权的操作，再根据最新回执完成。
+所有要求都已实际满足才返回 {"finish":[]}。若要求回答查询结果，finish 数组中按用户原话顺序各放一个纯值，不能带前缀。只要用户要求把读数写入文档而未要求另行回答，写完并选中后返回 {"finish":[]}，不要再发送读数或重复选择。明确无法完成才返回 {"blocked":true}。"""
 
 REVIEW = """你是独立的只读复核员，不能操作。只依据原话、实际动作记录、最新内容和拟答复判断。
 核对多步依赖、实际写入顺序、最终选区和每个文件所在位置。root 是源目录。历史是实际逐步操作，网页离开过的详情以当时观察为准。
@@ -173,6 +174,7 @@ class Workflow(StructuredRequests):
             data = {"用户原话": words, "现场": states, "已生效历史": self.trace,
                     "菜单": {i: [c.app, c.label] for i, c in enumerate(choices, 1)}}
             for attempt in range(2):
+                raw = None
                 try:
                     raw = self.request(provider, frame, STEP, model_context(data), stop)
                     choice, value = decide(raw, choices)
@@ -185,6 +187,10 @@ class Workflow(StructuredRequests):
                     self.invalid += 1
                     if attempt or stop.is_set():
                         raise DesktopError("无法匹配本次授权或观察，未提交。") from None
+                    if ("写字板" in states and isinstance(raw, dict) and raw.get("finish")
+                            and not re.search("告诉我|回答|只返回", words)):
+                        data["提示"] = "没有要求另行回答，不能把文档里的值再作为答案。检查正文、选区和其余任务，均已完成时用空数组结束，不重复写入。"
+                        continue
                     data["提示"] = "上次未提交。核对当前菜单数字编号、原话授权和前置条件。先查齐原话中全部对象及读数才能跨应用操作，最终选择需先写完全部行。"
             if choice is None:
                 self.finish(provider, frame, words, value, current, stop, post)

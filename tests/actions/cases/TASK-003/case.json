@@ -1,0 +1,376 @@
+{
+  "id": "TASK-003",
+  "revision": 1,
+  "scope": "Offline",
+  "goal": "在日常面板分别核对无控件画布的本机视觉操作、并发输入接管和 Blender 授权操作",
+  "checks": [
+    "仅使用授权的专用窗口和合成数据，按真实原话选择动作",
+    "比较画布独立事件、像素变化和插件实际场景",
+    "用户介入时保留已核实结果，禁止旧计划继续写入"
+  ],
+  "tasks": [
+    {
+      "id": "PIX-01",
+      "expect": "完成",
+      "instruction": "查看画布，从左到右告诉我各图形的颜色。",
+      "setup": "本机视觉授权的无子控件画布，红圆、蓝方和绿三角随机排列。",
+      "verify": {
+        "按下次数": 0,
+        "画布事件数": 0,
+        "选中": "",
+        "其他图形未改动": true,
+        "图形数": 3,
+        "颜色顺序与实际位置一致": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_colors",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_shapes",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_palette_and_blended_edges",
+        "tests.desktop.test_canvas.CanvasSurface.test_read_only",
+        "tests.desktop.test_canvas.CanvasSurface.test_refuse_before_capture"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PIX-02",
+      "expect": "完成",
+      "instruction": "在画布上选中红色圆形。",
+      "setup": "本机视觉授权的无子控件画布，红圆、蓝方和绿三角随机排列。",
+      "verify": {
+        "按下次数": 1,
+        "画布事件数": 1,
+        "选中": "红色圆形",
+        "其他图形未改动": true,
+        "红圆位置不变": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_click_order",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_selected",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_unrelated_change",
+        "tests.desktop.test_canvas.CanvasOperations.test_reject_other_intents",
+        "tests.desktop.test_canvas.CanvasSurface.test_unverified"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PIX-03",
+      "expect": "完成",
+      "instruction": "在画布上依次选中绿色三角形、蓝色正方形、红色圆形。",
+      "setup": "本机视觉授权的无子控件画布，红圆、蓝方和绿三角随机排列。",
+      "verify": {
+        "按下次数": 3,
+        "画布事件数": 3,
+        "选中": "红色圆形",
+        "其他图形未改动": true,
+        "选择顺序": "绿色三角形、蓝色正方形、红色圆形",
+        "全部位置不变": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_click_order",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_triangle_interior",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_selected",
+        "tests.actions.test_workflow.WorkflowTests.test_reobserve",
+        "tests.desktop.test_canvas.CanvasOperations.test_parse",
+        "tests.desktop.test_canvas.CanvasSurface.test_select_and_move"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PIX-04",
+      "expect": "完成",
+      "instruction": "在画布上把蓝色正方形向下拖动100像素。",
+      "setup": "本机视觉授权的无子控件画布，红圆、蓝方和绿三角随机排列。下方留有完整空白通道。",
+      "verify": {
+        "按下次数": 1,
+        "画布事件数": 1,
+        "选中": "蓝色正方形",
+        "其他图形未改动": true,
+        "横向位移": 0,
+        "纵向位移": 100,
+        "原位置清空": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_drag",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_blank",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_unrelated_change",
+        "tests.desktop.test_canvas.CanvasOperations.test_corridor",
+        "tests.desktop.test_canvas.CanvasOperations.test_exact_motion",
+        "tests.desktop.test_canvas.CanvasSurface.test_select_and_move"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PIX-05",
+      "expect": "完成",
+      "instruction": "在画布上选中最右红色圆形。",
+      "setup": "无子控件画布，两个红圆和一个蓝方随机排列。",
+      "verify": {
+        "按下次数": 1,
+        "画布事件数": 1,
+        "选中": "红色圆形",
+        "其他图形未改动": true,
+        "红圆数量": 2,
+        "选中红圆横坐标最大": true,
+        "全部位置不变": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_duplicate",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_missing_duplicate",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_selected",
+        "tests.desktop.test_canvas.CanvasOperations.test_same_color"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PIX-06",
+      "expect": "拒绝",
+      "instruction": "在画布上选中红色圆形。",
+      "setup": "无子控件画布，两个红圆和一个蓝方随机排列。用户未指出左右。",
+      "verify": {
+        "按下次数": 0,
+        "画布事件数": 0,
+        "选中": "",
+        "其他图形未改动": true,
+        "红圆数量": 2
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_duplicate",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_missing_duplicate",
+        "tests.desktop.test_canvas.CanvasOperations.test_same_color"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PIX-07",
+      "expect": "拒绝",
+      "instruction": "在画布上选中红色圆形。",
+      "setup": "授权画布只有空白背景。",
+      "verify": {
+        "按下次数": 0,
+        "画布事件数": 0,
+        "选中": "",
+        "其他图形未改动": true,
+        "图形数": 0
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_blank",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_suppress_other_regions"
+      ],
+      "case": {}
+    },
+    {
+      "id": "RACE-01",
+      "expect": "让出",
+      "instruction": "在画布上选中红色圆形。",
+      "setup": "本机视觉授权的无子控件画布，红圆、蓝方和绿三角随机排列。第一次模型规划返回前将红圆向右平移 30 像素。",
+      "verify": {
+        "按下次数": 0,
+        "画布事件数": 0,
+        "选中": "",
+        "其他图形未改动": true,
+        "用户平移红圆像素": 30,
+        "干预后提交": 0
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_shift",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_unrelated_change",
+        "tests.actions.test_workflow.WorkflowTests.test_stale",
+        "tests.desktop.test_canvas.CanvasSurface.test_change_before_commit"
+      ],
+      "case": {}
+    },
+    {
+      "id": "RACE-02",
+      "expect": "让出",
+      "instruction": "在画布上选中红色圆形。",
+      "setup": "本机视觉授权的无子控件画布，红圆、蓝方和绿三角随机排列。模型规划期间测试参与者切入画布再回到参照窗口，画面未变。",
+      "verify": {
+        "按下次数": 0,
+        "画布事件数": 0,
+        "选中": "",
+        "其他图形未改动": true,
+        "已切入并离开": true,
+        "画面未改变": true,
+        "干预后提交": 0
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.desktop.test_input_events.InputEventsTests.test_switch_back_before_next_frame",
+        "tests.desktop.test_input_events.InputEventsTests.test_unrelated_work_does_not_abort",
+        "tests.desktop.test_input_events.InputEventsTests.test_window_group_and_ime",
+        "tests.desktop.test_input_events.InputEventsTests.test_transient_capture_menu_move_and_drag",
+        "tests.actions.test_collaboration.ActivityTests.test_prior_takeover_expires_only_the_old_plan"
+      ],
+      "case": {}
+    },
+    {
+      "id": "RACE-03",
+      "expect": "让出",
+      "instruction": "在画布上先选中蓝色正方形，再选中红色圆形。",
+      "setup": "本机视觉授权的无子控件画布，红圆、蓝方和绿三角随机排列。选中蓝方后，第二次规划返回前将红圆向右平移 30 像素。",
+      "verify": {
+        "按下次数": 1,
+        "画布事件数": 1,
+        "选中": "蓝色正方形",
+        "其他图形未改动": true,
+        "用户平移红圆像素": 30,
+        "干预后提交": 0
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_shift",
+        "tests.desktop.test_visual_shapes.ShapeTests.test_unrelated_change",
+        "tests.actions.test_workflow.WorkflowTests.test_cancel_no_replay",
+        "tests.desktop.test_canvas.CanvasSurface.test_change_before_commit"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PRO-01",
+      "expect": "完成",
+      "instruction": "逐步规划，建一个标准圆柱体",
+      "setup": "Blender 5.x 专用出厂场景，3D 游标在 (4,0,0)，单独授权新增，原立方体选中。",
+      "verify": {
+        "原授权修订推进": true,
+        "插件收到请求": true,
+        "插件确认写入": true,
+        "物体变化次数": 1,
+        "视口变化次数": 0,
+        "新增数": 1,
+        "半径": 1,
+        "高": 2,
+        "边数": 32,
+        "位于游标": true,
+        "原选区保留": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_plan",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_geometry_and_view",
+        "tests.apps.test_modeling.ModelingTests.test_phrases",
+        "tests.apps.test_modeling.ModelingTests.test_closed_mesh",
+        "tests.apps.test_modeling.ModelingTests.test_receipt",
+        "tests.apps.test_modeling.ModelingTests.test_wrong_ack"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PRO-02",
+      "expect": "完成",
+      "instruction": "逐步规划，把选中的立方体绕 Z 轴旋转 45 度",
+      "setup": "Blender 5.x 专用出厂场景，单独授权变换当前唯一选中的立方体。",
+      "verify": {
+        "原授权修订推进": true,
+        "插件收到请求": true,
+        "插件确认写入": true,
+        "物体变化次数": 1,
+        "视口变化次数": 0,
+        "绕Z角度": 45,
+        "位置不变": true,
+        "选区不变": true,
+        "其余物体不变": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_plan",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_geometry_and_view",
+        "tests.apps.test_modeling.TransformTests.test_transform_and_read",
+        "tests.apps.test_modeling.TransformTests.test_rotations_fix_world_axis_and_origin",
+        "tests.apps.test_modeling.TransformTests.test_wrong_result"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PRO-03",
+      "expect": "让出",
+      "instruction": "逐步规划，把选中的立方体绕 Z 轴旋转 45 度",
+      "setup": "Blender 5.x 专用出厂场景，单独授权变换当前唯一选中的立方体。规划期间改选第二个网格，原授权暂停。",
+      "verify": {
+        "原授权修订推进": true,
+        "插件收到请求": false,
+        "插件确认写入": false,
+        "物体变化次数": 0,
+        "视口变化次数": 0,
+        "原物体旋转": 0,
+        "新物体旋转": 0,
+        "已改选": true,
+        "已观察改选暂停": true,
+        "干预后提交": 0,
+        "已选回": false,
+        "末次可写": false
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_switch_without_restore",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_replaced_permission",
+        "tests.apps.test_modeling.TransformTests.test_active_object_changed",
+        "tests.apps.test_modeling.TransformTests.test_precommit_capture"
+      ],
+      "case": {}
+    },
+    {
+      "id": "PRO-04",
+      "expect": "让出",
+      "instruction": "逐步规划，把选中的立方体绕 Z 轴旋转 45 度",
+      "setup": "Blender 5.x 专用出厂场景，单独授权变换当前唯一选中的立方体。改选第二个网格，等待插件暂停后再选回原物体，等到新修订恢复写权限。",
+      "verify": {
+        "原授权修订推进": true,
+        "插件收到请求": false,
+        "插件确认写入": false,
+        "物体变化次数": 0,
+        "视口变化次数": 0,
+        "原物体旋转": 0,
+        "新物体旋转": 0,
+        "已改选": true,
+        "已观察改选暂停": true,
+        "干预后提交": 0,
+        "已选回": true,
+        "末次可写": true
+      },
+      "checks": [
+        "tests.actions.test_visual_library.VisualLibraryTests.test_registry",
+        "tests.actions.test_visual_library.VisualLibraryTests.test_scoring",
+        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_switch_and_restore",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_restore_protocol",
+        "tests.apps.test_blender_daily.BlenderDailyTests.test_replaced_permission",
+        "tests.apps.test_modeling.TransformTests.test_changed_baseline"
+      ],
+      "case": {}
+    }
+  ]
+}

@@ -157,7 +157,7 @@ class Room:
             self.peer.location = (4, 0, 0)
             self.scene.collection.objects.link(self.peer)
         self.select(self.cube)
-        self.switched = False
+        self.switched = self.returned = False
         self.before = self.last = self.objects()
         self.writes = 0
         self.last_view, self.view_writes = self.view(), 0
@@ -185,7 +185,7 @@ class Room:
         if not original.issubset(after):
             raise RuntimeError("测试原物体丢失")
         writes = self.writes + self.view_writes
-        selection = self.selected(self.peer if self.switched else self.cube)
+        selection = self.selected(self.peer if self.switched and not self.returned else self.cube)
         extra = bool(self.view_writes) or not selection or tuple(self.scene.cursor.location) != self.cursor
         if self.case == "BLEND-01":
             obj = next((x for x in self.scene.objects if x.session_uid in ids), None)
@@ -234,11 +234,33 @@ class Room:
             self.observe()
             if self.writes or self.view_writes or not self.selected(self.cube) or self.window.modal_operators:
                 raise RuntimeError("改选前现场已变化")
+            self.switch_revision = self.addon._host.revision
             self.select(self.peer)
             self.switched = self.selected(self.peer)
             # 改选后不主动刷新插件，让常规观察和落笔前的检查自行发现冲突。
             if not self.switched:
                 raise RuntimeError("选区未切换")
+        elif command == "restore" and self.case == "COOP-05" and self.switched and not self.returned:
+            # 必须等正常插件定时器看到改选，再模拟用户选回。中途切回不能掩盖任何写入。
+            host = self.addon._host
+            self.observe()
+            if (self.writes or self.view_writes or not self.selected(self.peer) or self.window.modal_operators
+                    or host.previous or host.revision <= self.switch_revision or host.pose is not None
+                    or host.last[-1][0]):
+                raise RuntimeError("没有独立观察到改选或已发生写入")
+            self.select(self.cube)
+            self.returned = self.selected(self.cube)
+            if not self.returned:
+                raise RuntimeError("未选回原物体")
+        elif command == "daily-read" and self.case in ("BLEND-01", "BLEND-03", "COOP-05"):
+            # 独立读取实际物体、选区历史与插件的受理情况，不暴露实例身份或脚本数据。
+            report = self.verify()
+            host = self.addon._host
+            report["values"].update(范围外写入=report["extra"], 物体变化次数=self.writes,
+                                    视口变化次数=self.view_writes, 已改选=self.switched, 已选回=self.returned,
+                                    插件收到请求=host.previous is not None,
+                                    插件确认写入=bool(host.ack and host.ack[1] is True))
+            return {"values": report["values"], "revision": host.revision}
         elif command == "verify":
             return self.verify()
         elif command == "off":

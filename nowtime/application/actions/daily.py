@@ -29,8 +29,10 @@ def requested(options, provider, words):
             or not options.source or not options.source.hwnd or options.source.follow):
         return False
     intent = _QUOTE.sub("", words)
-    if advice_only(words) or _EXCLUDE.search(intent):
+    if advice_only(words) or (_EXCLUDE.search(intent) and not (getattr(options, "canvas", False) and "画布" in intent)):
         return False
+    if getattr(options, "canvas", False) and "画布" in intent:
+        return True
     # 显示偏好等原有短指令仍可交给当前单步工具，不改为陌生网页导航。
     if re.match(r"^(?:请|帮我|先)*(?:勾选|取消勾选|选中)", intent) and not re.search("查|探索|浏览", intent):
         return False
@@ -108,6 +110,10 @@ class Grant:
         """完成声明需要独立依据，未成功时保留已经执行的事实。"""
         if values is None:
             return
+        for name in ("画布", "专业对象"):
+            if name in self.ports:
+                self.ports[name].verify_answer(values)
+                return
         if "写字板" in self.ports:
             self._document_done(states, trace)
         if "文件" in self.ports and self.ports["文件"].check_order(attachment(self.words, states)):
@@ -141,7 +147,8 @@ class Grant:
         session = self.session
         target = next(t for t in self.targets if t[0] == self.ports[choice.app].hwnd)
         session.collaboration.exploring(uid, target, "逐步操作 · " + choice.app)
-        ctx = self.ctx = ExecutionContext(uid, self.stop, None, collaboration=session.collaboration)
+        ctx = self.ctx = ExecutionContext(uid, self.stop, None, collaboration=session.collaboration,
+                                         validate=lambda: self.check(self.frame))
         try:
             yield self
             if ctx.submission == "未发出":

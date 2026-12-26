@@ -724,6 +724,9 @@ class LivePicker(SharedPicker):
         self.scope()
         self.rule = label("", "sub", True)
         self.main.addWidget(self.rule)
+        self.canvas = Switch("本机识别画布 · 允许选择和拖动图形")
+        self.main.addWidget(self.canvas)
+        self.canvas.toggled.connect(self.update_info)
         self.images = Switch("共享画面，帮助识别图标和布局")
         self.voice = Switch(
             "开启双向语音 · 说话可随时打断" if cfg.read_aloud else "开启麦克风 · 点扬声器可恢复朗读"
@@ -749,6 +752,7 @@ class LivePicker(SharedPicker):
         data = self.source.currentData()
         screen = data is not None and not data[0]
         self.alerts.setChecked(False)
+        self.canvas.setChecked(False)
         self.images.setChecked(
             bool(data and self.provider.vision and not (data[0] and web_session.find(data[0])))
         )
@@ -762,6 +766,11 @@ class LivePicker(SharedPicker):
         self.ok.setEnabled(item is not None)
         self.topic.setVisible(self.alerts.isChecked())
         self.rule.setText(self.permission())
+        available = (self.planning() and self.progressive.isChecked() and not self.images.isChecked()
+                     and not any(p.currentData() for p in self.peers))
+        if not available:
+            self.canvas.setChecked(False)
+        self.canvas.setVisible(bool(available))
         provider = self.provider
         data = (
             ("屏幕图像与可见控件文字" if self.mode.currentIndex() else "屏幕图像")
@@ -773,6 +782,8 @@ class LivePicker(SharedPicker):
             if self.alerts.isChecked()
             else "仅在提问或执行任务时发送。"
         )
+        if self.canvas.isChecked():
+            data += "和图形特征（在本机截取客户区，截图不外发）"
         voice = "和语音转写" if self.voice.isChecked() else ""
         self.notice.setText(f"接收方　{provider.name}  ·  {provider.base_url}\n"
                             f"共享{data}、问题{voice}。{when}按 Esc 结束。")
@@ -792,6 +803,7 @@ class LivePicker(SharedPicker):
             self.topic.text().strip(),
             autonomous=self.mode.currentIndex() == 3,
             progressive=self.planning() and self.progressive.isChecked(),
+            canvas=self.canvas.isChecked(),
         )
         super().accept()
 

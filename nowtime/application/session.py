@@ -85,6 +85,7 @@ class Options:
     provider: Provider | None = None
     ocr: bool = False
     progressive: bool = False
+    canvas: bool = False
 
     @property
     def text_reply(self):
@@ -99,6 +100,9 @@ class Options:
         return "逐步确认" if self.operate else "只读"
 
     def __post_init__(self):
+        if self.canvas and (not self.progressive or not self.operate or not self.source or self.source.peers
+                            or self.source.vision or self.deep):
+            raise ValueError("本机画布操作需要单个固定窗口、文字规划和独立授权。")
         if self.progressive:
             from nowtime.core.profiles import LOCAL_VISION
 
@@ -269,7 +273,11 @@ class Session:
     def resolve_local(self, frame, text):
         """按当前授权重建用户指定的常用流程，否则解析正式的本机指令。"""
         from nowtime.application.routines import reuse
+        from nowtime.application.actions.object_surface import planned_command
 
+        if (self.options.progressive and frame.autonomous and getattr(frame.snapshot, "capabilities", ())
+                and planned_command(text) is not None):
+            return None
         if text.strip().startswith(("新任务：", "新任务:")):
             text = text.strip()[4:].strip()
         if frame.autonomous and (plan := reuse(frame.snapshot, text, self.routines)):

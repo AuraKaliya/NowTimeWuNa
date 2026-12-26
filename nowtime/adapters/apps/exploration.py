@@ -53,6 +53,17 @@ class DocumentSurface:
 
 def bind(snapshot, words, stop):
     """先判定专用宿主，绝不把不受支持的浏览器、文件或专业应用降级为普通控件。"""
+    if getattr(getattr(stop, "options", None), "canvas", False) and "画布" in words:
+        from nowtime.adapters.windows.canvas import Canvas
+        if (hasattr(snapshot, "clients") or snapshot.capabilities or browser.is_browser(snapshot)
+                or session.find(snapshot.hwnd) or explorer.explorer(snapshot)):
+            raise DesktopError("画布操作只适用于单独授权的普通自绘窗口。")
+        return {"画布": Canvas(snapshot, words, stop)}
+    from nowtime.application.actions.object_surface import ObjectSurface, planned_command
+    if (not hasattr(snapshot, "clients") and snapshot.capabilities
+            and (command := planned_command(words)) is not None):
+        from nowtime.application.ports.registry import resolve
+        return {"专业对象": ObjectSurface(snapshot, command, resolve("actions").objects)}
     ports = {}
     for win in getattr(snapshot, "clients", (snapshot,)):
         if not win.hwnd or foreground._target(win.hwnd) != (win.pid, win.title):

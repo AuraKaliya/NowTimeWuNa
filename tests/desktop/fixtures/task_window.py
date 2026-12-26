@@ -85,6 +85,15 @@ def run(kind):
             gui.ShowWindow(hwnd, wc.SW_SHOWNORMAL)
             gui.SetForegroundWindow(hwnd)
             gui.SetFocus(edit)
+        elif reference and word.startswith("grant-canvas "):
+            # 当前参照窗只允许已验证的专用画布进程取得前台，不能使用通配 PID。
+            target = int(word.split()[1])
+            import win32process
+            if gui.GetWindowText(target) != "NowTime 任务测试 CANVAS" or gui.GetForegroundWindow() != hwnd:
+                raise RuntimeError("未核实抢占测试的窗口")
+            pid = win32process.GetWindowThreadProcessId(target)[1]
+            if not pid or not ctypes.windll.user32.AllowSetForegroundWindow(pid):
+                raise RuntimeError("不能授权测试画布")
         elif word in ("type", "type-motion") and reference:
             if gui.GetForegroundWindow() != hwnd or gui.GetFocus() != edit:
                 return {"lost": True}

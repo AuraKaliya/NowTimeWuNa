@@ -206,6 +206,7 @@ class Watch:
     def __init__(self, source: Source, on_event: Callable):
         self.source = source
         self._observe_input = False
+        self._visits = None
         self._inspect = None
         self._emit = on_event
         self._lock = threading.Lock()
@@ -254,9 +255,12 @@ class Watch:
         return not self._worker.is_alive() and not self._timer.is_alive()
 
     def latest(self, max_age=2.0) -> Frame | None:
+        """图像和控件保持同一帧，接管历史补入取帧前已收到的通知。"""
         with self._lock:
             f = self._latest
-            return f if f and time.monotonic() - f.created < max_age else None
+            if not f or time.monotonic() - f.created >= max_age:
+                return None
+            return self._visits.apply(f) if self._visits else f
 
     def _expire(self, now):
         while self._changes and now - self._changes[0].created > _HISTORY:
@@ -293,7 +297,8 @@ class Watch:
 
     def _run(self):
         try:
-            with d._session() as api:
+            with d._session() as api, input_focus.track(self.source, self._observe_input, self._stop) as visits:
+                self._visits = visits
                 scope = monitors.monitor(self.source.monitor)[0] if self.source.monitor else None
                 if self.source.peers:
                     from nowtime.adapters.windows.workspace import Windows
@@ -320,6 +325,8 @@ class Watch:
                     if frame.snapshot is not None and self._observe_input:
                         prior = previous.snapshot.activity if previous and previous.snapshot else None
                         activity = input_focus.activity(frame.snapshot, prior)
+                        if visits:
+                            activity = visits.merge(frame.snapshot, activity)
                         snapshot = replace(frame.snapshot, activity=activity)
                         if self._inspect and not self._stop.is_set():
                             snapshot = replace(snapshot, capabilities=self._inspect(snapshot))

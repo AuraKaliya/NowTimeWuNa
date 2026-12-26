@@ -255,7 +255,7 @@ def _packed(x, y):
     return (x & 65535) | ((y & 65535) << 16)
 
 
-def _drag(s, h, start, end, controls, stop):
+def _drag(s, h, start, end, controls, stop, *, check=None):
     from nowtime.application.actions.pointer import progress
 
     # A zero-length motion must never become an unchecked click on a canvas.
@@ -290,6 +290,8 @@ def _drag(s, h, start, end, controls, stop):
                 raise d.DesktopError(uia.CHANGED)
             last = _packed(*gui.ScreenToClient(h, p))
             d._checkpoint(stop)
+            if check:
+                check()
             _message(h, wc.WM_MOUSEMOVE, wc.MK_LBUTTON, last)
             progress(index / (len(path) - 1), True)
     finally:

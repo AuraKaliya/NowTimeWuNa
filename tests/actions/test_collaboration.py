@@ -1,6 +1,7 @@
 """只构造获准的窗口，不取用真实键盘、画面或鼠标。"""
 
 import json
+from contextlib import nullcontext
 from dataclasses import replace
 from threading import Event
 from unittest import TestCase
@@ -78,6 +79,7 @@ class ActivityTests(TestCase):
             if authorized:
                 feed.inspect_objects(inspect)
             with (patch.object(focus.d, "_session"),
+                  patch.object(focus, "track", return_value=nullcontext()),
                   patch.object(watch, "_sample", return_value=replace(f, snapshot=snap)),
                   patch.object(focus, "current", return_value=focus.Routing(5, 5, 0)) as routing):
                 feed.start()

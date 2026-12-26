@@ -57,6 +57,20 @@ class WorkflowTests(TestCase):
         self.assertFalse(self.engine.finished)
         self.post.assert_not_called()
 
+    def test_finish_after_document(self):
+        """已录入的读数不能作为多余答案，纠正只影响规划决定，不重发写入。"""
+        import json
+        self.engine = Workflow(self.guard, {"写字板": self.port}, ActionFence())
+        self.guard.answer.side_effect = [ValueError("未要求额外回答"), None]
+        self.model.side_effect = [['{"choose":1}'], ['{"finish":["ER-12345","ER-45678"]}'],
+                                  ['{"finish":[]}'], ['{"verdict":"satisfied"}']]
+        self.engine.plan(self.session, None, self.frame, "将两条编号写入写字板", self.stop, self.post)
+        feedback = json.loads(self.model.call_args_list[2].args[1][1]["content"])["提示"]
+        self.assertIn("空数组", feedback)
+        self.assertNotIn("ER-12345", feedback)
+        self.assertEqual(self.count, 1)
+        self.assertTrue(self.engine.finished)
+
     def test_no_unseen_data(self):
         """不得因文件夹里有可用文件而提前选定动态来源。"""
         words = "把该附件复制到复核。"

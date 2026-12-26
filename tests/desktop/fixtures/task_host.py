@@ -23,6 +23,7 @@ from nowtime.core.observation import Source
 ROOT = Path(__file__).resolve().parents[3]
 TMP = ROOT / "build" / "tmp"
 WPF = {"WIN-02", "WIN-05", "WIN-06", "WIN-07", "WIN-10", "TASK-01"}
+CANVAS = {"CANVAS", "CANVAS-DUP", "CANVAS-EMPTY"}
 
 
 def compile_host():
@@ -44,11 +45,31 @@ class Interrupted(RuntimeError):
     """用户操作优先，停止整批，不自动切回或重新启动。"""
 
 
+def interactive_desktop():
+    """无前台窗口时只允许在已解锁的同一默认桌面建立初始参照窗。"""
+    user = ctypes.WinDLL("user32")
+    user.OpenInputDesktop.restype = user.GetThreadDesktop.restype = ctypes.c_void_p
+    desk = user.OpenInputDesktop(0, False, 1)
+    if not desk:
+        return False
+    try:
+        for handle in (desk, user.GetThreadDesktop(win32api.GetCurrentThreadId())):
+            name = ctypes.create_unicode_buffer(128)
+            count = ctypes.c_ulong()
+            if (not user.GetUserObjectInformationW(ctypes.c_void_p(handle), 2, name, ctypes.sizeof(name),
+                                                   ctypes.byref(count)) or name.value.casefold() != "default"):
+                return False
+        return bool(user.GetShellWindow())
+    finally:
+        user.CloseDesktop(ctypes.c_void_p(desk))
+
+
 class Idle:
     """只记录系统输入时间戳，不监听按键内容。"""
 
-    def __init__(self):
+    def __init__(self, *, preparing_reference=False):
         """在打开窗口前连续核实桌面空闲、未锁定且没有按键按住。"""
+        self.preparing_reference = preparing_reference
         self.last = win32api.GetLastInputInfo()
         if ((win32api.GetTickCount() - self.last) & 0xffffffff) < 8000:
             raise Interrupted("桌面仍有输入")
@@ -58,7 +79,9 @@ class Idle:
         """用户输入改变即停止，只保留已经核实的结果。"""
         if win32api.GetLastInputInfo() != self.last:
             raise Interrupted("检测到新输入")
-        if not gui.GetForegroundWindow() or any(win32api.GetAsyncKeyState(k) & 0x8000
+        if not gui.GetForegroundWindow() and not (self.preparing_reference and interactive_desktop()):
+            raise Interrupted("输入桌面不可用")
+        if any(win32api.GetAsyncKeyState(k) & 0x8000
                                                 for k in (1, 2, 4, 16, 17, 18, 27, 91, 92)):
             raise Interrupted("桌面或按键状态不稳定")
 
@@ -76,10 +99,11 @@ class Host:
     def __enter__(self):
         """验证管道交付的真实窗口身份。虚拟环境启动器可能额外创建 Python 子进程。"""
         self.wpf = self.case in WPF or self.case == "EXPLORE"
+        script = "canvas_window.py" if self.case in CANVAS else "task_window.py"
         args = [str(TMP / "TaskControls.exe"), self.case] if self.wpf else [
-            sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("task_window.py")),
+            sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name(script)),
             "--fixture", self.case]
-        startup = quiet_startup() if self.case == "EXPLORE" else None
+        startup = quiet_startup() if self.case == "EXPLORE" or self.case in CANVAS else None
         self.proc = subprocess.Popen(args, cwd=ROOT, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      text=True, encoding="utf8", stderr=subprocess.DEVNULL)
