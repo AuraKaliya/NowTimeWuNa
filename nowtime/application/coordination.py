@@ -212,7 +212,8 @@ def on_message(self, token, kind, value):
                 self.panel.add(result.error, "alert")
             if result.submission != "未发出":
                 self.steps.append(item.summary)
-            worklist.after_step(self, submitted=result.submission != "未发出")
+            worklist.after_step(self, submitted=result.submission != "未发出",
+                                verified=result.submission == "已受理" and result.effect == "已满足")
             return
         if (result.recovery and result.submission == "未发出" and operations.autonomous(self)
                 and not item.direct and not self.native.call and (not self.deep or self.deep.channel is not None)

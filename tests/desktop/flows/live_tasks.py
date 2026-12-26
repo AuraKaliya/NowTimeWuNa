@@ -185,6 +185,8 @@ def measure(task, typing, idle, checkpoint, provider=None):
                          可用软件写命令数=sum(len(cap["可写命令"]) for cap in p.initial["软件授权"]) if p.initial else 0,
                          讲解有效=bool(case == "TASK-01" and evidence.advice(t.reply)))
             row["响应"] = online_response(t, row["响应"])
+        if typing and not extra["发令至答复间参照字符"]:
+            row["响应"] = "失败"
         if t.worker_error:
             row["响应"] = "失败"
         if case in evidence.FILES or case in evidence.WEB:

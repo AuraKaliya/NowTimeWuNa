@@ -144,6 +144,7 @@ class Step:
     goal: Goal
     requires: tuple[int, ...] = ()
     issued: bool = False
+    verified_once: bool = False
     retired: bool = False
     satisfied: bool = False
     reason: str = ""
@@ -169,9 +170,10 @@ class Worklist:
         """按最后一次现场核对判断整组目标。"""
         return all(step.satisfied for step in self.steps)
 
-    def submitted(self):
+    def submitted(self, *, verified=False):
         """有可能已发出就只能查结果。"""
         self.current.issued = True
+        self.current.verified_once = verified
         self.current.reason = "待核对"
         self.current = self.plan = None
 
@@ -214,10 +216,15 @@ class Worklist:
             step.satisfied = result.satisfied
             step.reason = result.reason
             if result.satisfied:
+                step.verified_once = True
                 continue
             if result.reason:
                 if not result.waiting:
                     step.retired = True
+            elif step.verified_once and result.plan is not None:
+                # 回执或同一目标的新帧曾确认达成。后来变回可操作状态时保留现场。
+                step.retired = True
+                step.reason = "核实后状态改变，已让出"
             elif step.issued:
                 step.reason = "已提交，效果待核对"
             elif step.retired:
@@ -319,11 +326,11 @@ def advance(owner, frame, now):
     owner.panel.virtual_cursor(None, status)
 
 
-def after_step(owner, *, submitted):
+def after_step(owner, *, submitted, verified=False):
     """停止重复提交，留给下一次新采样核对。"""
     task = owner.session.worklist
     if submitted:
-        task.submitted()
+        task.submitted(verified=verified)
     else:
         task.yield_current()
     task.after = monotonic()

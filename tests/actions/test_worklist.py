@@ -77,6 +77,21 @@ class WorklistTests(TestCase):
         self.assertIsNone(task.choose(scene((True, False), swapped=True, sequence=3)))
         self.assertFalse(task.complete)
 
+    def test_verified_then_changed_is_distinct_from_unconfirmed(self):
+        """回执核实后同一项变回原值，须明确让出。未知效果不得推定为接管。"""
+        for verified, note, absent in ((False, "效果待核对", "核实后状态改变"),
+                                       (True, "核实后状态改变，已让出", "效果待核对")):
+            f = scene()
+            task = checklist(f, "依次勾选显示行号、自动换行")
+            self.assertEqual(task.choose(f).action["id"], 1)
+            task.submitted(verified=verified)
+            for seq in (2, 3):
+                self.assertIsNone(task.choose(scene(sequence=seq)))
+                self.assertIn(note, task.status())
+                self.assertNotIn(absent, task.status())
+                self.assertIn("等待前置结果", task.status())
+            self.assertFalse(task.complete)
+
     def test_dependency_can_advance_on_verified_state(self):
         f = scene((True, False))
         task = checklist(f, "依次勾选显示行号、自动换行")

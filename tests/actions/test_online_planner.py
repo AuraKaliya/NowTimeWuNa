@@ -74,6 +74,14 @@ class PlannerTests(TestCase):
         self.assertNotIn("备注", body)
         self.assertNotIn("verify", body)
 
+    def test_reversal_is_not_hidden_in_review(self):
+        """已核实后改变的证据要可见，不能外传窗口文字或直接给出模型应答。"""
+        feedback = online.status("已核实 0/2 项。「私人标题」核实后状态改变，已让出，「目标」等待前置结果")
+        self.assertIn("核实后状态改变", feedback)
+        self.assertIn("等待前置结果", feedback)
+        self.assertNotIn("私人标题", feedback)
+        self.assertNotIn("yielded", feedback)
+
     def test_review_cannot_act(self):
         self.plan({"mode": "act", "steps": self.steps})
         self.ask.side_effect = [['{"verdict":"satisfied","steps":[{"type":"click"}]}']]
