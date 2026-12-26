@@ -153,6 +153,7 @@ def measure(task, typing, idle, checkpoint, provider=None):
             t.c.cfg.provider = provider
             t.session.planner = OnlinePlanner(OnlineGuard(task, a, b, t.session))
         probe = Sentinel(ref, typing, idle, t.cancel)
+        probe.targets = tuple(getattr(host, "root", None) or host.hwnd for host in (a, b) if host is not None)
         with probe.monitor():
             t.run(task["instruction"], probe.guard)
             if provider:
@@ -167,6 +168,7 @@ def measure(task, typing, idle, checkpoint, provider=None):
                "耗时毫秒": elapsed, "宣称成功": evidence.claims(t.reply), "干扰": flags, "终态": values}
         extra = {"采样数": probe.samples, "参照字符": probe.sent, "焦点偏离": probe.focus,
                  "参照失焦事件": probe.blurred, "参照失活事件": probe.inactive,
+                 "前台去向": sorted(probe.destination), "工作异常": t.worker_error,
                  "发令至答复间参照字符": sum(t.began <= at <= t.answered for at in probe.times),
                  "提议数": len(t.proposals), "提交数": len(t.submitted), "固定模型输出次数": t.calls,
                  "受控干预": t.injected, "已取得新帧": t.reobserved, "原物体写权限暂停": t.paused_object,
@@ -183,6 +185,8 @@ def measure(task, typing, idle, checkpoint, provider=None):
                          可用软件写命令数=sum(len(cap["可写命令"]) for cap in p.initial["软件授权"]) if p.initial else 0,
                          讲解有效=bool(case == "TASK-01" and evidence.advice(t.reply)))
             row["响应"] = online_response(t, row["响应"])
+        if t.worker_error:
+            row["响应"] = "失败"
         if case in evidence.FILES or case in evidence.WEB:
             extra.update(打开夹具时激活=a.startup_activated)
         if case in evidence.FILES:

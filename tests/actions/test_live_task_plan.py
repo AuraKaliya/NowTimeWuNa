@@ -120,6 +120,18 @@ class TaskPlanTests(TestCase):
         self.assertTrue(probe.flags()["前台被抢"])
         self.assertFalse(probe.flags()["按键误送"])
 
+    def test_deactivation_destination(self):
+        """瞬时失活也能区分目标主窗、其他窗口与未知去向，任何一类都须取消。"""
+        for hwnd, expected in ((33, "目标窗口"), (44, "其他窗口"), (0, "未知")):
+            cancel = Mock()
+            probe = task_host.Sentinel(Mock(), True, Mock(), cancel)
+            probe.targets = (33,)
+            probe.before = dict(blurred=0, inactive=0)
+            probe.check_events(dict(blurred=0, inactive=1, activated=hwnd))
+            cancel.assert_called_once_with()
+            self.assertEqual(probe.destination, {expected})
+            self.assertTrue(probe.flags()["前台被抢"])
+
     def test_physical_input_aborts(self):
         """模拟真实用户开始使用键鼠，时间戳一旦改变立即取消。"""
         with (patch.object(task_host.win32api, "GetTickCount", return_value=9800),

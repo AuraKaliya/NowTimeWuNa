@@ -14,7 +14,7 @@ import win32gui as gui
 def run(kind):
     """编辑与勾选次数由窗口过程独立统计，不采集桌面或其他窗口的文字。"""
     reference = kind in ("reference", "COOP-02")
-    state = dict(changes=0, writes=0, misses=0, sent=0, blurred=0, inactive=0)
+    state = dict(changes=0, writes=0, misses=0, sent=0, blurred=0, inactive=0, activated=0)
     pending = Queue()
     signal = wc.WM_APP + 50
 
@@ -70,6 +70,8 @@ def run(kind):
             return 0
         if msg == wc.WM_ACTIVATE and wp & 65535 == wc.WA_INACTIVE:
             state["inactive"] += 1
+            # 新前台句柄只经专用管道作内存比对，报告仅记录关系。
+            state["activated"] = int(lp or 0)
         if msg == wc.WM_COMMAND:
             if wp == 101:
                 state["changes"] += 1

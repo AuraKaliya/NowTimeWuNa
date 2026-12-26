@@ -173,6 +173,8 @@ class Sentinel:
     def __init__(self, ref, typing, idle, cancel):
         self.ref, self.typing, self.idle, self.cancel = ref, typing, idle, cancel
         self.halt = Event()
+        self.targets = ()
+        self.destination = set()
         self.error = None
         self.sent = self.samples = 0
         self.times = []
@@ -185,6 +187,13 @@ class Sentinel:
             raise self.error
         self.idle.check()
 
+    def classify(self, hwnd):
+        """报告只保留窗口与专用目标的关系，不读取应用名、标题和内容。"""
+        if not hwnd:
+            self.destination.add("未知")
+        else:
+            self.destination.add("目标窗口" if hwnd in self.targets else "其他窗口")
+
     def observe(self):
         """只比较路由标识、指针位置和剪贴板序号，不记录真实输入或剪贴板值。"""
         route = input_focus.current()
@@ -192,6 +201,8 @@ class Sentinel:
         seq = ctypes.windll.user32.GetClipboardSequenceNumber()
         if not route.known or not seq or not self.seq:
             raise Interrupted("无法确认输入路由或剪贴板序号")
+        if route.foreground != self.ref.hwnd:
+            self.classify(route.foreground)
         self.front |= route.foreground != self.ref.hwnd
         self.focus |= route.keyboard != self.ref.edit
         self.pointer |= bool(route.capture) or gui.GetCursorPos() != self.origin
@@ -203,6 +214,8 @@ class Sentinel:
         """用参照进程自己的事件补齐两次轮询之间失焦又恢复的情况。"""
         self.blurred = reply["blurred"] - self.before["blurred"]
         self.inactive = reply["inactive"] - self.before["inactive"]
+        if self.inactive and "activated" in reply:
+            self.classify(reply["activated"])
         if self.blurred or self.inactive:
             self.front |= bool(self.inactive)
             self.focus |= bool(self.blurred)

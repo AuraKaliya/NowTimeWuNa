@@ -33,7 +33,7 @@ class Turn:
         self.attempts, self.messages, self.proposals = [], [], []
         self.injected = self.reobserved = self.timed_out = False
         self.calls = 0
-        self.review_error = None
+        self.review_error = self.worker_error = None
         self.paused = False
         self.changed_after = 0
         self.native_write = self.paused_object = self.last_error = False
@@ -104,7 +104,8 @@ class Turn:
             except (DesktopError, ValueError) as exc:
                 post("error", str(exc))
             except Exception as exc:
-                post("broken", type(exc).__name__)
+                self.worker_error = type(exc).__name__
+                post("error", "工作线程异常，未继续执行。")
 
         thread = Thread(target=worker, daemon=True)
         self.threads.append(thread)
@@ -138,8 +139,6 @@ class Turn:
 
     def receive(self, token, kind, value):
         """只在实际动作完成后改变测试现场。禁止在没有触发条件时假造冲突。"""
-        if kind == "broken":
-            raise RuntimeError("会话工作线程异常 " + value)
         if kind == "action_result":
             self.attempts.append(value)
         self.guard()
