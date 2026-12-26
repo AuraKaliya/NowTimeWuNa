@@ -90,6 +90,7 @@ class Pet(QWidget):
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self._render)
+        self._near_shape = False
         self.hit_timer = QTimer(self)
         self.hit_timer.setInterval(205)
         self.hit_timer.timeout.connect(self.refresh_shape)
@@ -238,7 +239,14 @@ class Pet(QWidget):
         rgba = np.frombuffer(image.bits(), dtype=np.uint8).reshape(image.height(), image.width(), 4)
         rgba[:, :, 3] = rgba.max(axis=2)
         self._frame = image
+        # 指针靠近时在当前绘制帧恢复精细轮廓，不等下一次低频定时器。
+        if not self._near_shape and self._cursor_near():
+            self.refresh_shape()
         self.update()
+
+    def _cursor_near(self):
+        """真实指针进入角色周边时收紧命中范围，不改变系统指针位置。"""
+        return self.rect().adjusted(-64, -64, 64, 64).contains(self.mapFromGlobal(QCursor.pos()))
 
     def paintEvent(self, event):
         """只把已绘制的 RGBA 帧合成到桌面，不创建可见 GL 交换链。"""
@@ -248,7 +256,7 @@ class Pet(QWidget):
         painter.end()
 
     def refresh_shape(self):
-        """Pass desktop clicks through empty areas. Sample just our own GL surface."""
+        """只采样角色自身。远离角色时保留能完整容纳当前动画的轮廓，避免扰动其它窗口。"""
         if not self.model or not self.isVisible() or not self.isValid():
             return
         img = self.grabFramebuffer().convertToFormat(QImage.Format_RGBA8888)
@@ -263,7 +271,11 @@ class Pet(QWidget):
         rows = np.maximum.reduceat(alpha, np.arange(0, img.height(), stride), axis=0)
         coverage = np.maximum.reduceat(rows, np.arange(0, img.width(), stride), axis=1) > 0
         delta = np.diff(np.pad(coverage, ((0, 0), (1, 1))).astype(np.int8), axis=1)
-        region = QRegion()
+        region, visible, limit = QRegion(), QRegion(), QRegion()
+        bounds = self.rect()
+        near = self._near_shape = self._cursor_near()
+        border = cell * (2 if near else 4)
+        margin = cell * 10
         ratio = self.devicePixelRatioF()
         for (y, left), (_, right) in zip(
             np.argwhere(delta == 1), np.argwhere(delta == -1), strict=True
@@ -272,12 +284,23 @@ class Pet(QWidget):
             y0 = math.floor(int(y) * stride / ratio)
             x1 = math.ceil(int(right) * stride / ratio)
             y1 = math.ceil((int(y) + 1) * stride / ratio)
-            border = cell * 2
-            region |= QRegion(
-                QRect(x0 - border, y0 - border, x1 - x0 + 2 * border, y1 - y0 + 2 * border)
-            )
+            part = QRect(x0, y0, x1-x0, y1-y0)
+            visible |= QRegion(part)
+            region |= QRegion(part.adjusted(-border, -border, border, border))
+            limit |= QRegion(part.adjusted(-margin, -margin, margin, margin))
         if not region.isEmpty():
-            self.setMask(region.intersected(QRegion(self.rect())))
+            # 最后一格可能越过窗口末尾。越界部分永远不属于原生轮廓。
+            visible &= QRegion(bounds)
+            shape = region.intersected(QRegion(bounds))
+            current = self.mask()
+            # Windows 更新窗口区域时会给真实指针下方的窗口附送移动消息。
+            # 靠近时保持精确命中。远处仅容许在两侧余量内变化，防止截断新姿态或保留过期轮廓。
+            if not near and current.subtracted(limit).isEmpty():
+                if visible.subtracted(current).isEmpty():
+                    return
+                shape |= current
+            if shape != current:
+                self.setMask(shape)
 
     def speak_wuna(self):
         """WhiteSun has a painted lip line. Follow its actual deformed face triangle."""
