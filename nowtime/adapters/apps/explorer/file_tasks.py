@@ -116,7 +116,12 @@ def direct_plan(frame, words):
     if rename:
         action.update(type="rename", name=_name(rename["name"]))
     elif move:
-        raw = _name(words[move.start("dest"):].rstrip("。！!"))
+        tail = words[move.start("dest"):]
+        raw = _name(tail.rstrip("。！!"))
+        # 标点也可能是目录名的一部分。不能默默把「归档!」投递到「归档」。
+        literal = _name(tail)
+        if literal != raw and any(n.name.casefold() == literal.casefold() for _, n in items):
+            raise d.DesktopError("目标名含有句尾标点，请用引号标明完整的目标文件夹名称。")
         dest = raw if any(n.name.casefold() == raw.casefold() for _, n in items) else _name(move["dest"])
         targets = [i for i, n in items if n.name.casefold() == dest.casefold()]
         if len(targets) > 1:

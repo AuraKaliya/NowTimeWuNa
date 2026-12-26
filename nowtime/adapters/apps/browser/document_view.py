@@ -122,11 +122,14 @@ def _allowed(item, words, offline, search):
     name = normalize("NFKC", item.name)
     if uia.HIGH_IMPACT.search(name) or _DANGER.search(name):
         return False
-    if item.kind == "fragment":
-        # 相邻记录的箭头不带对象身份。按名称查阅时应返回列表逐条核实再打开。
-        if (re.fullmatch(r"[«‹<>»›←→\s]*(?:prev(?:ious)?|next|[上下]一[条项个])[«‹<>»›←→\s]*", name, re.I)
-                and not re.search(r"[上下]一[项条个]|\b(?:next|prev(?:ious)?)\b", words, re.I)):
+    # 相邻记录的箭头不带对象身份。按名称查阅时应返回列表逐条核实再打开。
+    adjacent = re.fullmatch(r"[«‹<>»›←→\s]*(prev(?:ious)?|next|[上下]一[条项个])[«‹<>»›←→\s]*", name, re.I)
+    if adjacent and item.kind in ("fragment", "visit"):
+        forward = adjacent[1].lower().startswith(("n", "下"))
+        direction = r"下一[项条个页]|\bnext\b" if forward else r"上一[项条个页]|\bprev(?:ious)?\b"
+        if not re.search(direction, words, re.I):
             return False
+    if item.kind == "fragment":
         ref = unquote(item.fragment)
         if (not _HASH.fullmatch(item.fragment) or sensitive(ref) or d._RISK.search(ref)
                 or _DANGER.search(ref) or any(c in ref for c in "/\\;@<>")):

@@ -214,7 +214,7 @@ class FileSurface:
         route = input_focus.require_background(foreground.foreground_root(self.hwnd))
         snap = self.current
         frame = Frame(1, snap.created, True, None, "", snap, snap.rect, autonomous=True)
-        plan = file_tasks.direct_plan(frame, f"把{name}{verb}到{folder}")
+        plan = file_tasks.direct_plan(frame, f"把{name}{verb}到「{folder}」")
         if (value or not isinstance(plan, file_tasks.NamedFile) or "to_id" not in plan.action
                 or plan.action["type"] != {"复制": "copy", "移动": "move"}[verb]
                 or plan.identity.pane != self.pane or Path(plan.identity.path) != self.parent / name
@@ -228,6 +228,9 @@ class FileSurface:
         if self.digests.setdefault(name, digest) != digest:
             raise Takeover("源文件内容已改变。")
         plan = file_tasks.rebind(plan, self._refresh())
+        _, dest = file_tasks.endpoints(plan.snapshot, plan.action)[1]
+        if (dest.name, dest.role, dest.runtime_id) != self.keys[folder]:
+            raise DesktopError("目标文件夹与原授权不符。")
         self.validate()
         self.uncertain = True
         try:

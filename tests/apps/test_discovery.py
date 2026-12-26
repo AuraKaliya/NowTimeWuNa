@@ -61,6 +61,10 @@ class ProjectionTests(TestCase):
             self.assertFalse(project(item, words="在报告里查找甲组和乙组两项明细").items)
             self.assertTrue(project(item, words="查看上一条或下一条").items)
         self.assertTrue(project(candidate("fragment", "乙组", 1, "#?detail=b")).items)
+        for item in (candidate("visit", "next »"), candidate("fragment", "next »", 1, "#?page=2")):
+            self.assertFalse(project(item, words="在报告里查找甲组和乙组两项明细").items)
+            self.assertFalse(project(item, words="查看上一页").items)
+            self.assertTrue(project(item, words="查看下一页").items)
 
     def test_only_native_fragments(self):
         for href in ("#?q=s%3Afailed", "#?detail=abc-2", "#section-2"):

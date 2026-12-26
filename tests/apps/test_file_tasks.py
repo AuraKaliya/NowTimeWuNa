@@ -93,6 +93,16 @@ class FilePlanTests(unittest.TestCase):
             with self.assertRaisesRegex(d.DesktopError, "多个"):
                 file_tasks.direct_plan(f, words)
 
+    def test_literal_destination_punctuation(self):
+        """目标名和句尾符号可能冲突，显式引用才能区分。"""
+        extra = replace(self.s.controls[1], name="示例!", runtime_id=(3,))
+        f = replace(self.frame, snapshot=replace(self.s, controls=(*self.s.controls, extra)))
+        with self.assertRaisesRegex(d.DesktopError, "目标"):
+            file_tasks.direct_plan(f, "把样本.txt移动到示例!")
+        for text, target in [("「示例!」", 3), ("「示例」!", 2), ("示例。", 2)]:
+            plan = file_tasks.direct_plan(f, "把样本.txt移动到" + text)
+            self.assertEqual(plan.action["to_id"], target)
+
     def test_filename_is_not_a_command(self):
         """文件名中出现动作词仍可在文件任务里定位，普通点击保持原规则。"""
         file = replace(self.s.controls[0], name="提交记录.txt", blocked=True)

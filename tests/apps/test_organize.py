@@ -1,6 +1,7 @@
 """仅用可控 Shell 绑定和专用文件，验证移动后的控件重排与交付核验。"""
 
 from contextlib import nullcontext
+from dataclasses import replace
 import os
 from pathlib import Path
 import tempfile
@@ -141,6 +142,33 @@ class OrganizeTests(TestCase):
             self.port.perform(key, "", self.stop)
         self.write.assert_not_called()
         self.assertEqual(conflict.read_bytes(), b"do not replace")
+
+    def test_quoted_folder_is_literal(self):
+        """从复合指令重建动作时，目标名的感叹号不能变成句尾符号。"""
+        self.names.append("归档!")
+        (self.root / "归档!").mkdir()
+        words = "把蓝图.txt移动到「归档!」，然后把预算.txt复制到复核。"
+        port = app.FileSurface(self.snapshot(), words, self.stop)
+        key = port.observe()["actions"][0]["id"]
+        port.authorize(key, "")
+        port.perform(key, "", self.stop)
+        self.write.assert_called_once()
+        self.assertEqual((self.root / "归档!" / "蓝图.txt").read_bytes(), "蓝图.txt".encode())
+        self.assertFalse((self.root / "归档" / "蓝图.txt").exists())
+
+    def test_rebound_target_must_match(self):
+        """计划重绑若指向同一目录的另一有效文件夹，提交前就要发现。"""
+        rebind = app.file_tasks.rebind
+
+        def changed(plan, fresh):
+            """把复核文件夹的目标编号换成归档的编号。"""
+            rebound = rebind(plan, fresh)
+            return replace(rebound, action={**rebound.action, "to_id": 2})
+
+        with patch.object(app.file_tasks, "rebind", side_effect=changed), self.assertRaisesRegex(DesktopError, "目标文件夹"):
+            self.act(0)
+        self.write.assert_not_called()
+        self.assertFalse((self.root / "归档" / "蓝图.txt").exists())
 
     def test_unknown_result_never_reissued(self):
         """写入后的中断无法确定动作结果，即使再次观察也不能生成重发许可。"""
