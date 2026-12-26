@@ -107,6 +107,30 @@ class PointerLab(TestCase):
             self.assertNotEqual(path[0]["pos"], path[1]["pos"])
             self.assertEqual(path[0]["pos"], path[-1]["pos"])
 
+    def test_independent_tools(self):
+        """共用画布上的选区、笔画、移动、文档和重放均独立观测。"""
+        data = self.probe("board_probe")
+        self.assertEqual(data["matrix"], {name: 16 for name in ("双选区移动", "两支画笔", "画笔与移动", "移动与画笔")})
+        self.assertEqual(set(data["conflicts"]), {"queued", "overlay", "grab", "transient", "replace", "reset",
+                                                 "model", "reselect", "params", "cancel", "camera", "hidden", "order",
+                                                 "detached", "transform"})
+        self.assertTrue(data["takeover"] and data["native_release"] and data["history_grab"])
+        self.assertGreater(data["publication"]["geometry_checks"], 0)
+        self.assertEqual(data["publication"]["publications"], 3)
+        self.assertEqual(data["publication"]["mixed"], 0)
+        rows = data["examples"]["用户接管"]
+        self.assertNotEqual(rows[2]["preview"], rows[2]["document"])
+        self.assertEqual(rows[2]["document"], rows[3]["document"])
+        self.assertEqual(rows[3]["preview"], rows[3]["document"])
+        self.assertEqual(rows[-1]["history"], {"primary": [1, 1], "secondary": [0, 0]})
+
+    def test_transaction_history(self):
+        """第二种业务值独立复验版本、来源、线程和撤销依赖。"""
+        from tools.pointer_lab.journal_probe import probe
+        data = probe()
+        self.assertEqual((data["schedules"], data["overlap"]), (70, 68))
+        self.assertEqual(set(data["cases"]), {"branch", "lineage", "rebuild", "takeover", "group", "thread"})
+
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
         self.assertEqual(self.probe("quick_probe", "1.5")["independent"]["passed"], 64)

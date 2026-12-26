@@ -15,6 +15,7 @@
 #include <QtGui/QPainter>
 #include <array>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include "qt5_identity.h"
 
@@ -83,12 +84,14 @@ struct VirtualDrag : QObject {
 
     // 选区共享时，Qt 移动一个不可选图元也可能带动无关的选中项。
     // 一旦发生争用，整次手势失效。不能在用户选回原状态后继续投递。
-    bool deliver(QGraphicsView &view, const QMouseEvent &source, Phase phase, bool isolate) {
+    bool deliver(QGraphicsView &view, const QMouseEvent &source, Phase phase, bool isolate,
+                 QGraphicsItem *member = nullptr, bool moveOnly = false) {
         if (frozen || dispatching || view.scene() != &scene)
             return revoke();
         const auto p = view.mapToScene(source.pos());
         const auto screen = source.globalPos();
-        auto *target = phase == Down ? view.itemAt(source.pos()) : held;
+        // 已命中虚拟选区时，由工具对显式成员分发同一手势，不偏移输入坐标。
+        auto *target = phase == Down ? (member ? member : view.itemAt(source.pos())) : held;
         if ((phase == Down && (held || !local.empty())) || !target || target->scene() != &scene ||
             !target->isEnabled() || !target->isVisible() || target->parentItem() ||
             !(target->flags() & QGraphicsItem::ItemIsMovable) || scene.mouseGrabberItem() == target ||
@@ -100,6 +103,11 @@ struct VirtualDrag : QObject {
             anchorItem = target->mapFromScene(p);
             anchorScene = previousScene = p;
             anchorScreen = previousScreen = screen;
+        }
+        // 混合对照由工具自己管理按下和结束，只有移动交给 Qt 图元。
+        if (moveOnly && phase != Move) {
+            if (phase == Up) { held = nullptr; local.clear(); }
+            return true;
         }
         QGraphicsSceneMouseEvent event(directed[phase]);
         event.setWidget(view.viewport());
@@ -359,6 +367,8 @@ QJsonObject lateSelection() {
                        {"primary_continued", resumed}, {"cleared", cleared}};
 }
 
+#include "selection.h"
+
 // 单路对照必须有效。双路负对照必须出现位置错误，不能将投递正确当成拖动成功。
 QJsonObject probe() {
     QJsonArray sets;
@@ -398,9 +408,10 @@ QJsonObject probe() {
     auto late = lateSelection();
     for (auto field = late.constBegin(); field != late.constEnd(); ++field)
         valid &= field.value().toBool();
+    const auto independent = selectionCases(valid);
     return QJsonObject{{"qt", qVersion()}, {"platform", QApplication::platformName()},
                        {"scale", qApp->devicePixelRatio()}, {"selection", selection},
-                       {"late_selection", late}, {"sdk_verified", true},
+                       {"late_selection", late}, {"independent_selection", independent}, {"sdk_verified", true},
                        {"groups", sets}, {"verified", valid}};
 }
 } // namespace

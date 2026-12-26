@@ -33,15 +33,21 @@ try {
         $five = (& "$PSScriptRoot\native5\Probe.ps1" -QtRoot $Qt5Root) | ConvertFrom-Json
         $six = Invoke-CanvasProbe 'native_probe'
         $public = Invoke-CanvasProbe 'public_probe'
-        foreach ($row in $five,$six,$public) {
+        $board = Invoke-CanvasProbe 'board_probe'
+        foreach ($row in $five,$six,$public,$board) {
             if ($row.platform -ne 'offscreen' -or $row.scale -ne [double]$scale) { throw "Scale mismatch $scale." }
         }
         $tools = $public.layouts.original.passed + $public.layouts.transform.passed + $public.layouts.cross.passed
+        $pairs = ($board.matrix.PSObject.Properties.Value | Measure-Object -Sum).Sum
+        if ($pairs -ne 64 -or $board.publication.mixed -ne 0 -or $board.publication.publications -ne 3 -or
+            $board.conflicts.Count -ne 15 -or $five.independent_selection.move_only.passed -ne 8) {
+            throw 'Incomplete selection or transaction comparison.'
+        }
         if (-not $five.sdk_verified -or -not $five.verified -or $six.conflicts.Count -ne 13 -or $tools -ne 48) {
             throw 'Incomplete canvas comparison.'
         }
         if ($PassThru) {
-            [pscustomobject]@{ Scale = $scale; Native5 = $five; Native6 = $six; Public = $public }
+            [pscustomobject]@{ Scale = $scale; Native5 = $five; Native6 = $six; Public = $public; Board = $board }
         } else {
             [pscustomobject]@{
                 Scale = $scale
@@ -53,6 +59,11 @@ try {
                 Qt6BothMoving = $six.orders.both_moving
                 Qt6Conflicts = $six.conflicts.Count
                 Qt6PublicTool = $tools
+                Qt5SelectionPlain = $five.independent_selection.guarded_plain.passed
+                Qt5SelectionCtrl = $five.independent_selection.guarded_ctrl.passed
+                Qt5SelectionMove = $five.independent_selection.move_only.passed
+                Qt6Board = $pairs
+                Qt6MixedReads = $board.publication.mixed
             }
         }
     }

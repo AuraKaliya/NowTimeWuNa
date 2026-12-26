@@ -27,7 +27,7 @@ foreach ($part in 'Core','Gui','Widgets') {
 # Index all three SDK include trees, generated flags, compiler and local sources.
 function Get-CanvasBuildSignature {
     $files = @($PSCommandPath, "$PSScriptRoot\canvas.pro", "$PSScriptRoot\canvas.cpp",
-               "$PSScriptRoot\..\qt_scope.h", "$target\Makefile", $identity, $qmake,
+               "$PSScriptRoot\selection.h", "$PSScriptRoot\..\qt_scope.h", "$target\Makefile", $identity, $qmake,
                (Get-Command cl.exe -CommandType Application).Source)
     foreach ($part in 'Core','Gui','Widgets') {
         $files += "$QtRoot\lib\Qt5$part.lib"
