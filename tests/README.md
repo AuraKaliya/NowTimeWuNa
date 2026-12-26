@@ -19,7 +19,9 @@
 
 从[实际任务库与评测规范](actions/实际任务库与评测规范.md)查找初态、用户原话、独立终态判据与实机计分表。运行 `.\tests\run\RunActions.ps1 -Case TASK-001` 只验证关联的离线路径，未连接真实应用。负向用例和正向完成分开计分。[实机执行入口](desktop/flows/live_tasks.py)默认只列计划，启动专用窗口前请先阅读[输入条件和实测边界](actions/实际任务库与评测规范.md#专用窗口实测)。
 
-跨应用长任务见 [TASK-002 逐步探索](actions/实际任务库与评测规范.md#逐步探索和跨应用任务)。`RunActions.ps1 -Case TASK-002` 仅做离线检查。实机必须同时显式选择该库、在线模式及任务。两个任务库独立保留版本和报告。
+跨应用长任务见 [TASK-002 逐步探索](actions/实际任务库与评测规范.md#逐步探索和跨应用任务)。`RunActions.ps1 -Case TASK-002` 仅做离线检查。实机必须同时显式选择该库、在线模式及任务。各任务库独立保留版本和报告。
+
+[画布、输入接管与 Blender](actions/实际任务库与评测规范.md#画布与输入接管) 使用 TASK-003。运行 `RunActions.ps1 -Case TASK-003` 只做离线检查。[实测入口](session/flows/visual.py) 默认仅列出 15 条指令。按当次授权执行后通过[证据复核](session/flows/visual_review.py)核对单轮或双轮。
 
 [日常入口面板验收](session/flows/daily.py) 先运行 `python -m tests.session.flows.daily` 列出 24 项。含两项没有专用适配的多层 WPF 任务和 TASK-002 的 22 条原话。测试授权与桌面空闲要求见[实机规范](actions/实际任务库与评测规范.md#日常入口面板验收)。
 
