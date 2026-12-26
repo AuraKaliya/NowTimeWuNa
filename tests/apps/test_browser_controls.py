@@ -8,13 +8,18 @@ import unittest
 from contextlib import nullcontext
 from dataclasses import replace
 from threading import Event
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from nowtime.adapters.windows import background as bg
 from nowtime.adapters.apps.browser import controls as browser
-from nowtime.adapters.apps.browser.handler import BrowserChecklist
+from nowtime.adapters.apps.browser.handler import BrowserChecklist, BrowserHandler
 from nowtime.application.actions.execution import ExecutionContext
+from nowtime.application.ports.actions import ActionRequest
+from nowtime.application.ports.registry import resolve
+from nowtime.core.actions import Plan
+from nowtime.core.observation import Takeover
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows.input_focus import Routing
 
@@ -28,6 +33,7 @@ class ChromiumControls(unittest.TestCase):
         self.stop = Event()
         self.route = Routing(101, 102, 0)
         self.session = Mock(hwnd=self.snap.hwnd, pid=self.snap.pid)
+        self.session.invoke.return_value = True
         self.lookup = self.enterContext(
             patch.object(browser.web_session, "find", return_value=self.session)
         )
@@ -125,8 +131,107 @@ class ChromiumControls(unittest.TestCase):
 
     def test_non_browser_does_not_open_managed_session(self):
         with patch.object(browser, "is_browser", return_value=False):
-            self.assertFalse(self.dispatch())
+            self.assertIsNone(self.dispatch())
         self.lookup.assert_not_called()
+
+    def test_unverified_browser_button_does_not_signal_verified(self):
+        """网页只受理点击不代表按钮业务目标已经满足。"""
+        self.session.invoke.return_value = False
+        self.assertIs(self.dispatch(), False)
+        self.session.invoke.assert_called_once()
+        self.message.assert_not_called()
+
+    def test_managed_page_scroll_checks_renderer_and_never_falls_back(self):
+        """限原网页渲染区。普通浏览器和遮挡、画面变化都不能发出滚动。"""
+        snap = replace(self.snap, image="fixture", created=monotonic())
+        action = dict(type="scroll", x=500, y=500, steps=-1)
+        api = Mock()
+        with patch.object(d, "_compare_points") as compare:
+            self.assertTrue(browser.surface(snap, action, api, None, self.stop))
+            self.session.invoke.assert_called_once_with(snap, 222, None, action, self.stop)
+            self.session.invoke.reset_mock()
+            compare.side_effect = d.DesktopError("画面变化")
+            with self.assertRaises(d.DesktopError):
+                browser.surface(snap, action, api, None, self.stop)
+            compare.side_effect = None
+            with patch.object(uia, "recipient", return_value=111):
+                with self.assertRaises(d.DesktopError):
+                    browser.surface(snap, action, api, None, self.stop)
+            self.lookup.return_value = None
+            with self.assertRaises(d.DesktopError):
+                browser.surface(snap, action, api, None, self.stop)
+            self.session.invoke.assert_not_called()
+
+    def test_drag_requires_the_same_visible_slider(self):
+        """只对同一个原生滑块执行页面拖动，其他控件和旧值一律阻断。"""
+        slider = replace(self.control, role=50015, box=(200, 280, 600, 325), range_value=40)
+        snap = replace(self.snap, image="fixture", controls=(slider,), created=monotonic())
+        action = dict(type="drag", x=450, y=500, to_x=600, to_y=500)
+        self.scan.return_value = snap.controls
+        with patch.object(d, "_compare_points"), patch.object(uia, "find", return_value=self.node):
+            self.assertTrue(browser.surface(snap, action, Mock(), None, self.stop))
+            self.session.invoke.assert_called_once_with(snap, 222, slider, action, self.stop)
+            self.session.invoke.reset_mock()
+            for nodes, request in [((replace(slider, range_value=41),), action),
+                                   ((slider, replace(self.control, box=slider.box)), action),
+                                   ((slider,), dict(action, to_x=900))]:
+                self.scan.return_value = nodes
+                with self.assertRaises(d.DesktopError):
+                    browser.surface(snap, request, Mock(), None, self.stop)
+            self.session.invoke.assert_not_called()
+
+    def test_targeted_key_through_bound_dispatch_and_page_worker(self):
+        """从公共分派到页面线程和回执。合成窗口、队列和 DOM，不打开浏览器。"""
+        item = replace(self.control, role=50004, name="样本")
+        snap = replace(self.snap, controls=(item,), created=monotonic())
+        self.scan.return_value = snap.controls
+        worker = browser.web_session.Browser()
+        worker.hwnd, worker.pid = snap.hwnd, snap.pid
+        self.lookup.return_value = worker
+        self.within.side_effect = lambda root, handle: handle in (111, 222)
+        page, frame, element = Mock(), Mock(parent_frame=None), Mock()
+        ctx = SimpleNamespace(pages=[page])
+        page.is_closed.return_value = False
+        page.frames = [frame]
+        page.evaluate.return_value = [800, 600, 1]
+        frame.get_by_role.return_value.element_handles.return_value = [element]
+        element.bounding_box.return_value = dict(x=10, y=20, width=50, height=20)
+        element.evaluate.side_effect = [[10, 20, 50, 20], True, True]
+        action = dict(type="key", key="ctrl+a", id=1)
+        dispatcher = resolve("actions")
+        plan = Plan(snap, action, dispatcher.describe(snap, action))
+        with (patch.object(d, "_target", return_value=(snap.pid, snap.title)),
+              patch.object(d, "_rect", return_value=snap.rect),
+              patch.object(d, "foreground_root", return_value=snap.hwnd),
+              patch.object(browser.gui, "GetForegroundWindow", return_value=101),
+              patch.object(browser.web_session, "window_for", return_value=snap.hwnd),
+              patch.object(uia, "find", return_value=self.node),
+              patch.object(bg.explorer_controls, "apartment", side_effect=lambda _: nullcontext()),
+              patch.object(bg.explorer_controls, "safe_view", return_value=False),
+              patch.object(worker.requests, "put_nowait", side_effect=lambda job: worker._handle(ctx, page, *job))):
+            handler, request = dispatcher.bind(ActionRequest(plan, True), snap)
+            self.assertIsInstance(handler, BrowserHandler)
+            context = ExecutionContext(plan.action_id, self.stop, None)
+            result = handler.execute(request, context)
+            context.drain()
+            self.assertEqual(result.effect, "已满足")
+            self.assertEqual(result.submission, "已受理")
+            self.assertEqual(element.evaluate.call_args.args[1]["key"], "ctrl+a")
+            page.keyboard.press.assert_not_called()
+            page.bring_to_front.assert_not_called()
+            element.focus.assert_not_called()
+            element.evaluate.reset_mock()
+            worker._navigated(frame)
+            with self.assertRaises(d.DesktopError):
+                worker.invoke(snap, 222, item, action, self.stop)
+            element.evaluate.assert_not_called()
+
+    def test_takeover_without_foreground_activation(self):
+        """独立页也必须在提交前让出用户输入。"""
+        self.current.return_value = replace(self.route, foreground=self.snap.hwnd)
+        with self.assertRaises(Takeover):
+            self.dispatch()
+        self.session.invoke.assert_not_called()
 
     def test_only_managed_sessions_offer_checklist(self):
         check = BrowserChecklist()

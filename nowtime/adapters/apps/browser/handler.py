@@ -17,14 +17,20 @@ class BrowserHandler(WindowHandler):
 
     def capabilities(self):
         """只对已核实的网页控件声明操作。"""
-        return ("click", "type", "hover")
+        return ("click", "type", "hover", "key", "set_checked", "set_range", "drag", "scroll", "hscroll")
 
     def match(self, request, snapshot):
         """在通用输入前认领浏览器目标。"""
         if not request.autonomous:
             return Match.MISS
         window, _ = displays.bind(snapshot, request.plan.action)
-        return Match.OWNED if controls.is_browser(window) else Match.MISS
+        if not controls.is_browser(window):
+            return Match.MISS
+        action = request.plan.action
+        if ((action["type"] == "key" and "id" not in action)
+                or (action["type"] in ("scroll", "hscroll") and "id" in action)):
+            return Match.BLOCKED
+        return Match.OWNED
 
 
 class BrowserChecklist:

@@ -6,6 +6,7 @@ import os
 import queue
 import threading
 from concurrent.futures import Future, TimeoutError
+from contextvars import copy_context
 from pathlib import Path
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ import win32process
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import input_focus
 from nowtime.paths import PATHS
+from nowtime.core.observation import Takeover
 
 _SESSIONS = {}
 _LOCK = threading.Lock()
@@ -89,6 +91,12 @@ class _Dispatch:
     def __init__(self, stop, closed):
         self.stop, self.closed = stop, closed
         self.deadline = monotonic() + 5
+        self._origin = copy_context()
+
+    def progress(self, fraction, pressed):
+        """浏览器线程只转交进度，按原请求上下文寻址虚拟指针。"""
+        from nowtime.application.actions.pointer import progress
+        self._origin.run(progress, fraction, pressed)
 
     def is_set(self):
         return (
@@ -115,6 +123,7 @@ class Browser:
         self.requests = queue.Queue(maxsize=1)
         self.block_until = 0.0
         self.blocked = False
+        self.navigated_at = 0.0
         self.thread = threading.Thread(target=self._main, daemon=True, name="NowTime isolated browser")
 
     def start(self):
@@ -169,6 +178,7 @@ class Browser:
                     )
                     ctx.route("**/*", self._route)
                     page = ctx.new_page()
+                    page.on("framenavigated", self._navigated)
                     page.set_default_timeout(1250)
                     page.set_content(self.fixture or _HOME, wait_until="domcontentloaded")
                     deadline = monotonic() + 8
@@ -239,6 +249,10 @@ class Browser:
             self.closed.set()
             self.ready.set()
 
+    def _navigated(self, frame):
+        """相同标题也可能对应新文档。只记时间，不保留地址或页面内容。"""
+        self.navigated_at = monotonic()
+
     def _route(self, route):
         # Stop an automatic click from following an unexpected new document.
         # User navigation outside the short dispatch interval remains available.
@@ -262,6 +276,8 @@ class Browser:
                 or window_for(self.pid) != self.hwnd
             ):
                 raise d.DesktopError("只支持最初打开的协作网页，请关闭额外标签页和弹窗。")
+            if self.navigated_at >= snap.created:
+                raise d.DesktopError("网页内容已切换，请依据最新页面重新观察。")
             if (
                 d.foreground_root(snap.hwnd) != self.hwnd
                 or not d.within(snap.hwnd, renderer)
@@ -272,16 +288,23 @@ class Browser:
                 raise d.DesktopError("网页位置或标题已变化，已暂停。")
             plane = SimpleNamespace(**vars(snap), viewport_rect=d._rect(renderer))
             if gui.GetForegroundWindow() == self.hwnd:
-                raise d.DesktopError("已切换到浏览器，后台操作暂停。")
+                raise Takeover("已切换到浏览器，后台操作暂停。")
             self.blocked = False
-            self.block_until = monotonic() + 3
+            self.block_until = stop.deadline + 0.25
             try:
 
                 def recheck():
+                    """每次提交前复核独立页面、窗口及输入归属。"""
                     if (
                         ctx.pages != [page]
+                        or self.blocked
+                        or page.is_closed()
+                        or self.navigated_at >= snap.created
                         or window_for(self.pid) != self.hwnd
+                        or not gui.IsWindowVisible(renderer)
                         or not d.within(snap.hwnd, renderer)
+                        or d.foreground_root(snap.hwnd) != self.hwnd
+                        or d._rect(snap.hwnd) != snap.rect
                         or d._rect(renderer) != plane.viewport_rect
                         or d._target(snap.hwnd) != (snap.pid, snap.title)
                     ):
@@ -290,10 +313,12 @@ class Browser:
                     d._checkpoint(stop)
                     d.begin_input(stop.stop)
 
-                web_actions.invoke(page, plane, control, action, stop, before_apply=recheck)
+                verified = web_actions.invoke(page, plane, control, action, stop, before_apply=recheck)
                 page.wait_for_timeout(45)
-                if self.blocked or ctx.pages != [page]:
+                if self.blocked or ctx.pages != [page] or page.is_closed() or self.navigated_at >= snap.created:
                     raise d.DesktopError("网页尝试打开新页面，已停止本轮。")
+                input_focus.require_background(self.hwnd)
+                d._checkpoint(stop)
             finally:
                 self.block_until = monotonic() + 0.25
         except Exception as exc:
@@ -303,7 +328,7 @@ class Browser:
                 else d.DesktopError("网页已变化或无法确认控件，请重新观察。")
             )
         else:
-            result.set_result(True)
+            result.set_result(verified is True)
 
     def invoke(self, snap, renderer, control, action, stop):
         if self.stalled or self.closed.is_set():
