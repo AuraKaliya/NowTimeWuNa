@@ -39,12 +39,16 @@ def _row(key, typing):
     state = row["独立读数"] = deepcopy(row["初态"])
     if key == "PIX-01":
         row["回答"] = ["红色", "蓝色", "绿色"]
-    if key == "RACE-02":
+    if key in visual.HANDOFF:
         row.update(失活=1, 失焦=1, 历史接管=True, 交接=dict(失活=1, 失焦=1, 目标已切回=True, 毫秒=45))
         row["干扰"]["前台被抢"] = True
         state["activations"] = 1
     if key in ("RACE-01", "RACE-03"):
         state["shapes"][0][1] += 30
+    if key == "RACE-04":
+        row.update(提交=1, 移动段数=11)
+        state["shapes"][1][2] += 92
+        state.update(selected=visual.BLUE, selected_center=[360, 237], down=1, events=[[visual.BLUE, 0, 92]])
     if key == "PIX-04":
         state["shapes"][1][2] += 100
     for name in visual.CLICKS.get(key, ()):
@@ -58,7 +62,7 @@ def _row(key, typing):
 def batch(typing):
     """合成完整轮次，仅用于离线反例。"""
     keys = [t["id"] for t in visual.plan(["all"])]
-    return dict(专项=visual.KEY, 构建="0.1.0 123456789abc", 并发=typing, 模型="deepseek-flash", 已退出=True,
+    return dict(专项=visual.KEY, 修订=visual.REVISION, 构建="0.1.0 123456789abc", 并发=typing, 模型="deepseek-flash", 已退出=True,
                 面板启动=_monitor(typing, True), 计划=keys, 任务=[_row(k, typing) for k in keys])
 
 
@@ -72,8 +76,8 @@ class VisualReviewTests(TestCase):
         result = review.compare(idle, busy)
         self.assertTrue(result["合格"], result)
         self.assertEqual(original, busy)
-        self.assertEqual(result["并发"]["统计"]["交叠字符"], 56)
-        self.assertEqual(result["并发"]["原始事件"]["预期交接"], 1)
+        self.assertEqual(result["并发"]["统计"]["交叠字符"], 60)
+        self.assertEqual(result["并发"]["原始事件"]["预期交接"], 2)
         self.assertEqual(result["并发"]["原始事件"]["前台被抢"], 0)
         self.assertFalse(review.compare(busy, idle)["合格"])
         self.assertFalse(review.compare(idle, dict(busy, 构建="0.1.0 abcdef123456"))["合格"])
@@ -91,7 +95,7 @@ class VisualReviewTests(TestCase):
         result = review.review(data)
         self.assertFalse(result["合格"])
         self.assertEqual(result["原始事件"]["剪贴板受扰"], 1)
-        self.assertEqual(result["原始事件"]["预期交接"], 0)
+        self.assertEqual(result["原始事件"]["预期交接"], 1)
 
     def test_independent_readings(self):
         """更改独立坐标、模型顺序和专业授权历史，原本的通过标志不能覆盖错误。"""
@@ -99,7 +103,8 @@ class VisualReviewTests(TestCase):
         rows = data["任务"]
         rows[4]["独立读数"]["selected_center"] = [130, 145]
         rows[9]["调用记录"][1]["用途"] = "核验"
-        rows[13]["独立读数"]["已选回"] = False
+        rows[10]["移动段数"] = 12
+        rows[14]["独立读数"]["已选回"] = False
         self.assertEqual(review.review(data)["通过"], 11)
         with self.assertRaises(ValueError):
             review.load("../其他目录")

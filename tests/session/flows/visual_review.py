@@ -10,7 +10,7 @@ from tests.session.flows import daily_review as base, visual
 from tests.session.flows.daily_review import _check, _number
 
 
-_TRANSFER = "RACE-02"
+_TRANSFER = visual.HANDOFF
 _OPS = {
     "PIX-02": ["选中红色圆形"],
     "PIX-03": ["选中绿色三角形", "选中蓝色正方形", "选中红色圆形"],
@@ -32,7 +32,7 @@ def load(run_id):
 
 def _execution(key, row, typing):
     """只有约定的参照窗与画布间交接允许恰好一次失焦，其他干扰一律保留。"""
-    if key == _TRANSFER:
+    if key in _TRANSFER:
         transfer = row["交接"]
         _check(row["历史接管"] is True and transfer["目标已切回"] is True
                and row["干扰"]["前台被抢"] is True, "缺少接管历史或切回证据")
@@ -49,7 +49,10 @@ def _execution(key, row, typing):
 def _model(key, row):
     """对照提交、实际步骤、补发链和模型决策，干预后不允许任何额外请求。"""
     steps = _number(row, "步数", 0, 16)
-    _number(row, "提交", steps, steps)
+    commits = steps + int(key == "RACE-04")
+    _number(row, "提交", commits, commits)
+    if key == "RACE-04":
+        _number(row, "移动段数", 11, 11)
     _number(row, "更正", 0, steps + 1)
     requests = _number(row, "请求", 1)
     elapsed = _number(row, "耗时毫秒", 1)
@@ -125,7 +128,7 @@ def review(report):
     tasks = visual.plan(["all"])
     keys = [t["id"] for t in tasks]
     spec = visual.benchmark.library(visual.KEY)
-    _check(spec["revision"] == 1 and len(keys) == 14, "请复查 TASK-003 修订与任务分母")
+    _check(spec["revision"] == visual.REVISION and len(keys) == 15, "请复查 TASK-003 修订与任务分母")
     problems, checks, totals, durations = [], {}, Counter(), []
     events = Counter(dict.fromkeys(["失焦", "失活", "预期交接", "全局输入", *sorted(base._FLAGS)], 0))
     if type(report) is not dict:
@@ -134,7 +137,8 @@ def review(report):
     if type(build) is not str or not base._BUILD.fullmatch(build):
         build = None
         problems.append("缺少干净提交")
-    if report.get("专项") != visual.KEY or report.get("模型") != "deepseek-flash" or type(typing) is not bool:
+    if (report.get("专项") != visual.KEY or report.get("模型") != "deepseek-flash" or type(typing) is not bool
+            or report.get("修订") != visual.REVISION):
         problems.append("专项、模型或输入条件不符")
     if report.get("已退出") is not True or "中止" in report or "退出异常" in report:
         problems.append("中止或未退出")
@@ -151,7 +155,7 @@ def review(report):
         rows = []
     ids = [r["编号"] for r in rows]
     if report.get("计划") != keys or ids != keys:
-        problems.append("需按库顺序完整执行 14 项，每项一次")
+        problems.append("需按库顺序完整执行 15 项，每项一次")
     for key in keys:
         issues = checks[key] = []
         if ids.count(key) != 1:
@@ -175,7 +179,7 @@ def review(report):
             durations.append(row["耗时毫秒"])
     for r in rows:
         _events(events, r.get("启动"))
-        _events(events, r, r["编号"] == _TRANSFER and not checks[_TRANSFER])
+        _events(events, r, r["编号"] in _TRANSFER and not checks[r["编号"]])
     passed = sum(not errors for errors in checks.values())
     if durations:
         totals.update({"中位毫秒": median(durations), "最长毫秒": max(durations)})

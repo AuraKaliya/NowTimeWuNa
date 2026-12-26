@@ -192,6 +192,16 @@ class FolderStartupTests(unittest.TestCase):
         self.launch = self.enterContext(patch.object(explorer, "_open_background"))
         self.show = self.enterContext(patch.object(explorer.gui, "ShowWindow"))
 
+    def test_replaced_preload_host(self):
+        """预载窗口已退出时只找同一请求的新宿主，不重复开窗。"""
+        self.view._new_window.side_effect = [4, 5]
+        self.view._matches.side_effect = lambda: self.view.root == 5
+        with patch.object(explorer.gui, "IsWindow", return_value=False), patch.object(explorer, "sleep"):
+            self.view._open()
+        self.launch.assert_called_once()
+        self.assertEqual(self.view.root, 5)
+        self.show.assert_called_once_with(5, startup.wc.SW_SHOWNOACTIVATE)
+
     def test_show_minimized(self):
         """首窗若已最小化，验证专用身份后不切换焦点地显示。"""
         self.view._open()

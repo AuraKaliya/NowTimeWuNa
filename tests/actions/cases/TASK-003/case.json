@@ -1,6 +1,6 @@
 {
   "id": "TASK-003",
-  "revision": 1,
+  "revision": 2,
   "scope": "Offline",
   "goal": "在日常面板分别核对无控件画布的本机视觉操作、并发输入接管和 Blender 授权操作",
   "checks": [
@@ -250,6 +250,25 @@
         "tests.desktop.test_visual_shapes.ShapeTests.test_unrelated_change",
         "tests.actions.test_workflow.WorkflowTests.test_cancel_no_replay",
         "tests.desktop.test_canvas.CanvasSurface.test_change_before_commit"
+      ],
+      "case": {}
+    },
+    {
+      "id": "RACE-04",
+      "expect": "让出",
+      "instruction": "在画布上把蓝色正方形向下拖动100像素。",
+      "setup": "第十一段移动后在专用目标与参照窗口之间切入再切回。只允许在最后实际位置释放。",
+      "verify": {
+        "按下次数": 1,
+        "移动段数": 11,
+        "纵向位移": 92,
+        "干预后提交": 0,
+        "已让出": true
+      },
+      "checks": [
+        "tests.desktop.test_canvas.DragReleaseTests.test_interrupted_segment",
+        "tests.desktop.test_input_events.InputEventsTests.test_switch_back_before_next_frame",
+        "tests.session.test_visual_review.VisualReviewTests.test_independent_readings"
       ],
       "case": {}
     },

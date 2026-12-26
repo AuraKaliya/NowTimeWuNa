@@ -103,6 +103,18 @@ if(Test-Path -LiteralPath $cleanupDir){throw 'Fixture was not recycled'}
 """
 
 
+class FolderWindowTimeout(RuntimeError):
+    """仅记录准备阶段，不记录窗口名或文件路径。"""
+
+
+class FolderViewTimeout(RuntimeError):
+    """已发现新窗口，未发现授权列表。"""
+
+
+class FolderItemsTimeout(RuntimeError):
+    """已发现列表，但未核实项目身份。"""
+
+
 class ExplorerFixture:
     names = ("星期一", "星期三")
 
@@ -155,8 +167,14 @@ class ExplorerFixture:
         last = win32api.GetLastInputInfo()
         _open_background(self.path)
         shown = False
-        deadline = monotonic() + 10
+        # Shell 的预加载宿主可能在首个文件视图就绪前换窗。只重查首次请求，
+        # 不再发打开目录的命令，也不把测试前已经可见的窗口纳入范围。
+        deadline = monotonic() + 18
         while monotonic() < deadline:
+            if last != win32api.GetLastInputInfo():
+                raise RuntimeError("等待期间检测到实际输入，停止文件夹准备。")
+            if self.root and not self._matches() and not gui.IsWindow(self.root):
+                self.root = self.hwnd = self.shell_pid = 0
             if not self.root:
                 self.root = self._new_window(existing)
                 if self.root:
@@ -185,9 +203,11 @@ class ExplorerFixture:
                     except d.DesktopError:
                         continue
             sleep(0.09)
-        raise RuntimeError(
-            f"Explorer test view unavailable (new window={bool(self.root)}, child view={bool(self.hwnd)})"
-        )
+        if not self.root:
+            raise FolderWindowTimeout("未取得专用目录的新宿主。")
+        if not self.hwnd:
+            raise FolderViewTimeout("专用文件视图未就绪。")
+        raise FolderItemsTimeout("文件列表未完整出现。")
 
     def _check(self):
         if (

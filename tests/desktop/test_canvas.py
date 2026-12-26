@@ -117,6 +117,39 @@ class CanvasOperations(unittest.TestCase):
             canvas._recipient(api, snap, [], target, op, stop)
 
 
+class DragReleaseTests(unittest.TestCase):
+    """停止后的抬起只释放已经按下的消息，不能把图形送往尚未到达的位置。"""
+
+    def test_interrupted_segment(self):
+        """分别在第一段和最后一段出现接管，或最后一次移动超时。"""
+        b = canvas.background
+        gui = self.enterContext(patch.object(b, "gui"))
+        gui.ScreenToClient.side_effect = lambda hwnd, point: point
+        gui.IsWindow.return_value = True
+        self.enterContext(patch.object(b.d, "within", return_value=True))
+        self.enterContext(patch.object(b.d, "_checkpoint"))
+        self.enterContext(patch.object(b.d, "begin_input"))
+        self.enterContext(patch.object(b.uia, "guard"))
+        self.enterContext(patch.object(b.uia, "recipient", return_value=82))
+        self.enterContext(patch.object(b.win32process, "GetWindowThreadProcessId", return_value=(1, 2)))
+        self.enterContext(patch("nowtime.application.actions.pointer.progress"))
+        send = self.enterContext(patch.object(b, "_message"))
+        for segment, timeout in ((1, False), (12, False), (12, True)):
+            with self.subTest(segment=segment, timeout=timeout):
+                send.reset_mock()
+                if timeout:
+                    send.side_effect = [None]*12 + [DesktopError("未受理"), None]
+                    check = Mock()
+                else:
+                    check = Mock(side_effect=[None]*(segment-1) + [Takeover("用户切入")])
+                with self.assertRaises(DesktopError):
+                    b._drag(SimpleNamespace(hwnd=82), 82, (15, 20), (15, 140), (), None, check=check)
+                calls = [c.args for c in send.call_args_list]
+                self.assertEqual(calls[0][1], b.wc.WM_LBUTTONDOWN)
+                self.assertEqual(calls[-1], (82, b.wc.WM_LBUTTONUP, 0, b._packed(15, 20+10*(segment-1))))
+                self.assertEqual(len(calls), segment+1+int(timeout))
+
+
 class CanvasSurface(unittest.TestCase):
     """覆盖从实际候选、原话授权到重新观察及终态核验的闭环。"""
 

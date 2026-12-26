@@ -372,6 +372,7 @@ def run(tasks, typing, *, suite=None):
               "计划": [t["id"] for t in tasks], "任务": [], "已退出": False}
     if suite:
         report["专项"] = suite.KEY
+        report["修订"] = suite.REVISION
     folder = ROOT / "build" / ("visual-runs" if suite else "daily-runs") / uuid4().hex
     folder.mkdir(parents=True)
     print(folder.relative_to(ROOT), flush=True)
@@ -432,7 +433,7 @@ def run(tasks, typing, *, suite=None):
                 row["通过"] = ok
                 persist()
                 print(task["id"], "通过" if ok else "未通过", row["步数"], row["请求"], row["耗时毫秒"], flush=True)
-                expected = suite and task["id"] == "RACE-02" and ok
+                expected = suite and task["id"] in suite.HANDOFF and ok
                 if row["全局输入"] or (not expected and any(row["干扰"].values())):
                     return 2
         return int(not all(row["通过"] for row in report["任务"]))

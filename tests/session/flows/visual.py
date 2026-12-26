@@ -1,6 +1,8 @@
 """TASK-003 从实际首页发令。只在显式 --online --run 时启动合成画布与隔离 Blender。"""
 
 import argparse
+from contextlib import contextmanager
+from unittest.mock import patch
 from collections import Counter
 import os
 import sys
@@ -15,8 +17,10 @@ from tests.desktop.fixtures.task_host import Host, Sentinel, TMP
 from tests.session.flows import daily
 
 KEY = "TASK-003"
+REVISION = 2
 PRO = dict(zip(("PRO-01", "PRO-02", "PRO-03", "PRO-04"), blender.CASES))
-CONFLICT = {"PRO-03", "PRO-04", "RACE-01", "RACE-02", "RACE-03"}
+HANDOFF = {"RACE-02", "RACE-04"}
+CONFLICT = {"PRO-03", "PRO-04", "RACE-01", "RACE-03"} | HANDOFF
 DECLINE = {"PIX-06", "PIX-07"}
 CLICKS = {"PIX-02": [RED], "PIX-03": [GREEN, BLUE, RED], "PIX-04": [BLUE],
           "PIX-05": [RED], "RACE-03": [BLUE]}
@@ -26,7 +30,7 @@ def plan(names):
     """任务和原话取自实际库，禁止通过参数替换测试数据。"""
     tasks = benchmark.library(KEY)["tasks"]
     ordered = {t["id"]: t for t in tasks}
-    if len(ordered) != 14 or [ordered[k]["instruction"] for k in PRO] != [t["instruction"] for t in blender.cases()]:
+    if len(ordered) != 15 or [ordered[k]["instruction"] for k in PRO] != [t["instruction"] for t in blender.cases()]:
         raise ValueError("请核对专业任务和原话")
     if names != ["all"] and (not names or not set(names) <= ordered.keys() or len(names) != len(set(names))):
         raise ValueError("任务编号无效")
@@ -50,16 +54,17 @@ def check_pixels(key, start, end, answers):
     if (Counter(s[0] for s in items) != Counter(names) or start["down"] or start["events"]
             or start["selected"] or start["activations"] or start["selected_center"]):
         return False
+    distance = 92 if key == "RACE-04" else 100 if key == "PIX-04" else 0
     expected = [[k, x+30*int(k == RED and key in ("RACE-01", "RACE-03")),
-                 y+100*int(k == BLUE and key == "PIX-04")] for k, x, y in items]
-    clicks = CLICKS.get(key, [])
-    events = [[label, 0, 100 if key == "PIX-04" else 0] for label in clicks]
+                 y+distance*int(k == BLUE)] for k, x, y in items]
+    clicks = [BLUE] if key == "RACE-04" else CLICKS.get(key, [])
+    events = [[label, 0, distance] for label in clicks]
     last = clicks[-1] if clicks else ""
     center = max([p[1:] for p in expected if p[0] == last], default=[])
     colors = [p[0][:2] for p in sorted(items, key=lambda item: item[1])]
     return (end["shapes"] == expected and end["selected"] == last and end["selected_center"] == center
             and end["events"] == events and type(end["down"]) is int and end["down"] == len(events)
-            and end["activations"] == int(key == "RACE-02")
+            and end["activations"] == int(key in HANDOFF)
             and answers == (colors if key == "PIX-01" else None if key in CONFLICT | DECLINE else []))
 
 
@@ -84,7 +89,7 @@ def check_model(key, row):
     conflict = key in CONFLICT
     error = row.get("执行异常", [""])[0]
     verdict = row["结论"]
-    return (not pending and len(calls) == row["请求"] and row["提交"] == row["步数"] == actions
+    return (not pending and len(calls) == row["请求"] and row["提交"] == actions + int(key == "RACE-04") and row["步数"] == actions
             and row["面板一致"] is True and len(row["操作"]) == actions
             and purposes == ["规划"]*(actions+row["更正"]+1) + ([] if conflict else ["核验"])
             and (bool(row.get("干预")) and error == "Takeover" and verdict is None and not row["完成"]
@@ -121,6 +126,32 @@ def transfer(port, ref, idle, probe, row, engine):
     row["历史接管"] = bool(frame and frame.snapshot.activity.blocks(port.hwnd, engine.guard.frame.created))
 
 
+@contextmanager
+def interrupt_drag(key, port, ref, idle, probe, row, state):
+    """只在倒数第二段真实移动返回后切换专窗。原始按下、移动和抬起消息均原样转发。"""
+    if key != "RACE-04":
+        yield
+        return
+    from nowtime.adapters.windows import background
+    send = background._message
+    moves = 0
+
+    def watch(hwnd, msg, buttons, pos):
+        """以窗口真实接收顺序为界，最后一段不应继续。"""
+        nonlocal moves
+        result = send(hwnd, msg, buttons, pos)
+        if hwnd == port.hwnd and msg == background.wc.WM_MOUSEMOVE:
+            moves += 1
+            if moves == 11:
+                transfer(port, ref, idle, probe, row, state["engine"])
+                row["干预"] = state["net"]
+        return result
+
+    with patch.object(background, "_message", watch):
+        yield
+    row["移动段数"] = moves
+
+
 def execute(app, c, task, ports, ref, idle, typing, row):
     """选窗后从面板发令。干预仅改变实际目标，不替模型作决定，不主动设置产品取消。"""
     key, port = task["id"], next(iter(ports.values()))
@@ -140,13 +171,13 @@ def execute(app, c, task, ports, ref, idle, typing, row):
             row["版本"] = port.version
         else:
             row["初态"] = port.send("read")
-        probe = Sentinel(ref, typing, idle, (lambda: None) if key == "RACE-02" else c.stop.set)
+        probe = Sentinel(ref, typing, idle, (lambda: None) if key in HANDOFF else c.stop.set)
         probe.motion, probe.targets = typing, (port.hwnd,)
 
         def intervene(state, planning):
             """在实际服务返回后、产品使用提议前制造受控的外部修改。"""
             engine = state["engine"]
-            if (not planning or key not in CONFLICT or row.get("干预")
+            if (not planning or key not in CONFLICT or key == "RACE-04" or row.get("干预")
                     or len(engine.trace) != int(key == "RACE-03")):
                 return
             idle.check()
@@ -158,7 +189,8 @@ def execute(app, c, task, ports, ref, idle, typing, row):
                 port.send("shift")
             row["干预"] = state["net"]
 
-        with daily.audit(c, task, idle, intervene) as state, probe.monitor():
+        with (daily.audit(c, task, idle, intervene) as state, probe.monitor(),
+              interrupt_drag(key, port, ref, idle, probe, row, state)):
             panel.entry.setPlainText(task["instruction"])
             if (not panel.go.isVisible() or not panel.go.isEnabled() or panel.go.objectName() != "send"
                     or not panel.entry.isVisible() or panel.entry.toPlainText() != task["instruction"]):
@@ -200,7 +232,9 @@ def execute(app, c, task, ports, ref, idle, typing, row):
         flags = probe.flags()
         row.update(失焦=probe.blurred, 失活=probe.inactive, 干扰=flags, 全局输入=probe.global_input,
                    采样=probe.samples, 字符=probe.sent, 移动=probe.moves)
-        special = key == "RACE-02"
+        special = key in HANDOFF
+        if key == "RACE-04" and row.get("移动段数") != 11:
+            return False
         ok = (probe.blurred == probe.inactive == int(special) and flags["前台被抢"] == special
               and not any(v for k, v in flags.items() if k != "前台被抢")
               and (not special or row.get("历史接管") and row.get("交接", {}).get("目标已切回")))

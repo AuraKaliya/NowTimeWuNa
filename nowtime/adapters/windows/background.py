@@ -288,11 +288,13 @@ def _drag(s, h, start, end, controls, stop, *, check=None):
             d._checkpoint(stop, 0.012)
             if uia.recipient(s, p, stop) != h:
                 raise d.DesktopError(uia.CHANGED)
-            last = _packed(*gui.ScreenToClient(h, p))
+            destination = _packed(*gui.ScreenToClient(h, p))
             d._checkpoint(stop)
             if check:
                 check()
-            _message(h, wc.WM_MOUSEMOVE, wc.MK_LBUTTON, last)
+            _message(h, wc.WM_MOUSEMOVE, wc.MK_LBUTTON, destination)
+            # 用户在下一段移动前接管时，抬起不能越过最后一次成功发送的位置。
+            last = destination
             progress(index / (len(path) - 1), True)
     finally:
         if (

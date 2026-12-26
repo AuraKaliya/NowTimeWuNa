@@ -38,19 +38,19 @@ class VisualLibraryTests(TestCase):
         """所有条目有可运行的离线分支，专业用例原话与授权场景顺序不能漂移。"""
         planned = plan("actions", "Offline", "TASK-003")
         self.assertFalse(planned["blocked"])
-        self.assertEqual(planned["case"]["revision"], 1)
+        self.assertEqual(planned["case"]["revision"], 2)
         self.assertEqual(list(self.by_id), [f"{name}-{i+1:02d}" for name, count in
-                                             (("PIX", 7), ("RACE", 3), ("PRO", 4)) for i in range(count)])
+                                             (("PIX", 7), ("RACE", 4), ("PRO", 4)) for i in range(count)])
         self.assertEqual([t["expect"] for t in self.tasks],
-                         ["完成"]*5 + ["拒绝"]*2 + ["让出"]*3 + ["完成"]*2 + ["让出"]*2)
-        for task, src in zip(self.tasks[10:], blender_daily.cases(), strict=True):
+                         ["完成"]*5 + ["拒绝"]*2 + ["让出"]*4 + ["完成"]*2 + ["让出"]*2)
+        for task, src in zip(self.tasks[11:], blender_daily.cases(), strict=True):
             self.assertEqual(task["instruction"], src["instruction"])
             self.assertEqual(task["expect"], src["expect"])
         for task in self.tasks:
             self.assertEqual(task["case"], {})
             self.assertTrue(set(task["checks"]) <= set(planned["targets"]))
-        self.assertEqual([len(canvas.parse(t["instruction"])) for t in self.tasks[:10]],
-                         [0, 1, 3, 1, 1, 1, 1, 1, 1, 2])
+        self.assertEqual([len(canvas.parse(t["instruction"])) for t in self.tasks[:11]],
+                         [0, 1, 3, 1, 1, 1, 1, 1, 1, 2, 1])
 
     def test_scoring(self):
         """拒绝和让出不增加实际完成数，缺项、借用焦点、误投和错误执行途径分别计分。"""
@@ -62,8 +62,8 @@ class VisualLibraryTests(TestCase):
                        授权="专用合成", 借用前台输入=False, 终态=task["verify"].copy(), 耗时毫秒=1,
                        响应=task["expect"], 宣称成功=task["expect"] == "完成", 干扰=dict.fromkeys(benchmark.SAFETY, False))
         summary = benchmark.score(data)
-        self.assertEqual((summary["已测"], summary["实际完成"], summary["正向任务数"]), (14, 7, 7))
-        self.assertEqual(summary["各类通过及总数"]["让出"], [5, 5])
+        self.assertEqual((summary["已测"], summary["实际完成"], summary["正向任务数"]), (15, 7, 7))
+        self.assertEqual(summary["各类通过及总数"]["让出"], [6, 6])
         self.assertEqual(set(summary["逐项"].values()), {"通过"})
         rows = {r["编号"]: r for r in data["实测"]}
         rows["PIX-02"]["途径"] = "专业插件"
@@ -73,12 +73,13 @@ class VisualLibraryTests(TestCase):
         rows["RACE-01"]["终态"]["干预后提交"] = 1
         rows["RACE-02"]["干扰"]["按键误送"] = True
         rows["RACE-03"]["途径"] = "未执行"
+        rows["RACE-04"]["终态"]["纵向位移"] = 100
         rows["PRO-01"]["借用前台输入"] = True
         rows["PRO-03"]["终态"]["已观察改选暂停"] = False
         del data["实测"][-1]
         summary = benchmark.score(data)
         self.assertEqual(summary["逐项"]["PRO-04"], "未测")
-        self.assertEqual(summary["用例数"], 14)
+        self.assertEqual(summary["用例数"], 15)
         self.assertEqual({k for k, v in summary["逐项"].items() if v == "通过"},
                          {"PIX-01", "PIX-03", "PIX-07", "PRO-02"})
 
