@@ -73,7 +73,7 @@ static bool verifyXml(Form *form, QWidget *widget, const QRect &expected, const 
 }
 
 // 使用真实的附属窗口、选择模型和命令栈。载入后才安装定向工具。
-static bool trial(Form *form, bool swap, bool multi, bool reverse, QJsonArray &trace) {
+static bool trial(Form *form, bool swap, bool multi, bool reverse, QJsonArray &trace, bool sheet = false, bool clean = false) {
     auto find = [&](const char *name) { return form->mainContainer()->findChild<QWidget *>(name); };
     auto *a = find(swap ? "three" : "one"), *b = find(swap ? "four" : "two");
     auto *c = find(swap ? "one" : "three"), *d = find(swap ? "two" : "four");
@@ -102,7 +102,13 @@ static bool trial(Form *form, bool swap, bool multi, bool reverse, QJsonArray &t
         || !verifyXml(form, c, cr, multi ? note : QString()) || !verifyXml(form, d, dr)) return false;
     QObject watcher;
     bool stable = true, nestedRefused = false;
-    int checks = 0;
+    // 仅在布置夹具时标记用户刚保存的基点。工具不能调用 setClean 或 setDirty。
+    if (clean) history->setClean();
+    const int baseline = history->cleanIndex();
+    if (history->isClean() != clean || form->isDirty() == clean) return false;
+    int checks = 0, formChanges = 0, cleanChanges = 0;
+    QObject::connect(form, &Form::changed, &watcher, [&] { ++formChanges; });
+    QObject::connect(history, &QUndoStack::cleanChanged, &watcher, [&](bool) { ++cleanChanges; });
     auto observe = [&] { ++checks; stable &= intact(); };
     QObject::connect(form, &Form::selectionChanged, &watcher, observe);
     QObject::connect(history, &QUndoStack::indexChanged, &watcher, observe);
@@ -113,9 +119,14 @@ static bool trial(Form *form, bool swap, bool multi, bool reverse, QJsonArray &t
     const QPoint delta = reverse ? QPoint(-22,-12) : QPoint(22,12);
     QJsonArray indices{history->index()};
     for (int step = 0; step < 3; ++step) {
-        const bool accepted = !step ? edit.moveBy(delta) : edit.replay(step == 2);
+        const int previousChanges = formChanges;
+        const auto entry = sheet ? FormEdit::Entry::PropertyCommand : FormEdit::Entry::CursorMacro;
+        const bool accepted = !step ? edit.moveBy(delta, entry) : edit.replay(step == 2);
         QApplication::processEvents();
         indices.append(history->index());
+        const bool cleanNow = clean && step == 1;
+        if (formChanges <= previousChanges || history->isClean() != cleanNow || form->isDirty() == cleanNow
+            || history->cleanIndex() != baseline || cleanChanges != (clean ? step+1 : 0)) return false;
         if (!accepted || !nestedRefused || !stable || !intact() || history->count() != 2
             || history->index() != (step == 1 ? 1 : 2) || !verifyXml(form, b, step == 1 ? br : br.translated(delta))
             || !verifyXml(form, a, ar, note) || !verifyXml(form, c, cr, multi ? note : QString())
@@ -124,6 +135,7 @@ static bool trial(Form *form, bool swap, bool multi, bool reverse, QJsonArray &t
     }
     if (checks < 3) return false;
     QObject::disconnect(history, nullptr, &watcher, nullptr);
+    QObject::disconnect(form, nullptr, &watcher, nullptr);
     // 新用户命令落在第二路之上，严禁重放旧凭据。
     cursor->setProperty("toolTip", QString("later"));
     QApplication::processEvents();
@@ -131,7 +143,8 @@ static bool trial(Form *form, bool swap, bool multi, bool reverse, QJsonArray &t
         || !verifyXml(form, a, ar, "later") || !verifyXml(form, b, br.translated(delta))) return false;
     indices.append(history->index());
     trace.append(QJsonObject{{"type", b->metaObject()->className()}, {"multi", multi}, {"dx", delta.x()},
-                             {"indices", indices}, {"callbacks", checks}});
+                             {"indices", indices}, {"callbacks", checks}, {"clean", clean},
+                             {"clean_changes", cleanChanges}, {"form_changes", formChanges}});
     return true;
 }
 
@@ -217,7 +230,7 @@ static bool limits(Form *form, bool reenter, QJsonObject &record) {
             }
         });
     }
-    if (edit.prepared() != reenter || edit.moveBy(QPoint(16, 8))) return false;
+    if (edit.prepared() != reenter || edit.moveBy(QPoint(16, 8), FormEdit::Entry::CursorMacro)) return false;
     QApplication::processEvents();
     if (stack->command(0) != prior || b->geometry() != br || !verifyXml(form,b,br)
         || !verifyXml(form, a, a->geometry(), "primary")) return false;
@@ -252,12 +265,169 @@ static bool compression(Form *form, QJsonObject &result) {
     }
     const auto userLast = b->geometry();
     FormEdit peer(form,b);
-    if (!peer.moveBy(QPoint(-12,4)) || stack->count() != 2 || !peer.replay(false)
+    if (!peer.moveBy(QPoint(-12,4), FormEdit::Entry::CursorMacro) || stack->count() != 2 || !peer.replay(false)
         || !verifyXml(form,b,userLast)) return false;
     stack->undo();
     result["merged_commands"] = 3;
     result["separate_step"] = stack->index() == 0 && verifyXml(form,b,start);
     return result["separate_step"].toBool();
+}
+
+// 直接命令对照。前后均是同一控件的用户原生属性写入，禁止跨来源合并。
+static bool nativeSequence(Form *form, QJsonObject &boundary) {
+    const auto useSheet = FormEdit::Entry::PropertyCommand;
+    auto *a = form->mainContainer()->findChild<QWidget *>("one");
+    auto *b = form->mainContainer()->findChild<QWidget *>("two");
+    if (!a || !b) return false;
+    auto *stack = form->commandHistory();
+    auto *cursor = form->cursor();
+    const QRect start = b->geometry();
+    const QRect first = start.translated(12, 0);
+    const QRect peer = first.translated(0, 8);
+    const QRect last = peer.translated(10, 0);
+    form->clearSelection();
+    form->selectWidget(a);
+    QApplication::processEvents();
+    cursor->setWidgetProperty(b, "geometry", first);
+    if (stack->index() != 1 || !verifyXml(form,b,first)) return false;
+    stack->setClean();
+    const auto *existing = stack->command(0);
+    {
+        FormEdit pending(form,b);
+        if (!pending.prepared()) return false;
+        form->selectWidget(b);
+        QApplication::processEvents();
+        form->selectWidget(b, false);
+        QApplication::processEvents();
+        if (pending.moveBy(QPoint(0,8),useSheet) || !stack->isClean() || stack->count() != 1 ||
+            stack->command(0) != existing || !verifyXml(form,b,first)) return false;
+    }
+    int disabled = 0;
+    {
+        // 与旧路线同一个同步接管入口，单条命令没有开启空宏的阶段。
+        QObject watcher;
+        QObject::connect(stack, &QUndoStack::canUndoChanged, &watcher, [&](bool enabled) {
+            if (!enabled) {
+                ++disabled;
+                form->selectWidget(b);
+            }
+        });
+        FormEdit command(form,b);
+        if (!command.moveBy(QPoint(0,8),useSheet) || disabled || !verifyXml(form,b,peer) ||
+            stack->count() != 2 || stack->command(1)->id() != -1 || stack->command(1)->childCount()) return false;
+    }
+    // 工具对象已经销毁。下面全部由原生栈直接执行，不能依赖请求的生命周期。
+    cursor->setWidgetProperty(b,"geometry",last);
+    if (stack->count() != 3 || stack->command(0) != existing) return false;
+    const QRect states[] = {start, first, peer, last};
+    QJsonArray indices;
+    for (int i : {3,2,1,0,1,2,3}) {
+        if (i < stack->index()) stack->undo();
+        else if (i > stack->index()) stack->redo();
+        QApplication::processEvents();
+        if (stack->index() != i || stack->count() != 3 || !verifyXml(form,b,states[i]) ||
+            stack->cleanIndex() != 1 || form->isDirty() != (i != 1) || stack->isClean() != (i == 1)
+            || !cursor->isWidgetSelected(a) || cursor->isWidgetSelected(b)) return false;
+        indices.append(i);
+    }
+    boundary["property_sequence"] = indices;
+    boundary["property_disabled"] = disabled;
+    boundary["takeover_preserved"] = true;
+    return true;
+}
+
+// 同步写入已经生效时，后到接管只能停止旧请求。不得把未知结果回滚或再次提交。
+static bool lateTakeover(Form *form, bool duringMove, QJsonObject &boundary) {
+    auto *a = form->mainContainer()->findChild<QWidget *>("one");
+    auto *b = form->mainContainer()->findChild<QWidget *>("two");
+    if (!a || !b) return false;
+    auto *stack = form->commandHistory();
+    form->clearSelection();
+    form->selectWidget(a);
+    QApplication::processEvents();
+    const auto br = b->geometry();
+    struct Take final : QObject {
+        Form *owner = nullptr;
+        QWidget *item = nullptr;
+        QRect observed;
+        int index = -1;
+        void once() {
+            if (index >= 0) return;
+            index = owner->commandHistory()->index();
+            observed = item->geometry();
+            owner->selectWidget(item);
+        }
+        bool eventFilter(QObject *, QEvent *event) override {
+            if (event->type() == QEvent::Move) once();
+            return false;
+        }
+    } user;
+    user.owner = form;
+    user.item = b;
+    FormEdit pending(form,b);
+    if (duringMove) b->installEventFilter(&user);
+    else QObject::connect(stack, &QUndoStack::indexChanged, &user, [&] { user.once(); });
+    const QPoint step(14,16);
+    const auto entry = FormEdit::Entry::PropertyCommand;
+    if (pending.moveBy(step,entry) || !pending.uncertain()) return false;
+    QApplication::processEvents();
+    if (user.index != (duringMove ? 0 : 1) || user.observed != br.translated(step)
+        || !form->cursor()->isWidgetSelected(b) || pending.moveBy(step,entry) || pending.replay(false)
+        || stack->index() != 1 || stack->count() != 1 || !verifyXml(form,b,user.observed)) return false;
+    boundary[duringMove ? "takeover_during_move" : "takeover_after_publish"] = "applied_once";
+    return true;
+}
+
+// 跨请求测试覆盖第一次 push，以及请求对象析构后由原生栈直接 undo、redo。
+static bool separateRequests(Form *form, QJsonObject &boundary) {
+    auto *a = form->mainContainer()->findChild<QWidget *>("one");
+    auto *b = form->mainContainer()->findChild<QWidget *>("two");
+    auto *c = form->mainContainer()->findChild<QWidget *>("three");
+    if (!a || !b || !c) return false;
+    auto *stack = form->commandHistory();
+    form->clearSelection();
+    form->selectWidget(a);
+    QApplication::processEvents();
+    struct Observer : QObject {
+        Form *form = nullptr;
+        QWidget *target = nullptr;
+        FormEdit *queued = nullptr;
+        int attempts = 0;
+        bool blocked = true;
+        bool eventFilter(QObject *, QEvent *event) override {
+            if (event->type() == QEvent::Move) {
+                ++attempts;
+                // 未上锁时绝不真正进入 Qt 禁止的嵌套 push。
+                if (!StackScope::busy(form->commandHistory()) || !queued)
+                    blocked = false;
+                else if (FormEdit(form,target).prepared() || queued->moveBy(QPoint(3,0)))
+                    blocked = false;
+            }
+            return false;
+        }
+    } observer;
+    observer.form = form;
+    observer.target = c;
+    b->installEventFilter(&observer);
+    const auto br = b->geometry(), cr = c->geometry();
+    for (int i = 0; i < 3; ++i) {
+        FormEdit queued(form,c);
+        // 重做前已有历史分支，第二笔写入在预备阶段就应被拒绝。
+        if (queued.prepared() != (i != 2)) return false;
+        observer.queued = &queued;
+        if (i == 0) {
+            FormEdit edit(form,b);
+            if (!edit.moveBy(QPoint(14,8))) return false;
+        } else if (i == 1) stack->undo();
+        else stack->redo();
+        observer.queued = nullptr;
+        QApplication::processEvents();
+        if (!observer.blocked || observer.attempts != i+1 || stack->index() != (i == 1 ? 0 : 1)
+            || stack->count() != 1 || !verifyXml(form,b,i == 1 ? br : br.translated(14,8))
+            || !verifyXml(form,c,cr) || StackScope::busy(stack)) return false;
+    }
+    boundary["reentry_blocked"] = observer.attempts;
+    return true;
 }
 
 int main(int argc, char **argv) {
@@ -283,28 +453,38 @@ int main(int argc, char **argv) {
     const auto mgr = core->formWindowManager();
     host.resize(720,440);
     host.show();
-    QJsonArray traces, guards;
+    QJsonArray traces, guards, direct;
     QJsonObject boundary;
-    for (int i = 0; i <= 11; ++i) {
+    // 每条用例重建宿主表单和栈，避免其它试验形成的历史影响本次结果。
+    auto run = [&](auto check) {
         auto form = mgr->createFormWindow(&host);
-        if (!form || !form->setContents(QString::fromUtf8(fixture))) return 4;
+        if (!form || !form->setContents(QString::fromUtf8(fixture))) return false;
         mgr->addFormWindow(form);
         mgr->setActiveFormWindow(form);
         form->resize(620,380);
         form->show();
         app.processEvents();
-        const bool ok = i < 8 ? trial(form, i & 1, i & 2, i & 4, traces) :
-                        (i == 8 ? conflicts(form, guards) : i == 11 ? compression(form,boundary) : limits(form, i == 10, boundary));
+        const bool ok = check(form);
         mgr->setActiveFormWindow(nullptr);
         mgr->removeFormWindow(form);
         delete form;
-        if (!ok) {
-            fprintf(stderr, "Designer verification failed on case %d, guards %d\n", i, guards.size());
-            return 5;
-        }
+        return ok;
+    };
+    for (bool swap : {false,true}) for (bool multi : {false,true}) for (bool reverse : {false,true}) {
+        if (!run([&](Form *f) { return trial(f,swap,multi,reverse,traces); })) return 5;
+        for (bool clean : {false,true})
+            if (!run([&](Form *f) { return trial(f,swap,multi,reverse,direct,true,clean); })) return 6;
+    }
+    if (!run([&](Form *f) { return separateRequests(f,boundary); })) return 12;
+    if (!run([&](Form *f) { return conflicts(f,guards); })) return 7;
+    if (!run([&](Form *f) { return compression(f,boundary); })) return 8;
+    if (!run([&](Form *f) { return nativeSequence(f,boundary); })) return 9;
+    for (bool flag : {false,true}) {
+        if (!run([&](Form *f) { return limits(f,flag,boundary); })) return 10;
+        if (!run([&](Form *f) { return lateTakeover(f,flag,boundary); })) return 11;
     }
     const QJsonObject data{{"qt", qVersion()}, {"platform", app.platformName()}, {"scale", app.devicePixelRatio()},
-                           {"trials", traces}, {"guards", guards}, {"boundary", boundary}};
+                           {"trials", traces}, {"property_commands", direct}, {"guards", guards}, {"boundary", boundary}};
     puts(QJsonDocument(data).toJson(QJsonDocument::Compact).constData());
     return 0;
 }

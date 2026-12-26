@@ -44,6 +44,11 @@ try {
             $moves = ($handle.cases.PSObject.Properties.Value | Measure-Object -Sum).Sum
             $edits = ($text.widgets.PSObject.Properties.Value.edits | Measure-Object -Sum).Sum
             if (-not $plugin.verified -or $designer.trials.Count -ne 8 -or $designer.guards.Count -ne 6 -or
+                $designer.property_commands.Count -ne 16 -or -not $designer.boundary.takeover_preserved -or
+                $designer.boundary.property_disabled -ne 0 -or $designer.boundary.reentry_blocked -ne 3 -or
+                ($designer.boundary.property_sequence -join ',') -ne '3,2,1,0,1,2,3' -or
+                $designer.boundary.takeover_during_move -ne 'applied_once' -or
+                $designer.boundary.takeover_after_publish -ne 'applied_once' -or
                 -not $designer.boundary.nested_blocked -or -not $designer.boundary.limit_protected -or
                 -not $designer.boundary.separate_step -or $moves -ne 32 -or $edits -ne 12 -or
                 $handle.guards.Count -ne 19 -or -not $handle.aba.move.signal_blocked -or
@@ -58,7 +63,8 @@ try {
                     PluginControls = $plugin.controls.baseline.Count + $plugin.controls.refused.Count
                     PluginEnabled = $plugin.enabled.Count
                     DesignerMoves = $designer.trials.Count
-                    DesignerEmptyMacro = $designer.boundary.empty_macro
+                    DesignerMacroControlEmpty = $designer.boundary.empty_macro
+                    DesignerCommands = $designer.property_commands.Count
                     HandleMoves = $moves
                     TextEdits = $edits
                 }
