@@ -1,12 +1,15 @@
-# Opt-in comparison. Requires both development SDKs. Never load this code into the desktop client.
+# Opt-in comparison. Host experiments require only the Qt 5 development SDK. Never load this code into the desktop client.
 [CmdletBinding()]
 param(
     [string]$Qt5Root = $env:NOWTIME_QT5_ROOT,
     [string]$Qt6Root = $env:NOWTIME_QT6_ROOT,
+    [switch]$HostsOnly,
     [switch]$PassThru
 )
 $ErrorActionPreference = 'Stop'
-if (-not $Qt5Root -or -not $Qt6Root) { throw 'Provide -Qt5Root and -Qt6Root for both native experiments.' }
+if (-not $Qt5Root -or (-not $HostsOnly -and -not $Qt6Root)) {
+    throw 'Provide -Qt5Root and, unless using -HostsOnly, -Qt6Root.'
+}
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
 $python = "$root\build\venv\Scripts\python.exe"
 $saved = @{}
@@ -27,9 +30,41 @@ try {
     $env:QT_QPA_PLATFORM = 'offscreen'
     $env:QT_OPENGL = 'software'
     $env:QT_SCREEN_SCALE_FACTORS = $null
-    $null = & "$PSScriptRoot\native6\Build.ps1" -QtRoot $Qt6Root
+    if (-not $HostsOnly) { $null = & "$PSScriptRoot\native6\Build.ps1" -QtRoot $Qt6Root }
     foreach ($scale in '1','1.25','1.5','2') {
         $env:QT_SCALE_FACTOR = $scale
+        if ($HostsOnly) {
+            $plugin = (& "$PSScriptRoot\qt_plugin\Probe.ps1" -QtRoot $Qt5Root) | ConvertFrom-Json
+            $designer = (& "$PSScriptRoot\designer\Probe.ps1" -QtRoot $Qt5Root) | ConvertFrom-Json
+            $handle = Invoke-CanvasProbe 'handle_probe'
+            $text = Invoke-CanvasProbe 'text_probe'
+            foreach ($row in $plugin,$designer,$handle,$text) {
+                if ($row.platform -ne 'offscreen' -or $row.scale -ne [double]$scale) { throw "Scale mismatch $scale." }
+            }
+            $moves = ($handle.cases.PSObject.Properties.Value | Measure-Object -Sum).Sum
+            $edits = ($text.widgets.PSObject.Properties.Value.edits | Measure-Object -Sum).Sum
+            if (-not $plugin.verified -or $designer.trials.Count -ne 8 -or $designer.guards.Count -ne 6 -or
+                -not $designer.boundary.nested_blocked -or -not $designer.boundary.limit_protected -or
+                -not $designer.boundary.separate_step -or $moves -ne 32 -or $edits -ne 12 -or
+                $handle.guards.Count -ne 19 -or -not $handle.aba.move.signal_blocked -or
+                -not $handle.aba.parent.signal_blocked) {
+                throw 'Incomplete host experiment.'
+            }
+            if ($PassThru) {
+                [pscustomobject]@{ Scale = $scale; Plugin = $plugin; Designer = $designer; Handle = $handle; Text = $text }
+            } else {
+                [pscustomobject]@{
+                    Scale = $scale
+                    PluginControls = $plugin.controls.baseline.Count + $plugin.controls.refused.Count
+                    PluginEnabled = $plugin.enabled.Count
+                    DesignerMoves = $designer.trials.Count
+                    DesignerEmptyMacro = $designer.boundary.empty_macro
+                    HandleMoves = $moves
+                    TextEdits = $edits
+                }
+            }
+            continue
+        }
         $five = (& "$PSScriptRoot\native5\Probe.ps1" -QtRoot $Qt5Root) | ConvertFrom-Json
         $six = Invoke-CanvasProbe 'native_probe'
         $public = Invoke-CanvasProbe 'public_probe'

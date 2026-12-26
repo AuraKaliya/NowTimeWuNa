@@ -131,6 +131,29 @@ class PointerLab(TestCase):
         self.assertEqual((data["schedules"], data["overlap"]), (70, 68))
         self.assertEqual(set(data["cases"]), {"branch", "lineage", "rebuild", "takeover", "group", "thread"})
 
+    def test_unmodified_text_controls(self):
+        """检查原生文本光标、栈顶回放、合成预编辑及多视图接管。"""
+        data = self.probe("text_probe")
+        self.assertEqual(set(data["widgets"]), {"QTextEdit", "QPlainTextEdit"})
+        for result in data["widgets"].values():
+            self.assertEqual(result["edits"], 6)
+            self.assertEqual(set(result["guards"]), {"transient", "same_text", "readonly", "disabled",
+                                                      "cancel", "redo", "outer", "hide"})
+            self.assertTrue(result["linked"] and result["preedit"])
+            self.assertTrue(result["shared_history"] and result["nested_merged"])
+
+    def test_unmodified_graphics_view(self):
+        """用户在原场景多选拖动，第二路只在空白句柄中执行原生平移。"""
+        data = self.probe("handle_probe")
+        self.assertEqual(data["cases"], {"rect": 8, "ellipse": 8, "group": 8, "widget": 8})
+        self.assertEqual(set(data["guards"]), {"cross_root", "foreign_stack", "queued", "reentry", "cancel",
+                                                "selection", "overlay", "camera", "stack", "geometry",
+                                                "wrong_device", "redo", "later_command", "later_geometry",
+                                                "grab", "temporary_grab", "reattach", "hidden", "last_check"})
+        for kind in ("move", "parent"):
+            self.assertEqual(data["aba"][kind], {"unreported_accepted": True, "reported_blocked": True,
+                                                  "signal_blocked": True})
+
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
         self.assertEqual(self.probe("quick_probe", "1.5")["independent"]["passed"], 64)
