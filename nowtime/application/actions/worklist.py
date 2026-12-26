@@ -148,6 +148,13 @@ class Step:
     retired: bool = False
     satisfied: bool = False
     reason: str = ""
+    changed_after_verification: bool = False
+
+    def observe(self, result):
+        """曾经满足和当前满足分开记录。未知、占用或换对象不能当作已确认的状态变化。"""
+        self.satisfied = result.satisfied
+        self.changed_after_verification = self.verified_once and not result.satisfied and result.plan is not None
+        self.verified_once |= self.satisfied
 
 
 class Worklist:
@@ -213,15 +220,14 @@ class Worklist:
                 result = Assessment(reason="待重新定位")
             if step.satisfied:
                 step.retired = True
-            step.satisfied = result.satisfied
+            step.observe(result)
             step.reason = result.reason
             if result.satisfied:
-                step.verified_once = True
                 continue
             if result.reason:
                 if not result.waiting:
                     step.retired = True
-            elif step.verified_once and result.plan is not None:
+            elif step.changed_after_verification:
                 # 回执或同一目标的新帧曾确认达成。后来变回可操作状态时保留现场。
                 step.retired = True
                 step.reason = "核实后状态改变，已让出"
@@ -250,7 +256,7 @@ class Worklist:
                     result = step.goal.inspect(frame)
                 except DesktopError:
                     result = Assessment(reason="目标已改变")
-                step.satisfied = result.satisfied
+                step.observe(result)
                 step.reason = "" if result.satisfied else (result.reason or "保留当前状态")
         return self.status()
 

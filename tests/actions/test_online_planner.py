@@ -82,6 +82,24 @@ class PlannerTests(TestCase):
         self.assertNotIn("私人标题", feedback)
         self.assertNotIn("yielded", feedback)
 
+    def test_review_keeps_temporal_order_without_goal_text(self):
+        """先完成、再变回原值，与从未提交的后续目标在模型输入中必须可区分。"""
+        self.plan({"mode": "act", "steps": self.steps})
+        work = self.post.call_args.args[1]
+        work.choose(self.f)
+        work.submitted(verified=True)
+        work.choose(replace(self.f, version=self.f.version + 1))
+        self.ask.side_effect = [['{"verdict":"unknown"}']]
+        self.p.review(Mock(), self.f, self.words, [], work.status(), self.stop)
+        raw = json.loads(self.ask.call_args.args[1][1]["content"])
+        rows = raw["清单回读"]
+        self.assertEqual(rows[0], {"步骤": 1, "已提交": True, "曾核实满足": True, "末次核实满足": False,
+                                   "前置步骤": [], "状态改变": True})
+        self.assertFalse(rows[1]["已提交"])
+        self.assertEqual(rows[1]["前置步骤"], [1])
+        self.assertNotIn("分类", str(rows))
+        self.assertEqual(self.p.verdict, "unknown")
+
     def test_review_cannot_act(self):
         self.plan({"mode": "act", "steps": self.steps})
         self.ask.side_effect = [['{"verdict":"satisfied","steps":[{"type":"click"}]}']]
