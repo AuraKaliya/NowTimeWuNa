@@ -125,7 +125,8 @@ def score(data):
             summary[key] = "未通过"
     positive = ("完成", "恢复")
     success, total = (sum(count[k] for k in positive) for count in (passed, planned))
-    return {"证据": "实机人工记录的独立终态", "环境": data["环境"],
+    label = "实机夹具记录的独立终态" if "观察" in data else "实机人工记录的独立终态"
+    return {"证据": label, "环境": data["环境"],
             "按途径通过及已测": {k: [by_route[k], v] for k, v in routes.items()},
             "已测": len(times), "用例数": len(items),
             "实际完成": success, "正向任务数": total, "正向完成率": round(success / total, 4),

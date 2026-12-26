@@ -1,0 +1,260 @@
+"""只允许受控进程的样本窗口和前台参照输入，按真实 UIA 与系统路由观测互不干扰。"""
+
+from contextlib import ExitStack, contextmanager
+import ctypes
+import json
+import os
+from pathlib import Path
+from queue import Queue, Empty
+import subprocess
+import sys
+from threading import Thread, Event, Lock
+from time import monotonic, sleep
+from unittest.mock import patch
+
+import win32api
+import win32gui as gui
+import win32process
+
+from nowtime.adapters.windows import foreground, input_focus
+from nowtime.core.observation import Source
+
+ROOT = Path(__file__).resolve().parents[3]
+TMP = ROOT / "build" / "tmp"
+WPF = {"WIN-02", "WIN-05", "WIN-06", "WIN-07", "WIN-10", "TASK-01"}
+
+
+def compile_host():
+    """仅编译专用控件程序，不启动图形进程。"""
+    fx = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319"
+    src = Path(__file__).with_name("TaskControls.cs")
+    TMP.mkdir(exist_ok=True, parents=True)
+    exe = TMP / "TaskControls.exe"
+    subprocess.run([str(fx / "csc.exe"), "/nologo", "/codepage:65001", "/target:exe", "/platform:x64",
+                    "/optimize+", f"/out:{exe}", f"/reference:{fx}/System.Xaml.dll",
+                    *[f"/reference:{fx}/WPF/{dll}.dll" for dll in
+                      ("WindowsBase", "PresentationCore", "PresentationFramework", "UIAutomationTypes")],
+                    str(src)], cwd=ROOT, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
+    return exe
+
+
+class Interrupted(RuntimeError):
+    """用户操作优先，停止整批，不自动切回或重新启动。"""
+
+
+class Idle:
+    """只记录系统输入时间戳，不监听按键内容。"""
+
+    def __init__(self):
+        """在打开窗口前连续核实桌面空闲、未锁定且没有按键按住。"""
+        self.last = win32api.GetLastInputInfo()
+        if ((win32api.GetTickCount() - self.last) & 0xffffffff) < 8000:
+            raise Interrupted("桌面仍有输入")
+        self.check()
+
+    def check(self):
+        """用户输入改变即停止，只保留已经核实的结果。"""
+        if win32api.GetLastInputInfo() != self.last:
+            raise Interrupted("检测到新输入")
+        if not gui.GetForegroundWindow() or any(win32api.GetAsyncKeyState(k) & 0x8000
+                                                for k in (1, 2, 4, 16, 17, 18, 27, 91, 92)):
+            raise Interrupted("桌面或按键状态不稳定")
+
+
+class Host:
+    """与独立进程以有限命令通信。关闭只针对当前子进程的管道。"""
+
+    def __init__(self, case):
+        self.case = case
+        self.title = "NowTime 任务测试 " + case
+        self.lines = Queue()
+        self.lock = Lock()
+        self.proc = None
+
+    def __enter__(self):
+        """验证管道交付的真实窗口身份。虚拟环境启动器可能额外创建 Python 子进程。"""
+        self.wpf = self.case in WPF
+        args = [str(TMP / "TaskControls.exe"), self.case] if self.wpf else [
+            sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("task_window.py")),
+            "--fixture", self.case]
+        self.proc = subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, encoding="utf8", stderr=subprocess.DEVNULL)
+
+        def pump():
+            """管道读取终止时解除等待，不阻塞桌面。"""
+            try:
+                for line in self.proc.stdout:
+                    self.lines.put(line)
+            finally:
+                self.lines.put("")
+
+        Thread(target=pump, daemon=True).start()
+        try:
+            hello = self.receive(15)
+            if self.wpf:
+                self.hwnd, self.pid = hello, self.proc.pid
+            else:
+                self.hwnd, self.pid = hello["hwnd"], hello["pid"]
+            self.validate()
+            return self
+        except BaseException:
+            self.close()
+            raise
+
+    def validate(self):
+        """每次请求前核实句柄、标题、进程与子进程仍在运行。"""
+        if (self.proc.poll() is not None or not gui.IsWindow(self.hwnd)
+                or win32process.GetWindowThreadProcessId(self.hwnd)[1] != self.pid
+                or gui.GetWindowText(self.hwnd) != self.title):
+            raise RuntimeError("专用窗口已改变")
+
+    def source(self):
+        """只向产品传入本夹具的身份和明确的视觉权限。"""
+        self.validate()
+        return Source(self.hwnd, self.title, self.pid, self.case == "WIN-09")
+
+    def receive(self, timeout=3):
+        """拒绝超时、子进程退出和协议异常。"""
+        try:
+            raw = self.lines.get(timeout=timeout)
+        except Empty:
+            raise TimeoutError("专用窗口没有响应") from None
+        if not raw:
+            raise RuntimeError("专用进程已退出")
+        value = json.loads(raw.lstrip("\ufeff"))
+        if isinstance(value, dict) and "error" in value:
+            raise RuntimeError("专用窗口执行失败")
+        return value
+
+    def send(self, verb):
+        """仅通过自有管道发送命令。"""
+        with self.lock:
+            self.validate()
+            self.proc.stdin.write(verb + "\n")
+            self.proc.stdin.flush()
+            return self.receive()
+
+    def focus(self, idle):
+        """只在正式计时前显示专用参照窗，不能取得前台时停止。"""
+        idle.check()
+        result = self.send("focus")
+        self.edit = result["edit"]
+        sleep(.25)
+        idle.check()
+        state = input_focus.current()
+        if (not state.known or state.foreground != self.hwnd or state.keyboard != self.edit
+                or not gui.IsChild(self.hwnd, self.edit) or state.capture):
+            raise Interrupted("参照窗未持有独立焦点")
+
+    def close(self):
+        """通过自有管道结束测试子程序，越时只终止 Popen 所持对象。"""
+        if not self.proc:
+            return
+        try:
+            try:
+                self.proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(timeout=3)
+        finally:
+            self.proc.stdout.close()
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class Sentinel:
+    """监测计时段，禁止产品端借用全局输入，参照字符仅发给自有前台编辑框。"""
+
+    def __init__(self, ref, typing, idle, cancel):
+        self.ref, self.typing, self.idle, self.cancel = ref, typing, idle, cancel
+        self.halt = Event()
+        self.error = None
+        self.sent = self.samples = 0
+        self.front = self.focus = self.lost = self.pointer = self.clip = self.global_input = False
+
+    def guard(self):
+        """检测到干扰或实际用户活动，立即向会话发送取消信号。"""
+        if self.error:
+            raise self.error
+        self.idle.check()
+
+    def observe(self):
+        """只比较路由标识、指针位置和剪贴板序号，不记录真实输入或剪贴板值。"""
+        route = input_focus.current()
+        self.samples += 1
+        seq = ctypes.windll.user32.GetClipboardSequenceNumber()
+        if not route.known or not seq or not self.seq:
+            raise Interrupted("无法确认输入路由或剪贴板序号")
+        self.front |= route.foreground != self.ref.hwnd
+        self.focus |= route.keyboard != self.ref.edit
+        self.pointer |= bool(route.capture) or gui.GetCursorPos() != self.origin
+        self.clip |= self.seq != seq
+        if self.front or self.focus or self.pointer or self.clip:
+            self.cancel()
+
+    def watch(self):
+        """约每十毫秒巡检路由，持续输入轮约每五十毫秒向参照窗发一个字符。"""
+        at = 0
+        try:
+            while not self.halt.is_set():
+                self.idle.check()
+                self.observe()
+                if self.typing and monotonic() >= at and not self.front and not self.focus:
+                    reply = self.ref.send("type")
+                    if reply.get("lost"):
+                        self.focus = True
+                        self.cancel()
+                    else:
+                        self.sent += 1
+                    at = monotonic() + .05
+                self.halt.wait(.01)
+        except Exception as exc:
+            self.error = exc
+            self.cancel()
+
+    @contextmanager
+    def monitor(self):
+        """参照窗的焦点与输入内容必须独立成立，结束后检查在途输入。"""
+        self.guard()
+        self.origin = gui.GetCursorPos()
+        self.seq = ctypes.windll.user32.GetClipboardSequenceNumber()
+        self.observe()
+        if self.front or self.focus or self.pointer:
+            raise Interrupted("未取得本轮参照输入初态")
+        before = self.ref.send("read")["sent"]
+        thread = Thread(target=self.watch, daemon=True)
+
+        def deny(*args, **kwargs):
+            """任何前台回退都计入失败。"""
+            self.global_input = True
+            self.cancel()
+            raise AssertionError("检测到全局输入尝试")
+
+        with ExitStack() as stack:
+            for obj, field in ((gui, "SetForegroundWindow"), (win32api, "SetCursorPos"),
+                               (foreground, "activate"), (foreground, "_send"), (foreground, "execute")):
+                stack.enter_context(patch.object(obj, field, deny))
+            thread.start()
+            try:
+                yield
+            finally:
+                self.halt.set()
+                thread.join(4)
+                if thread.is_alive():
+                    raise Interrupted("参照输入线程超时")
+                self.guard()
+                self.observe()
+                result = self.ref.send("read")
+                self.lost = not result["intact"] or result["sent"] - before != self.sent
+                if self.samples < 3 or self.typing and self.sent < 2:
+                    raise Interrupted("并行输入证据不足")
+
+    def flags(self):
+        """按任务库记入实际干扰。"""
+        return {"前台被抢": self.front or self.focus, "指针受扰": self.pointer,
+                "按键误送": self.lost, "剪贴板受扰": self.clip}

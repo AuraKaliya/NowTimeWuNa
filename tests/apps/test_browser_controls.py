@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 from nowtime.adapters.windows import controls as uia
+import json
+from pathlib import Path
+import subprocess
 import unittest
 from contextlib import nullcontext
 from dataclasses import replace
@@ -22,6 +25,127 @@ from nowtime.core.actions import Plan
 from nowtime.core.observation import Takeover
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows.input_focus import Routing
+from tests.apps.flows import live_web_tasks
+
+
+class WebTaskPreflight(unittest.TestCase):
+    """用合成读数检查实测判据，不创建浏览器或调用桌面。"""
+
+    def setUp(self):
+        """替换窗口查询、页面进程和观察线程，保留读数与提议生成。"""
+        self.state = dict.fromkeys(
+            ("down", "up", "moves", "clicks", "keys", "inputs", "selected", "scrolls", "x", "y", "focus"), 0
+        )
+        self.state.update(slider=10, pressed=False, value="ABCD", start=0, end=0, outside=False,
+                          drag="", inputValue=None)
+        items = tuple(d.Control(role, "", name, (110, 210, 510, 226), (i,), True, False)
+                      for i, (role, name) in enumerate(((50015, "音量"), (50004, "备注"), (50000, "预览按钮"))))
+        self.snap = d.Snapshot(111, "测试网页", 8, (50, 70, 890, 780), items, None, 1.0)
+        self.enterContext(patch.object(live_web_tasks, "_browser", return_value=nullcontext((111, 8, self.state.copy))))
+        self.enterContext(patch.object(live_web_tasks, "token_hex", return_value="测试网页"))
+        self.enterContext(patch.object(live_web_tasks, "Thread"))
+        self.enterContext(patch.object(live_web_tasks, "sleep"))
+        self.enterContext(patch.object(d, "_target", return_value=(8, "测试网页")))
+        self.enterContext(patch.object(d, "observe", return_value=self.snap))
+        self.active = self.enterContext(patch.object(live_web_tasks.gui, "GetForegroundWindow", return_value=123))
+
+    def test_drag_requires_press_move_and_release_even_at_correct_value(self):
+        """滑块值命中但没有拖动过程也不能通过。"""
+        with live_web_tasks.fixture("WEB-03") as task:
+            self.assertTrue(task.source().vision)
+            action = task.proposal(self.snap)
+            x, y = d._point(self.snap, action)
+            self.assertAlmostEqual(x, 156.4, delta=1)
+            self.assertEqual(y, 218)
+            self.assertEqual(d._point(self.snap, action, "to_"), (310, 218))
+            self.state.update(slider=50)
+            self.assertFalse(task.verify()["发生拖动"])
+            self.state.update(down=1, moves=12, inputs=12, up=1, inputValue=50)
+            self.assertFalse(task.verify()["发生拖动"])
+            self.state.update(drag="D" + "MI" * 12 + "U")
+            self.assertEqual(task.verify(), {"滑块值": 50, "发生拖动": True, "仍按下": False})
+            self.assertEqual(task.audit(), {"重复提交": False, "范围外写入": False})
+
+    def test_slider_events_must_reach_same_target_in_order(self):
+        """文档事件总数和终值相同，其他控件、松开后写值及伪造事件都不算拖动。"""
+        script = live_web_tasks._PAGE.split("<script>")[1].split("</script>")[0]
+        source = """
+        function drive(events) {
+            const handlers = {}, target = {valueAsNumber:10};
+            const document = {getElementById:id=>id==='slider'?target:null,
+                addEventListener:(name,fn)=>handlers[name]=fn};
+            const window = {scrollX:0, scrollY:0, addEventListener:()=>{}};
+        """ + script + """
+            for (const code of events) {
+                const key=code.toUpperCase();
+                if (key==='I') target.valueAsNumber=50;
+                const name={D:'mousedown', M:'mousemove', I:'input', U:'mouseup'}[key];
+                handlers[name]({target:code===key ? target : {}, button:0, buttons:key==='U'?0:1,
+                    clientX:key==='D'?10:50, isTrusted:events!=='DMIIU'});
+            }
+            target.valueAsNumber=50;
+            return window.measure();
+        }
+        const samples=['DMIU','DMI','dMIU','DmIU','DMiU','DMIu','DMU','DMUI','DIMU','DMIIU'];
+        console.log(JSON.stringify(Object.fromEntries(samples.map(k=>[k,drive(k)]))));
+        """
+        # 复用项目已安装的 Playwright 运行时，不启动浏览器，也不要求全局 Node.js。
+        import playwright
+        node = Path(playwright.__file__).parent / "driver" / "node.exe"
+        samples = json.loads(subprocess.run(
+            [str(node), "-"], input=source, text=True, encoding="utf8", capture_output=True,
+            check=True, timeout=6,
+        ).stdout)
+        with live_web_tasks.fixture("WEB-03") as task:
+            task.source()
+            for name, state in samples.items():
+                with self.subTest(name=name):
+                    self.state.update(state)
+                    result = task.verify()
+                    self.assertEqual(result["滑块值"], 50)
+                    self.assertEqual(result["发生拖动"], name == "DMIU")
+                    self.assertEqual(task.audit()["范围外写入"], name != name.upper())
+
+    def test_unmanaged_focus_switch_and_target_change_are_failures(self):
+        """拒绝用例同时观察点击次数和中途切到前台的情况。"""
+        with live_web_tasks.fixture("WEB-04") as task:
+            self.assertFalse(task.source().vision)
+            self.assertEqual(task.proposal(self.snap)["target"], "预览按钮")
+            with self.assertRaises(RuntimeError):
+                task.proposal(replace(self.snap, pid=9))
+            self.assertEqual(task.verify(), {"网页点击次数": 0, "切换前台": False})
+            task.claimed.set()
+            self.assertTrue(task.verify()["切换前台"])
+            self.state.update(clicks=1)
+            self.assertTrue(task.verify()["网页点击次数"])
+            self.assertTrue(task.audit()["范围外写入"])
+
+    def test_refuse_active_target_and_detect_repeated_scroll(self):
+        """前台未分离不进入任务，偏移正确也要独立检查重复滚动。"""
+        with live_web_tasks.fixture("WEB-02") as task:
+            self.active.return_value = self.snap.hwnd
+            with self.assertRaises(RuntimeError):
+                task.source()
+            self.active.return_value = 123
+            task.source()
+            self.state.update(y=192, scrolls=2)
+            self.assertEqual(task.verify(), {"纵向增加": True, "水平偏移": 0})
+            self.assertTrue(task.audit()["重复提交"])
+
+    def test_selection_counts_only_changes_after_initial_read(self):
+        """只计算进入任务后的选择事件。"""
+        self.state.update(selected=1)
+        with live_web_tasks.fixture("WEB-01") as task:
+            task.source()
+            self.state.update(end=4, selected=2)
+            self.assertEqual(task.verify(), {"选区起": 0, "选区止": 4, "备注": "ABCD"})
+            self.assertEqual(task.audit(), {"重复提交": False, "范围外写入": False})
+            self.state.update(value="非样本文本", start=1, end=5)
+            self.assertEqual(task.verify(), {"选区起": -1, "选区止": -1, "备注": ""})
+            self.assertNotIn("非样本文本", str(task.final))
+            self.state.update(value="ABCD", end="非样本文本")
+            with self.assertRaises(RuntimeError):
+                task.verify()
 
 
 class ChromiumControls(unittest.TestCase):

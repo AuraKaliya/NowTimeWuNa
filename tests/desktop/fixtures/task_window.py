@@ -1,0 +1,119 @@
+"""实机任务的隔离参照窗口与标准 Windows 控件。只在所属进程中处理固定命令。"""
+
+import json
+import os
+import sys
+import threading
+from queue import Queue
+
+import win32api
+import win32con as wc
+import win32gui as gui
+
+
+def run(kind):
+    """编辑与勾选次数由窗口过程独立统计，不采集桌面或其他窗口的文字。"""
+    reference = kind in ("reference", "COOP-02")
+    state = dict(changes=0, writes=0, misses=0, sent=0)
+    pending = Queue()
+    signal = wc.WM_APP + 50
+
+    def results():
+        """反馈严格有界的测试结果，参照窗内容只作长度和一致性检查。"""
+        pair = gui.SendMessage(edit, wc.EM_GETSEL, 0, 0)
+        value = gui.GetWindowText(edit)
+        text = value if not reference and value in ("", "ABCD", "原稿", "待复核") else ""
+        return dict(state, edit=edit, start=pair & 65535, end=(pair >> 16) & 65535, text=text,
+                    intact=value == "x" * state["sent"] if reference else value == text,
+                    checked=bool(gui.SendMessage(box, wc.BM_GETCHECK, 0, 0)))
+
+    def command(word):
+        """参照输入为仅发送给自身指定编辑框的字符消息，不注入系统键盘。"""
+        if word == "focus" and reference:
+            gui.ShowWindow(hwnd, wc.SW_SHOWNORMAL)
+            gui.SetForegroundWindow(hwnd)
+            gui.SetFocus(edit)
+        elif word == "type" and reference:
+            if gui.GetForegroundWindow() != hwnd or gui.GetFocus() != edit:
+                return {"lost": True}
+            gui.SendMessage(edit, wc.WM_CHAR, ord("x"), 1)
+            state["sent"] += 1
+            return {"sent": state["sent"]}
+        elif word == "undo" and kind == "COOP-01":
+            gui.SendMessage(box, wc.BM_SETCHECK, 0, 0)
+        elif word == "reveal" and kind == "WIN-09":
+            gui.ShowWindow(box, wc.SW_SHOWNA)
+        elif word == "close":
+            gui.DestroyWindow(hwnd)
+            return {}
+        elif word != "read":
+            raise ValueError("未知测试指令")
+        return results()
+
+    def proc(window, msg, wp, lp):
+        """在 UI 线程运行查询，输入管道结束后自行退出。"""
+        if msg == wc.WM_CLOSE:
+            gui.DestroyWindow(window)
+            return 0
+        if msg == wc.WM_DESTROY:
+            gui.PostQuitMessage(0)
+            return 0
+        if msg == signal and not pending.empty():
+            try:
+                result = command(pending.get_nowait())
+            except Exception as exc:
+                result = {"error": type(exc).__name__}
+            print(json.dumps(result), flush=True)
+            return 0
+        if msg == wc.WM_COMMAND:
+            if wp == 101:
+                state["changes"] += 1
+            elif wp & 65535 == 103 and wp >> 16 == wc.EN_CHANGE:
+                state["writes"] += 1
+        if msg == wc.WM_LBUTTONDOWN:
+            state["misses"] += 1
+        return gui.DefWindowProc(window, msg, wp, lp)
+
+    klass = gui.WNDCLASS()
+    klass.lpszClassName = "NowTimeTaskWindow"
+    klass.lpfnWndProc = proc
+    klass.hInstance = win32api.GetModuleHandle(None)
+    klass.hbrBackground = wc.COLOR_WINDOW + 1
+    gui.RegisterClass(klass)
+    width = win32api.GetSystemMetrics(0)
+    x = max(550, width - 440) if reference else 48
+    hwnd = gui.CreateWindow(klass.lpszClassName, "NowTime 任务测试 " + kind, wc.WS_OVERLAPPEDWINDOW,
+                            x, 70, 385, 242, 0, 0, klass.hInstance, None)
+
+    def child(name, label, top, ident, flags=0, visible=True):
+        """用标准 HWND 让真实 UIA 提供角色、名称、编辑与勾选模式。"""
+        return gui.CreateWindow(name, label, wc.WS_CHILD | (wc.WS_VISIBLE if visible else 0) | flags,
+                                18, top, 318, 28, hwnd, ident, klass.hInstance, None)
+
+    label = "自动换行" if kind in ("WIN-01", "wrap") else "显示行号"
+    box = child("BUTTON", label, 12, 101, wc.BS_AUTOCHECKBOX, kind not in ("WIN-09", "reference"))
+    child("STATIC", "参照输入" if reference else "备注", 53, 102)
+    text = {"WIN-04": "ABCD", "WIN-08": "原稿"}.get(kind, "")
+    edit = child("EDIT", text, 83, 103, wc.WS_BORDER | wc.ES_AUTOHSCROLL | wc.WS_TABSTOP)
+    if kind == "WIN-04":
+        gui.SendMessage(edit, wc.EM_SETSEL, 2, 2)
+    state["writes"] = 0
+    gui.ShowWindow(hwnd, wc.SW_SHOWNOACTIVATE)
+    gui.UpdateWindow(hwnd)
+    print(json.dumps(dict(hwnd=hwnd, pid=os.getpid())), flush=True)
+
+    def reader():
+        """只接受父进程管道的固定控制命令，不执行传入代码。"""
+        for line in sys.stdin:
+            pending.put(line.strip())
+            gui.PostMessage(hwnd, signal, 0, 0)
+            if line.strip() == "close":
+                return
+        gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
+
+    threading.Thread(target=reader, daemon=True).start()
+    gui.PumpMessages()
+
+
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--fixture":
+    run(sys.argv[2])
