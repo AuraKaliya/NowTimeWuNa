@@ -29,7 +29,7 @@ from nowtime.adapters.models.live.wire import probe as probe_native
 from nowtime.ui.panel import Panel
 from nowtime.ui.pet import Pet
 from nowtime.adapters.settings import PREFS, Settings
-from nowtime.paths import ROOT
+from nowtime.paths import PATHS, ROOT
 from nowtime.adapters.audio.voice import Voice
 
 
@@ -107,9 +107,13 @@ class Companion(QObject):
             # 托盘的实时协作入口在共享期间仅唤回面板，不中断正在进行的任务。
             action = self.menu.addAction(caption, self.open_live if button is w.live else button.click)
             self.tray_routes.append((action, button))
+        self.workdesk = None
+        if PATHS.work_session is None and not PATHS.installed:
+            self.menu.addAction("工作桌面…", self.open_workspace)
+            w.more.menu().addAction("工作桌面…", self.open_workspace)
         self.menu.addAction("模型与偏好", self.preferences)
         self.menu.addMenu(w.pointer_menu)
-        self.menu.addAction("停止任务和语音", self.silence)
+        self.menu.addAction("停止任务和语音", self.stop_all)
         self.menu.addSeparator()
         self.hide_action = self.menu.addAction("隐藏角色", self.hide_pet)
         self.menu.addAction("移回屏幕右下角", self.home)
@@ -253,7 +257,20 @@ class Companion(QObject):
     def narrating(self):
         return self.speaking or self.voice.pending or bool(self.deep and self.deep.pending)
 
+    def open_workspace(self):
+        """只打开主控，连接、授权和派发始终由用户分别确认。"""
+        if self.workdesk is None:
+            from nowtime.ui.workspace import Workspace
+            self.workdesk = Workspace()
+        self.workdesk.showNormal()
+        self.workdesk.raise_()
+        self.workdesk.activateWindow()
+
     def poll_escape(self):
+        desk = getattr(self, "workdesk", None)
+        if desk and desk.isActiveWindow():
+            # 面板内的 Esc 由工作桌面处理，不连带结束主桌面会话。
+            return
         if self.near and monotonic() > self.heard_until:
             self.near = False
             self.panel.partial.hide()
@@ -521,6 +538,12 @@ class Companion(QObject):
         """撤销本轮并保留共享范围。"""
         return coordination.hold(self)
 
+    def stop_all(self):
+        """显式全局停止才同时撤销两个环境。主桌面更换共享不影响工作端。"""
+        if getattr(self, "workdesk", None):
+            self.workdesk.stop_task()
+        self.silence()
+
     def silence(self):
         self.link.end()
         self.panel.mic.setChecked(False)
@@ -734,6 +757,8 @@ class Companion(QObject):
         self.panel.add(error, "alert")
 
     def quit(self):
+        if getattr(self, "workdesk", None):
+            self.workdesk.shutdown()
         self.closing = True
         if self.modal:
             self.modal.reject()
@@ -745,6 +770,8 @@ class Companion(QObject):
 
     def close(self):
         self.closing = True
+        if getattr(self, "workdesk", None):
+            self.workdesk.shutdown()
         if self.probe:
             self.probe.set()
         self.stop.set()

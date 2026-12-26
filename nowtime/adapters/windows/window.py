@@ -47,6 +47,7 @@ _UNSAFE_EXES = {
     "logonui",
     "terminal",
     "mstsc",
+    "nowtimeworkspace",  # 工作桌面查看器不进入主端选窗和整屏共享。
     "wsl",
     "rundll32",
 }

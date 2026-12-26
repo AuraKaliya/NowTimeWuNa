@@ -405,7 +405,8 @@ class Preferences(Dialog):
         self.test.emit(p)
 
     def browse(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择角色描述文件", "", "Cubism (*.model3.json)")
+        path, _ = QFileDialog.getOpenFileName(self, "选择角色描述文件", "", "Cubism (*.model3.json)",
+                                              options=QFileDialog.DontUseNativeDialog)
         if path:
             self.file.setText(path)
 

@@ -197,7 +197,7 @@ def verify_toggle(node, control):
         raise d.DesktopError("勾选状态已改变，请重新观察。")
 
 
-def recipient(s, pos, stop):
+def recipient(s, pos, stop, *, verify=None):
     """按客户区层级查找实际接收输入的子窗口。"""
     h = s.hwnd
     for _ in range(32):
@@ -208,7 +208,7 @@ def recipient(s, pos, stop):
         if not child:
             raise d.DesktopError(CHANGED)
         if child == h:
-            guard(s, stop, h)
+            (verify or guard)(s, stop, h)
             return h
         if not gui.IsWindowEnabled(child) or not d.within(s.hwnd, child):
             raise d.DesktopError(CHANGED)

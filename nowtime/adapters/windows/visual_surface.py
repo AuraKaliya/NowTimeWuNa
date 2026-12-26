@@ -230,6 +230,8 @@ class VisualSurface:
     def pointer_limit(self, target):
         """应用专属限制只影响对应手势，定位和读图仍然可用。"""
         from nowtime.adapters.apps.blender.input import pointer_limit
+        if visual_input.workspace_input.channel(self.grant):
+            return ""
         return pointer_limit(foreground.gui.GetClassName(self.root), target.kind)
 
     def confirm(self, target, state):

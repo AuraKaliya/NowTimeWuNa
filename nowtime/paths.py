@@ -83,10 +83,11 @@ def work_paths(paths, expected, current, console):
 
 def active_paths(paths, args):
     """没有显式工作会话选项时沿用原有单实例和目录，不查询桌面。"""
-    if "--work-session" not in args:
+    if not any(arg.partition("=")[0] in ("--work-session", "--workspace-agent") for arg in args):
         return paths
-    if len(args) != 2 or args[0] != "--work-session":
-        raise ValueError("请在工作桌面指定 --work-session 和会话编号。")
+    agent = tuple(args) == ("--workspace-agent",)
+    if not agent and (len(args) != 2 or args[0] != "--work-session" or not args[1].isdecimal()):
+        raise ValueError("请单独使用 --workspace-agent 或指定 --work-session 和会话编号。")
     import ctypes
     import os
 
@@ -95,7 +96,8 @@ def active_paths(paths, args):
     session = ctypes.c_uint32()
     if not kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
         raise ValueError("无法读取本进程的会话编号。")
-    return work_paths(paths, args[1], session.value, kernel.WTSGetActiveConsoleSessionId())
+    expected = str(session.value) if agent else args[1]
+    return work_paths(paths, expected, session.value, kernel.WTSGetActiveConsoleSessionId())
 
 
 PATHS = active_paths(locations(), sys.argv[1:])
