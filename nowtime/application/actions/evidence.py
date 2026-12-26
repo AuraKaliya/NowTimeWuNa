@@ -72,13 +72,32 @@ _COMMAND = re.compile(r"^(?:新任务[：:])?(?:请|麻烦)?(?:帮我|给我|替
                       r"创建|建立|新建|建一个|加个|添加|调整|打开|移动|复制|旋转|拖动|填写|输入|依次|分别|执行|操作)")
 _CLAIM = re.compile(r"已经|我已|已(?:为你|帮你)?(?:完成|成功|执行|创建|新建|添加|勾选|取消勾选|切换|修改|输入|填写|调整|旋转|移动|复制|打开|点击|选中|设置|处理|更新|建好|移入|开启|关闭)|"
                     r"完成(?:了|[。！!]|$)|搞定|成功[。！!]?$|\b(?:done|completed|successfully)\b", re.I)
+_ACTION = (r"展开|折叠|收起|操作|点击|勾选|选中|输入|填写|打开|关闭|创建|添加|设置|"
+           r"移动|拖动|复制|旋转|更改|切换|调整|执行|处理|完成|搞定")
+_PERFORMED = re.compile(
+    rf"已(?:经)?(?:[为帮替][你您])?(?:{_ACTION}|成功|把|将)|"
+    rf"(?:{_ACTION})(?:了|成功|完毕|完成)|(?:操作|任务)完成|^完成$|搞定|\bdone\b", re.I)
+
+
+def _claimed_in_advice(answer, question):
+    """指导步骤与状态查询可以陈述条件，不能把操作说成由助手完成。"""
+    explain = re.search(r"解释|说明|讲解|步骤|怎么|如何|怎样|教我|不要|别动|禁止", question)
+    for part in re.split(r"[，,](?!这?说明|表示|表明)|[。！!？?；;\n]|但是|但|不过", answer):
+        text = re.sub(r"[\s*#\x60]", "", part)
+        if re.search(r"如果|假如|若|当.+时|是否|无法确认|不能确认|未能|没有完成|未完成|尚未|即可|就能|可以完成", text):
+            continue
+        if (explain or re.search(r"我已|已(?:经)?[为帮替][你您]", text)) and _PERFORMED.search(text):
+            return True
+    return False
 
 
 def model_answer(answer, frame, steps, question=""):
     """自主写入结果由回执生成。保留清晰的必要提问或失败说明。"""
     if not frame or not frame.autonomous:
         return answer
-    if not steps and advice_only(question) and not re.search(r"我已|已为你|已帮你", answer):
+    if not steps and advice_only(question):
+        if _claimed_in_advice(answer, question):
+            return "本轮没有执行操作，不能把讲解当作实际完成。"
         return answer
     if re.match(r"^(?:无法|没有|未能|不支持|不能|尚未)", answer.strip()):
         return answer

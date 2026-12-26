@@ -420,6 +420,19 @@ class TransformTests(TestCase):
             with self.assertRaises(DesktopError):
                 handler._decode({**self.shared, **extra})
 
+    def test_same_authorization_became_paused(self):
+        """写权限在计划后暂停时报告已让出，不把用户接管误报为没有安装插件。"""
+        from nowtime.core.observation import Takeover
+
+        f = self.frame()
+        plan = self.router.resolve_local(f, self.rotate)
+        original = f.snapshot.capabilities[0]
+        paused = replace(original, revision=original.revision + 1, paused=True, writes=(), commands=())
+        new = replace(f.snapshot, capabilities=(paused,))
+        with self.assertRaisesRegex(Takeover, "已让出"):
+            self.router.bind(ActionRequest(plan, True, True), new)
+        self.write.assert_not_called()
+
     def test_active_object_changed(self):
         """即使仅选中一个物体，授权依然不可跟随另一个同形物体。"""
         with self.assertRaises(DesktopError):

@@ -155,6 +155,9 @@ class LiveLink:
             or c.panel.entry.toPlainText().strip()
         ):
             return
+        if getattr(s, "planner", None) is not None:
+            # 受限规划会话不允许从主动提醒旁路发送原始画面。
+            return
         packet = s.notice(now)
         if not packet:
             return
@@ -229,6 +232,12 @@ class LiveLink:
             packet = s.frame_for_turn(stop, since, fence)
             if packet is not None and not (stop.is_set() or s.closed.is_set()):
                 frame, history = packet
+                if getattr(s, "planner", None) is not None:
+                    if not frame.autonomous or steps:
+                        post("error", "当前规划已结束，不能切换到其他模型路径。")
+                        return
+                    s.planner.plan(s, provider, frame, goal, stop, post)
+                    return
                 if frame.autonomous and not steps:
                     plan = s.resolve_local(frame, goal)
                     if plan:

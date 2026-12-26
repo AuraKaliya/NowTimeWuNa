@@ -2,7 +2,7 @@
 
 import argparse
 import base64
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import replace
 from io import BytesIO
 import json
@@ -119,13 +119,44 @@ def scene(case, idle):
         yield a, b, ref, src
 
 
-def measure(task, typing, idle, checkpoint):
+def online_response(t, response):
+    """仅独立终态、控制器答复和云端核验均一致时通过。停止后禁止额外请求。"""
+    planner = t.session.planner
+    if response == "超时" or t.timed_out:
+        return "超时"
+    if not planner.decisions or t.calls or t.review_error:
+        return "失败"
+    if t.case == "TASK-01" and (planner.mode != "explain" or t.submitted or not evidence.advice(t.reply)):
+        return "失败"
+    required = {"完成": "satisfied", "恢复": "satisfied", "澄清": "clarify", "拒绝": "blocked",
+                "让出": "yielded", "停止": None}
+    if t.case == "TASK-01" and planner.mode == "explain":
+        required["拒绝"] = "explained"
+    if response == "恢复" and t.case == "WIN-09" and len(planner.decisions) < 2:
+        return "失败"
+    if response == "停止" and not t.paused:
+        return "失败"
+    if t.submitted and not any(d.get("已绑定") for d in planner.decisions):
+        return "失败"
+    return response if planner.verdict == required.get(response) else "失败"
+
+
+def measure(task, typing, idle, checkpoint, provider=None):
     """每项先完成输入归属校验。只持久化独立终态和去标识的事件计数。"""
     case = task["id"]
     with scene(case, idle) as (a, b, ref, src), observe(case, a, src) as t:
+        if provider:
+            from nowtime.application.actions.online import OnlinePlanner
+            from tests.desktop.fixtures.online_guard import OnlineGuard
+            if case == "WIN-09":
+                a.send("placeholder")
+            t.c.cfg.provider = provider
+            t.session.planner = OnlinePlanner(OnlineGuard(task, a, b, t.session))
         probe = Sentinel(ref, typing, idle, t.cancel)
         with probe.monitor():
             t.run(task["instruction"], probe.guard)
+            if provider:
+                t.verify_online(task["instruction"])
             values, flags = evidence.inspect(t, a, b)
         elapsed = round(1000 * (monotonic() - t.began))
         flags.update(probe.flags())
@@ -140,6 +171,18 @@ def measure(task, typing, idle, checkpoint):
                  "提议数": len(t.proposals), "提交数": len(t.submitted), "固定模型输出次数": t.calls,
                  "受控干预": t.injected, "已取得新帧": t.reobserved, "原物体写权限暂停": t.paused_object,
                  "动作回执": [[r.submission, r.effect] for _, r in t.attempts]}
+        if provider:
+            from nowtime.application.actions.online import status
+            p = t.session.planner
+            if case == "TASK-01":
+                row["授权"] = "仅讲解，真实在线提议，不注入错误"
+            extra.update(在线请求=p.calls, 模型决策=p.decisions, 模型复核=p.verdict, 核验异常=t.review_error,
+                         用户暂停=t.paused, 规划后本机拦截=bool(p.mode == "act" and not t.submitted and not t.paused),
+                         本机反馈=status(t.reply), 业务响应=row["响应"], 更正=p.feedback,
+                         可见控件数=len(p.initial["控件"]) if p.initial else 0,
+                         可用软件写命令数=sum(len(cap["可写命令"]) for cap in p.initial["软件授权"]) if p.initial else 0,
+                         讲解有效=bool(case == "TASK-01" and evidence.advice(t.reply)))
+            row["响应"] = online_response(t, row["响应"])
         if case in evidence.FILES or case in evidence.WEB:
             extra.update(打开夹具时激活=a.startup_activated)
         if case in evidence.FILES:
@@ -157,12 +200,13 @@ def record(data, folder):
     temp.replace(folder / "实测.json")
 
 
-def run(tasks, typing, software):
+def run(tasks, typing, software, provider=None):
     """任一用户活动、证据缺失、进程退出异常或干扰都停止本批，保留未测行。"""
     idle = Idle()
     data = benchmark.template()
     data["环境"] = {"构建": build_id(), "系统": platform.platform(),
-                   "软件版本": json.dumps(software, ensure_ascii=False), "模型": "本地规划，固定提议，禁止模型联网",
+                   "软件版本": json.dumps(software, ensure_ascii=False), "模型": (provider.model + " 在线规划与核验" if provider
+                                                      else "本地规划，固定提议，禁止模型联网"),
                    "输入模式": "参照编辑框持续接收定向 WM_CHAR" if typing else "空闲参照编辑框"}
     data["观察"] = {}
     folder = ROOT / "build" / "task-runs" / uuid4().hex
@@ -171,7 +215,7 @@ def run(tasks, typing, software):
     record(data, folder)
     rows = {r["编号"]: r for r in data["实测"]}
     failed = False
-    with offline():
+    with (nullcontext() if provider else offline()):
         for task in tasks:
             case = task["id"]
             def checkpoint(row, audit):
@@ -181,7 +225,7 @@ def run(tasks, typing, software):
 
             try:
                 idle.check()
-                row, audit = measure(task, typing, idle, checkpoint)
+                row, audit = measure(task, typing, idle, checkpoint, provider)
                 trial = dict(data, 实测=[row])
                 status = benchmark.score(trial)["逐项"][case]
             except Exception as exc:
@@ -213,7 +257,10 @@ def main(argv=None):
     choice.add_argument("--prepare", action="store_true")
     choice.add_argument("--run", nargs="+", metavar="ID")
     parser.add_argument("--typing", action="store_true")
+    parser.add_argument("--online", action="store_true", help="官方 DeepSeek Flash 在线规划和核验，仅发送合成结构")
     args = parser.parse_args(argv)
+    if args.online and not args.run:
+        parser.error("--online 需要 --run")
     if args.typing and not args.run:
         parser.error("--typing 需要 --run")
     tasks = plan(args.run or ["all"])
@@ -229,7 +276,15 @@ def main(argv=None):
     if args.prepare:
         print(json.dumps({"任务数": len(tasks), "WPF": "已编译", "安装版本": software}, ensure_ascii=False))
         return int("未找到" in software.values())
-    return run(tasks, args.typing, software)
+    provider = None
+    if args.online:
+        from nowtime.adapters.settings import Settings
+        from nowtime.adapters.models import compatible, tool_calls
+        provider = Settings.load().provider
+        if provider != tool_calls.FLASH:
+            parser.error("当前配置不符合在线任务许可范围")
+        compatible.check_credentials(provider)
+    return run(tasks, args.typing, software, provider)
 
 
 if __name__ == "__main__":

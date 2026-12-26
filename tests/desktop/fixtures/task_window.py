@@ -41,7 +41,10 @@ def run(kind):
             return {"sent": state["sent"], "blurred": state["blurred"], "inactive": state["inactive"]}
         elif word == "undo" and kind == "COOP-01":
             gui.SendMessage(box, wc.BM_SETCHECK, 0, 0)
+        elif word == "placeholder" and kind == "WIN-09":
+            gui.ShowWindow(placeholder, wc.SW_SHOWNA)
         elif word == "reveal" and kind == "WIN-09":
+            gui.ShowWindow(placeholder, wc.SW_HIDE)
             gui.ShowWindow(box, wc.SW_SHOWNA)
         elif word == "close":
             gui.DestroyWindow(hwnd)
@@ -96,6 +99,8 @@ def run(kind):
 
     label = "自动换行" if kind in ("WIN-01", "wrap") else "显示行号"
     box = child("BUTTON", label, 12, 101, wc.BS_AUTOCHECKBOX, kind not in ("WIN-09", "reference"))
+    if kind == "WIN-09":
+        placeholder = child("STATIC", label, 12, 104, visible=False)
     child("STATIC", "参照输入" if reference else "备注", 53, 102)
     text = {"WIN-04": "ABCD", "WIN-08": "原稿"}.get(kind, "")
     edit = child("EDIT", text, 83, 103, wc.WS_BORDER | wc.ES_AUTOHSCROLL | wc.WS_TABSTOP)

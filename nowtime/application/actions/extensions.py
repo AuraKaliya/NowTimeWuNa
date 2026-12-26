@@ -106,6 +106,13 @@ class Objects:
                 (before.yielded or not old.activity or not snapshot.activity or old.activity.blocks(old.hwnd, old.created)
                  or snapshot.activity.blocks(old.hwnd, old.created))):
             raise Takeover("目标正被使用或输入状态不明，已让出控制。")
+        if (request.autonomous and plan.action["type"] in before.writes
+                and not isinstance(snapshot, (Screen, Group))
+                and (old.hwnd, old.pid, old.title) == (snapshot.hwnd, snapshot.pid, snapshot.title)
+                and any(cap.provider == before.provider and cap.identity == before.identity
+                        and cap.revision > before.revision and cap.paused
+                        and plan.action["type"] not in cap.writes for cap in snapshot.capabilities)):
+            raise Takeover("原授权对象的状态已改变，已让出操作。请核对选区和编辑状态。")
         _, after = self._find(snapshot, plan.action)
         if (monotonic() - snapshot.created > 1.5 or (old.hwnd, old.pid, old.title) !=
                 (snapshot.hwnd, snapshot.pid, snapshot.title)

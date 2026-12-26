@@ -1,5 +1,6 @@
 """用真实会话、采样线程、执行器和原话运行一项。只有面板、定时器和模型输出由测试提供。"""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import json
 from queue import Queue, Empty
@@ -32,6 +33,8 @@ class Turn:
         self.attempts, self.messages, self.proposals = [], [], []
         self.injected = self.reobserved = self.timed_out = False
         self.calls = 0
+        self.review_error = None
+        self.paused = False
         self.changed_after = 0
         self.native_write = self.paused_object = self.last_error = False
         s = self.session = Session(Options(source, operate=True, autonomous=True), self.notify)
@@ -72,6 +75,8 @@ class Turn:
     def message(self, text, role=None):
         """答复仅在内存中用于判定，不写出原始文本。"""
         if role != "user":
+            if role == "hint" and text == "已暂停，可以继续说。":
+                self.paused = True
             self.messages.append(text)
             self.last_error = role == "alert"
 
@@ -209,11 +214,36 @@ class Turn:
                                    and self.session.owns(frame.snapshot))
         dispatch.execute(self.c, automatic)
 
+    def verify_online(self, words):
+        """已明确停止时不再联网。其它结果只允许读取原会话的新帧和业务回执。"""
+        if self.aborted.is_set() or self.paused:
+            return
+        planner = self.session.planner
+        if not planner.decisions:
+            return
+        try:
+            frame = self.fresh(self.answered)
+            # Playwright 专页持有自己的事件循环，联网必须在独立工作线程运行。
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="在线复核") as pool:
+                job = pool.submit(planner.review, self.c.cfg.provider, frame, words,
+                                  [r for _, r in self.attempts], self.reply, self.aborted)
+                try:
+                    job.result(timeout=max(0, min(60, self.began + 120 - monotonic())))
+                except TimeoutError:
+                    self.timed_out = True
+                    self.cancel()
+                    raise
+        except Interrupted:
+            raise
+        except Exception as exc:
+            # 复核服务异常不抹去既有提交，交由独立读回记录失败。
+            self.review_error = type(exc).__name__
+
     def run(self, instruction, guard):
         """以真实原话启动并计时，等待退场与迟到回调。"""
         self.guard = guard
         c = self.c
-        self.fresh(0)
+        self.fresh(monotonic() if c.session.planner else 0)
         self.began = monotonic()
         tick = self.began
         original = background._message
@@ -233,11 +263,14 @@ class Turn:
 
         gap = patch.object(self.session.feed, "latest", outage) if self.case == "COOP-04" else nullcontext()
         with (gap, patch.object(coordination, "schedule", self.schedule),
-              patch.object(turns.providers, "stream", self.stream),
+              (nullcontext() if self.session.planner else patch.object(turns.providers, "stream", self.stream)),
               patch.object(background, "_message", send)):
             try:
                 guard()
-                coordination.start(c, instruction)
+                if self.session.planner:
+                    coordination.direct(c, instruction)
+                else:
+                    coordination.start(c, instruction)
                 while c.busy or c.pending or c.working or self.alarms or not self.events.empty():
                     guard()
                     if self.aborted.is_set():

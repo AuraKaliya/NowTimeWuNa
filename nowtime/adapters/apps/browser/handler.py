@@ -3,7 +3,7 @@
 import pywintypes
 
 from nowtime.application.ports.actions import Match
-from nowtime.adapters.apps.browser import controls, session
+from nowtime.adapters.apps.browser import controls, semantic, session
 from nowtime.adapters.apps.browser.knowledge import PACK
 from nowtime.adapters.windows import displays
 from nowtime.adapters.windows.handler import WindowHandler
@@ -14,6 +14,14 @@ class BrowserHandler(WindowHandler):
     """网页只走独立浏览器的控件复核与页面线程。"""
 
     parse_final = None  # 控件短句共用通用解析器，实际执行仍由浏览器优先认领。
+    prepare_semantic = staticmethod(semantic.prepare_semantic)
+
+    @staticmethod
+    def semantic_tools(snapshot):
+        """仅在当前会话绑定的独立页面公布拖动，普通滑块只提供设值。"""
+        if any(cap.provider == BrowserChecklist.name for cap in getattr(snapshot, "capabilities", ())):
+            return {50015: ["drag_slider", "set_range"]}
+        return {}
 
     def capabilities(self):
         """只对已核实的网页控件声明操作。"""

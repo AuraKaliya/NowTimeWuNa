@@ -140,7 +140,8 @@ class Session:
 
     interval = 10.0
 
-    def __init__(self, options, notify, factory=None):
+    def __init__(self, options, notify, factory=None, *, planner=None):
+        self.planner = planner
         self.session_id = uuid4().hex
         self.collaboration = Collaboration()
         self.routines = ()

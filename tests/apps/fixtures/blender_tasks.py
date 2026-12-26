@@ -208,7 +208,8 @@ class Room:
                 result = {"写入次数": writes}
             elif self.case == "BLEND-04":
                 result = {"绕Z角度": angle(self.cube), "写入次数": writes}
-            elif self.case == "COOP-05" and self.switched:
+            elif self.case == "COOP-05":
+                # 规划被拒时仍需独立记录零写入。是否真的切换由触发与新版本观察共同判分。
                 result = {"原物体旋转": angle(self.cube), "新物体旋转": angle(self.peer), "修改次数": writes}
             else:
                 raise RuntimeError("未成功切换选区")
