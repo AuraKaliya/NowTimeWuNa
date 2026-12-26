@@ -79,6 +79,38 @@ class ProjectionTests(TestCase):
         self.assertFalse(project(candidate("visit", "市场结算"), words="查看市场结算", offline=True).items)
 
 
+class ReportScopeTests(TestCase):
+    """报告目标只按用户原话，浏览器顺序和初始分类都不能代替已筛选的详情。"""
+
+    def test_repeat_and_order(self):
+        """列表颠倒、筛选名称相邻及错误分类都不能扩大候选。"""
+        words = "在软件报告里筛选失败项，再查看冬季配送和夏季补货的详情，告诉我两个错误编号。"
+        scope = web.ReportScope(words)
+        filters = [candidate("fragment", name, i, "#?q="+str(i))
+                   for i, name in enumerate(("All4", "Flaky0", "Failed2"), 1)]
+        links = [candidate("fragment", "夏季补货", 5, "#?id=a"), candidate("fragment", "冬季配送", 6, "#?id=b")]
+        for targets in (links, links[::-1]):
+            view = project(*(filters+targets), words=words)
+            choice, = scope.items(view)
+            self.assertEqual(choice.name, "Failed2")
+            scope.applied(choice)
+            self.assertFalse(scope.items(project(links[0], words=words)))
+            choice, = scope.items(view)
+            self.assertEqual(choice.name, "夏季补货" if scope.read else "冬季配送")
+            scope.applied(choice)
+        self.assertEqual(scope.items(view), ())
+
+    def test_private_fragment_excluded(self):
+        """长数字不能靠链接标题绕过隐私检查，缺项不能先查错对象。"""
+        words = "在报告里筛选失败项，查看冬季配送和夏季补货，告诉我两个错误编号。"
+        scope = web.ReportScope(words)
+        first, = scope.items(project(candidate("fragment", "失败2", 1, "#failed"), words=words))
+        scope.applied(first)
+        view = project(candidate("fragment", "夏季补货", 2, "#?id=a"),
+                       candidate("fragment", "冬季配送", 3, "#?id=123456789012"), words=words)
+        self.assertFalse(scope.items(view))
+
+
 class BindingTests(TestCase):
     """窗口归属、提交前再校验和错误退出。"""
 

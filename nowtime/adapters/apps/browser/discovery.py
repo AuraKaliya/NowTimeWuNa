@@ -12,6 +12,43 @@ from nowtime.adapters.apps.browser.document_view import CHANGED, ELEMENT, IDENTI
 from nowtime.adapters.windows import controls as uia, foreground as d, input_focus
 
 
+class ReportScope:
+    """在明确的失败报告查阅中，按原话限定候选。未查齐时不能改查无关分类。"""
+
+    def __init__(self, words):
+        """实际标题由筛选后的可用链接证明，不从页面提示或脚本中推断。"""
+        self.header = words.partition("写字板")[0]
+        self.active = all(w in self.header for w in ("报告", "筛选失败", "错误编号"))
+        self.count = 2 if re.search(r"[两二2]个?错误编号", self.header) else 1
+        self.filtered, self.read = False, []
+
+    def items(self, view):
+        """先筛选，详情之间必须回到同一可验证的列表。重名或缺项时停止。"""
+        if not self.active:
+            return view.items
+        if len(self.read) == self.count:
+            return ()
+        if not self.filtered:
+            filters = [i for i in view.items if i.kind != "search"
+                       and re.fullmatch(r"(?:failed|失败)\s*\d*", i.name, re.I)]
+            return tuple(filters) if len(filters) == 1 else ()
+        items = [i for i in view.items if i.kind != "search" and len(i.name) >= 2
+                 and re.search(re.escape(i.name) + r"(?:[，,。；;、\s]|和|再|与|随后|然后|的?详情|$)", self.header)]
+        items.sort(key=lambda i: self.header.index(i.name))
+        names = [i.name for i in items]
+        if (len(items) != self.count or len(set(names)) != self.count or names[:len(self.read)] != self.read
+                or any(a in b or b in a for a, b in zip(names, names[1:]))):
+            return ()
+        return (items[len(self.read)],)
+
+    def applied(self, item):
+        """只记录已由真实浏览器确认的操作，业务层另行核验详情内容和错误编号。"""
+        if self.active:
+            if self.filtered:
+                self.read.append(item.name)
+            self.filtered = not self.filtered
+
+
 class WebSurface:
     """每轮只绑定一个明确选择的协作窗口。页面数据始终由其原有工作线程读取。"""
 
@@ -19,6 +56,7 @@ class WebSurface:
         """固定最初的浏览器、窗口三元组和文档版本，不接入外部浏览器或子范围。"""
         self.hwnd, self.pid, self.title = source.hwnd, source.pid, source.title
         self.words, self.stop = words, stop
+        self.report = ReportScope(words)
         self.host = session.find(self.hwnd)
         if not self.host:
             raise d.DesktopError("请先打开独立协作浏览器并选择该窗口。")
@@ -45,7 +83,7 @@ class WebSurface:
         if self.view != view:
             self.epoch += 1
             self.view = view
-            self.menu = {f"{i.kind}:{self.epoch}:{n}": i for n, i in enumerate(view.items, 1)}
+            self.menu = {f"{i.kind}:{self.epoch}:{n}": i for n, i in enumerate(self.report.items(view), 1)}
         return {"可见内容": list(view.lines),
                 "actions": [{"id": key, "label": i.label} for key, i in self.menu.items()]}
 
@@ -71,6 +109,7 @@ class WebSurface:
         item, before = self.menu[key], self.view
         self.view, self.menu = None, {}
         self._call(before, item, value)
+        self.report.applied(item)
 
     def _call(self, view=None, item=None, value=""):
         """与协作浏览器共用串行队列及取消边界，超时后拒绝新命令。"""

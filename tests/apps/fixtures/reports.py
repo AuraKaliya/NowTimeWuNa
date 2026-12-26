@@ -34,7 +34,8 @@ def html(token, codes):
     if randbelow(2):
         order.reverse()
     for n in order:
-        title, key, file = TITLES[n], token_hex(8), f"case-{n+1}.spec.ts"
+        # 随机标识保留 64 位随机量，分开两段以免合成链接偶然生成 11 位连续数字。
+        title, key, file = TITLES[n], token_hex(4) + "a" + token_hex(4), f"case-{n+1}.spec.ts"
         failed = n < 2
         entry = dict(testId=key + "-1", title=title, path=[], projectName="Desktop",
                      location=dict(file=file, line=5, column=1), annotations=[], tags=[],
