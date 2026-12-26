@@ -330,9 +330,10 @@ def probe():
     # 全局撤销会替换对象实例。后续实验从当前场景重新获取全部对象。
     impact = run_path(str(directory / "impact_cases.py"))["verify"](bpy, choose, selection, context, check)
     public_history = run_path(str(directory / "history_cases.py"))["verify"](bpy, choose, selection, context, check)
+    signals = run_path(str(directory / "selection_cases.py"))["verify"](bpy, choose, selection, context, check)
     return dict(version=bpy.app.version_string, build=bpy.app.build_hash.decode(), background=bpy.app.background,
                 routes=matrix, operator=operator, correct=correct, conflicts=conflicts, disjoint=True, history=history,
-                impact=impact, public_history=public_history)
+                impact=impact, public_history=public_history, signals=signals)
 
 
 if __name__ == "__main__":

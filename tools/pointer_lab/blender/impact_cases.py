@@ -67,12 +67,12 @@ def shifted(record, delta):
 
 
 @contextmanager
-def fixture(bpy, choose, swap):
+def fixture(bpy, choose, swap, *, secondary=None):
     """每例独立创建合成对象。离开时按身份清理本例数据，恢复工具设置。"""
     ctx = bpy.context
     settings = ctx.tool_settings
     flags = {k: getattr(settings, k) for k in ("use_transform_data_origin", "use_proportional_edit_objects", "use_snap")}
-    layers = {layer.as_pointer() for layer in ctx.scene.view_layers}
+    auxiliary = None
     initial = {o.session_uid for o in bpy.data.objects}
     collections = {c.session_uid for c in bpy.data.collections}
     meshes = {m.session_uid for m in bpy.data.meshes}
@@ -90,16 +90,21 @@ def fixture(bpy, choose, swap):
         ctx.view_layer.update()
         choose(ctx.view_layer, members[:1])
         ctx.view_layer.update()
+        if secondary is not None:
+            auxiliary = ctx.scene.view_layers.new("辅助视图")
+            auxiliary.update()
+            choose(auxiliary, [members[secondary]])
+            auxiliary.update()
         yield members
     finally:
         if "witness" in ctx.scene:
             ctx.scene.driver_remove('["witness"]')
             del ctx.scene["witness"]
-        for layer in list(ctx.scene.view_layers):
-            if layer.as_pointer() not in layers:
-                ctx.scene.view_layers.remove(layer)
+        # 全局回放可以重建视图层，不能把指针变化解释为新增的测试层。
+        if auxiliary is not None and any(layer == auxiliary for layer in ctx.scene.view_layers):
+            ctx.scene.view_layers.remove(auxiliary)
         for key, value in flags.items():
-            setattr(settings, key, value)
+            setattr(ctx.tool_settings, key, value)
         for obj in list(bpy.data.objects):
             if obj.session_uid not in initial:
                 bpy.data.objects.remove(obj, do_unlink=True)
@@ -197,14 +202,10 @@ def trial(bpy, case, swap, guard, submit, choose, selection, context, check, opt
     """先冻结意图，再改变现场。未防护组仅在合成数据上保留直接调用的反例。"""
     ctx = bpy.context
     delta = (-2, 0.5, 1) if swap else (1, -1, 0.25)
-    with fixture(bpy, choose, swap) as members:
+    secondary = {"other_view": 1, "other_view_free": 3}.get(case)
+    with fixture(bpy, choose, swap, secondary=secondary) as members:
         prepared = {"shared", "nested", "other_view", "other_view_free", "scene_driver", "scene_free",
                     "origin", "origin_shared", "proportional", "snap"}
-        if case in ("other_view", "other_view_free"):
-            layer = ctx.scene.view_layers.new("辅助视图")
-            layer.update()
-            choose(layer, [members[1 if case == "other_view" else 3]])
-            layer.update()
         if case in prepared:
             configure(bpy, case, members)
         authorized = members[1].session_uid
@@ -218,7 +219,7 @@ def trial(bpy, case, swap, guard, submit, choose, selection, context, check, opt
                 check(bpy.ops.transform.translate.poll(), "原生变换不可用")
                 return bpy.ops.transform.translate("EXEC_DEFAULT", value=vector, **options)
 
-        scope = guard.capture(bpy, members[1], delta) if guard else nullcontext()
+        scope = submit.capture(members[1], delta) if guard else nullcontext()
         with scope as request:
             if case not in prepared:
                 configure(bpy, case, members)
@@ -302,13 +303,14 @@ def verify(bpy, choose, selection, context, check):
                 "other_view", "other_view_free", "scene_driver", "scene_free", "snap",
                 "transient_other", "late_snap")
     entry = run_path(str(Path(__file__).resolve().with_name("impact.py")))
-    previous = tuple(bpy.app.handlers.depsgraph_update_post)
+    initial = tuple(bpy.app.handlers.depsgraph_update_post)
     results = []
     with entry["operator"](bpy) as submit:
+        previous = tuple(bpy.app.handlers.depsgraph_update_post)
         for swap in (False, True):
             for case in controls:
                 direct, checked = (trial(bpy, case, swap, mode, submit, choose, selection, context, check)
-                                   for mode in (None, entry["Translation"]))
+                                   for mode in (False, True))
                 validate(direct, checked, check)
                 check(tuple(bpy.app.handlers.depsgraph_update_post) == previous, "存在残留观察器")
                 results.extend((direct, checked))
@@ -318,4 +320,5 @@ def verify(bpy, choose, selection, context, check):
                                     entry["translate_options"]())
                     validate(options, checked, check)
                     results.append(options)
+    check(tuple(bpy.app.handlers.depsgraph_update_post) == initial, "投递计数器未释放")
     return results

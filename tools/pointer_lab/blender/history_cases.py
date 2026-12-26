@@ -55,7 +55,6 @@ def history(bpy, choose, selection, context, check, entry, inspect, record, reve
         check(op.poll() and op("EXEC_DEFAULT") == {"FINISHED"}, "历史回放不可用")
         read(index, op.idname(), redo)
 
-    capture = entry["Translation"].capture
     read(0, "baseline", False)
     with entry["operator"](bpy, record=record) as submit:
         def reject(req, expected):
@@ -65,21 +64,21 @@ def history(bpy, choose, selection, context, check, entry, inspect, record, reve
             check(submit(req, move) == ("consumed", None), "停止后旧请求仍然有效")
             refused.append(reason)
 
-        with capture(bpy, pair()[1], delta) as req:
+        with submit.capture(pair()[1], delta) as req:
             check(submit(req, move) == ("submitted", {"FINISHED"}), "第二路平移未受理")
         read(1, "peer", False)
         check(bpy.ops.transform.translate("EXEC_DEFAULT", True, value=user_delta) == {"FINISHED"},
               "主端平移未受理")
         read(2, "user", False)
-        with capture(bpy, pair()[0], delta) as req:
+        with submit.capture(pair()[0], delta) as req:
             reject(req, "owned")
         read(2, "refused_owned", False)
-        with capture(bpy, pair()[1], (1e-8, 0, 0)) as req:
+        with submit.capture(pair()[1], (1e-8, 0, 0)) as req:
             reject(req, "precision")
         read(2, "refused_precision", False)
         # 未要求外层入栈时，主端撤销会把前一笔第二路移动一起带走。
         replay(ed.undo, 1 if record else 0, True)
-        with capture(bpy, pair()[1], delta) as req:
+        with submit.capture(pair()[1], delta) as req:
             reject(req, "redo_pending")
         read(1 if record else 0, "refused_redo_pending", True)
         if record:
@@ -87,7 +86,7 @@ def history(bpy, choose, selection, context, check, entry, inspect, record, reve
             replay(ed.redo, 1, True)
         replay(ed.redo, 2, False)
         # 已排队的请求即使看到完全相同的最终画面，也必须记住期间发生的回放。
-        with capture(bpy, pair()[1], delta) as req:
+        with submit.capture(pair()[1], delta) as req:
             replay(ed.undo, 1 if record else 0, True)
             replay(ed.redo, 2, False)
             reject(req, "history_changed")
@@ -145,7 +144,7 @@ def first_edit(bpy, choose, selection, context, check, objects):
     picked = selection(ctx.view_layer)
     result = dict(before=read())
     with entry["operator"](bpy) as submit:
-        with entry["Translation"].capture(bpy, objects[1], (2, 0, 0)) as req:
+        with submit.capture(objects[1], (2, 0, 0)) as req:
             reason, status = submit(req, move)
             check(reason == "history_unverified" and status is None and read() == result["before"],
                   "不确定的初始历史没有阻止写入")
@@ -158,7 +157,7 @@ def first_edit(bpy, choose, selection, context, check, objects):
           "冷启动未初始化的对照变化")
     with entry["operator"](bpy, initialize=True) as submit:
         result["seeded"] = read()
-        with entry["Translation"].capture(bpy, objects[1], (1, 0, 0)) as req:
+        with submit.capture(objects[1], (1, 0, 0)) as req:
             check(submit(req, move) == ("submitted", {"FINISHED"}), "建立基点后的移动不可用")
         result["after"] = read()
         check(result["after"] == dict(undo=True, redo=False, x=3), "操作后没有历史")
