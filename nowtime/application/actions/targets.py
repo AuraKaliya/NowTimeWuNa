@@ -2,6 +2,7 @@
 
 import re
 
+from nowtime.application.task_memory import owner
 from nowtime.core.observation import ActionParameterError, DesktopError, _control
 from nowtime.core.operations import CONTROLS
 
@@ -29,11 +30,18 @@ def observed(snapshot):
     return fields
 
 
-def locate(snapshot, name):
+def locate(snapshot, name, *, editing=False):
     """禁用和被遮挡的同名目标也参与歧义判断，绝不按顺序代选。"""
     if not isinstance(name, str) or not name.strip() or len(name) > 120:
         raise ActionParameterError("请给出可见控件的完整名称。")
     hits = [i for i, node in enumerate(snapshot.controls, 1) if node.name == name]
+    if editing and len(hits) > 1:
+        # UIA 同时暴露编辑框及为它命名的静态文本。仅在同窗且其余项全是文本时消歧。
+        window, _ = owner(snapshot, hits[0])
+        if window is not None and all(owner(snapshot, i)[0] is window for i in hits):
+            candidates = [i for i in hits if snapshot.controls[i - 1].role != 50020]
+            if len(candidates) == 1 and snapshot.controls[candidates[0] - 1].role == 50004:
+                hits = candidates
     if len(hits) > 1:
         raise DesktopError("有多个同名控件，请缩小共享范围或明确目标。")
     if not hits:
@@ -53,7 +61,7 @@ def bind_target(snapshot, action):
             set(action) & {"id", "x", "y", "to_id", "to_x", "to_y"}):
         raise ActionParameterError("请只用一种定位方式指定普通控件。")
     result = dict(action)
-    result["id"] = locate(snapshot, result.pop("target"))
+    result["id"] = locate(snapshot, result.pop("target"), editing=action["type"] in ("type", "key"))
     return result
 
 

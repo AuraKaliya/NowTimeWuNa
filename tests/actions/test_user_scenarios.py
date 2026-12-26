@@ -17,6 +17,30 @@ from nowtime.application.session import Options, Session
 from tests.support.session_frames import SRC, frame
 
 
+class AutomationFocus(TestCase):
+    """采样和执行客户端一律显式禁用自动聚焦，不能只在写入时关闭。"""
+
+    def test_disable_auto_focus_for_each_client(self):
+        """模拟两个独立的 UIA 客户端。"""
+        with (patch.object(bg.d, "_user"), patch.object(bg.d, "comtypes") as com,
+              patch.object(bg.d, "_UI")):
+            com.client.CreateObject.side_effect = [Mock(AutoSetFocus=1), Mock(AutoSetFocus=1)]
+            with bg.d._session() as reader, bg.d._session() as writer:
+                self.assertEqual(reader.AutoSetFocus, 0)
+                self.assertEqual(writer.AutoSetFocus, 0)
+
+    def test_reject_client_that_keeps_focus_policy(self):
+        """无法禁用自动聚焦时禁止进入控件访问。"""
+        from unittest.mock import PropertyMock
+        client = Mock()
+        type(client).AutoSetFocus = PropertyMock(return_value=1)
+        with (patch.object(bg.d, "_user"), patch.object(bg.d, "comtypes") as com,
+              patch.object(bg.d, "_UI")):
+            com.client.CreateObject.return_value = client
+            with self.assertRaisesRegex(bg.d.DesktopError, "自动聚焦"), bg.d._session():
+                self.fail("不应取得控件")
+
+
 class UserScenarios(TestCase):
     """每个用例拥有独立窗口、控件提供者、前台路由和任务记录。"""
 

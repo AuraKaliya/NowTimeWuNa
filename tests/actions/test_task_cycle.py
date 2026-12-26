@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from nowtime.adapters.models import tool_calls
 from nowtime.adapters.windows import foreground
+from nowtime.adapters.windows.workspace import combine
 from nowtime.application import coordination
 from nowtime.application.actions.execution import ExecutionContext
 from nowtime.application.collaboration import Collaboration
@@ -16,6 +17,7 @@ from nowtime.application.modes.native_tools import Gate
 from nowtime.application.ports.registry import resolve
 from nowtime.core.observation import Activity, DesktopError, Reobserve
 from tests.apps.test_modeling import scene
+from tests.support.groups import _pair
 from tests.support.session_frames import frame
 
 
@@ -85,6 +87,41 @@ class TaskCycle(TestCase):
                 turns.proposal(self.f.snapshot, args, autonomous=auto)
         with self.assertRaises(DesktopError), patch.object(foreground, "_session", side_effect=AssertionError):
             foreground.execute(self.f.snapshot, dict(type="key", key="ctrl+a", id=4))
+
+    def test_edit_with_static_label(self):
+        """Windows 的静态标签与单行编辑框都可能叫“备注”。输入、选区只绑定编辑框。"""
+        edit = self.f.snapshot.controls[3]
+        label = replace(edit, role=50020, kind="文本", runtime_id=(9,))
+        for pair, index in (((label, edit), 3), ((edit, label), 2)):
+            snap = replace(self.f.snapshot, controls=(frame(1).snapshot.controls[0], *pair))
+            for words, action in (("在备注中全选", dict(type="key", key="ctrl+a")),
+                                  ("在备注中输入“待复核”", dict(type="type", text="待复核"))):
+                with self.subTest(words=words, index=index):
+                    f = replace(self.f, snapshot=snap)
+                    self.assertEqual(self.router.resolve_local(f, words).action, dict(action, id=index))
+                    proposal = turns.proposal(snap, dict(action, target="备注"), autonomous=True)
+                    self.assertEqual(proposal.action, dict(action, id=index))
+            with self.assertRaisesRegex(DesktopError, "同名"):
+                self.router.resolve_local(replace(self.f, snapshot=snap), "点击备注")
+
+    def test_edit_name_stays_ambiguous(self):
+        """多编辑框、未知控件、另一窗口的同名标签不能按名称猜测，唯一目标仍须可操作。"""
+        edit = self.f.snapshot.controls[3]
+        label = replace(edit, role=50020, runtime_id=(9,))
+        duplicate = replace(edit, runtime_id=(10,))
+        for other in (duplicate, replace(duplicate, enabled=False), replace(duplicate, role=50030),
+                      replace(duplicate, role=50025)):
+            snap = replace(self.f.snapshot, controls=(label, edit, other))
+            with self.assertRaisesRegex(DesktopError, "同名"):
+                self.router.resolve_local(replace(self.f, snapshot=snap), "在备注中全选")
+        for unavailable in (replace(edit, enabled=False), replace(edit, runtime_id=())):
+            snap = replace(self.f.snapshot, controls=(label, unavailable))
+            with self.assertRaises(DesktopError):
+                self.router.resolve_local(replace(self.f, snapshot=snap), "在备注中输入“待复核”")
+        src, a, b = _pair()
+        group = combine(src, (replace(a, controls=(label,)), replace(b, controls=(edit,))), monotonic())
+        with self.assertRaisesRegex(DesktopError, "同名"):
+            turns.proposal(group, dict(type="key", key="ctrl+a", target="备注"), autonomous=True)
 
     def test_unique(self):
         """重名、禁用同名都不能由名称指定。"""

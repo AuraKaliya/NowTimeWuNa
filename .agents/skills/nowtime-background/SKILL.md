@@ -23,3 +23,8 @@ description: 在 NowTime 中维护无需逐步批准的后台操作、整屏到�
 - `build\venv\Scripts\python.exe tools\diagnostics\verify_desktop_model.py` 默认离线。仅在获得联网授权后加 `--live`，仅发送两帧合成数据。另用 `python -B -X utf8 -m tests.desktop.flows.background_flow --live-fixture` 在明确授权下以三次真实请求检查专用 Win32 控件和 Qt 连续调度。线上测试不使用真实屏幕，禁止直接执行未核对目标的模型回复。
 
 后台入口统一用 `input_focus` 检查前台、键盘和鼠标捕获，检查失败不切换焦点。网页和资源管理器有专用操作路径，普通浏览器后台 Invoke 和资源管理器 SelectionItem.Select 曾实测激活目标，不可作为回退。真实应用验收按 [多应用技能](../nowtime-apps/SKILL.md) 复测。
+
+## 焦点与同名控件回归
+
+- 检查所有观察和执行线程都在取得元素前关闭并回读 IUIAutomation2.AutoSetFocus。仅设置动作线程仍可能在 WPF 树展开时激活目标。保留执行前后输入归属检查，别用主动切回掩盖失焦。
+- 定位输入框时复验同窗同名静态标签和唯一编辑框、两个编辑框、另一窗口同名标签。桌面空闲且已取得本轮实测许可后，按[实机任务](../../../tests/actions/实际任务库与评测规范.md#专用窗口实测)复跑 WIN-02 至 WIN-08 及 WIN-10。检查参照窗失活、编辑框失焦事件、输入完整性和实际控件状态。采样中止后仍需保留迟到的动作回执，禁止推进旧计划。

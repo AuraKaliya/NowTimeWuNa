@@ -152,6 +152,10 @@ def _session():
             if _UI is None:
                 _UI = comtypes.client.GetModule("UIAutomationCore.dll")
         api = comtypes.client.CreateObject(_UI.CUIAutomation8, interface=_UI.IUIAutomation2)
+        # 采样线程与动作线程都能取得同一控件的提供者。任何客户端都不能隐式迁移焦点。
+        api.AutoSetFocus = 0
+        if api.AutoSetFocus != 0:
+            raise DesktopError("无法禁用控件自动聚焦，已暂停操作。")
         api.ConnectionTimeout = 1000
         api.TransactionTimeout = 2000
         yield api
