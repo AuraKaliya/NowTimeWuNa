@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 import re
 
+from nowtime.core.operations import CLICKABLE
 from nowtime.core.observation import DesktopError, Group, Screen, _point, inside
 
 _SENSITIVE = re.compile(r"密码|密钥|验证码|口令|令牌|银行卡|https?://|password|api[ _-]?key|token|bearer|sk-", re.I)
@@ -54,15 +55,19 @@ def resource(plan):
         win, node = owner(snap, plan.action["id"])
         if win and node.runtime_id:
             return (win.hwnd, win.pid, node.runtime_id, "控件")
-    if kind == "click" and "x" in plan.action:
-        point = _point(snap, plan.action)
+    action = plan.action
+    if kind in ("click", "drag") and "x" in action:
+        if isinstance(snap, (Group, Screen)):
+            snap, action = snap.resolve(action)
+        roles = CLICKABLE if kind == "click" else {50015}
+        point = _point(snap, action)
         hits = [i for i, node in enumerate(snap.controls, 1)
-                if node.runtime_id and inside(point, node.hit_box)]
+                if node.role in roles and node.runtime_id and inside(point, node.box)]
         if len(hits) == 1:
             win, node = owner(snap, hits[0])
             return (win.hwnd, win.pid, node.runtime_id, "控件")
     if kind in ("click", "drag") and "x" in plan.action:
-        return (snap.hwnd, snap.pid, kind, plan.action["x"], plan.action["y"])
+        return (snap.hwnd, snap.pid, kind, action["x"], action["y"])
     return None
 
 
@@ -142,9 +147,9 @@ class TaskBook:
                     del self.steps[i]
                     break
 
-    def record(self, receipt):
+    def record(self, receipt, *, index=None):
         """按动作身份更新同一项。迟到结果不会修改目标、计划或授权。"""
-        step = self.steps.get(self.sequence)
+        step = self.steps.get(self.sequence if index is None else index)
         if not step or step.receipt.action_id != receipt.action_id:
             return
         step.receipt = receipt

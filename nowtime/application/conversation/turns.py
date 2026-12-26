@@ -179,7 +179,7 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
         post("check_activity", None)
         return
     if action["type"] == "done":
-        post("result", model_answer(action["text"].strip()[:600], frame, steps))
+        post("result", model_answer(action["text"].strip()[:600], frame, steps, question))
         return
     if advice_only(question):
         raise desktop.DesktopError("本轮仅作说明，未执行操作。")

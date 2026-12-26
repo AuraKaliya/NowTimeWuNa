@@ -883,7 +883,7 @@ class DeepPicker(SharedPicker):
         self.voices.setVisible(not writing)
         self.adaptive.setVisible(not writing)
         self.ocr.setVisible(bool(writing and src and not self.text_only.isChecked()))
-        can_prefetch = p is not None and not (writing and self.mode.currentIndex())
+        can_prefetch = p is not None and self.mode.currentIndex() != 3 and not (writing and self.mode.currentIndex())
         self.early.setVisible(can_prefetch)
         self.early.setText(
             "停顿时发送暂定转写 · 可能增加请求" if writing else "停顿时提前分析 · 可能增加请求"
@@ -911,18 +911,19 @@ class DeepPicker(SharedPicker):
         elif not p:
             note = "只在本机听写、标注和核对控件，不发送模型请求。"
             if self.mode.currentIndex():
-                note += "仅可操作已核验的复选框。"
+                note += ("可按本机指令操作目标控件、文件和已授权的软件对象。" if self.mode.currentIndex() == 3
+                         else "仅可操作已核验的复选框。")
             note += "按 Esc 结束。"
         elif writing:
             note = f"接收方　{p.name}  ·  {p.base_url}\n声音留在本机，按需发送{content}。"
             if p == LOCAL_VISION:
-                note += "小模型只回答问题，操作仅支持本机已核验的复选框。"
+                note += "小模型只回答问题，操作由本机核对。"
             if self.early.isChecked() and not self.mode.currentIndex():
                 note += "预览会随改口撤回。"
             note += "按 Esc 结束。"
         else:
             note = f"接收方　DeepSeek  ·  按调用量计费\n声音留在本机，发送{content}，由服务合成语音。关麦或按 Esc 结束。"
-            if self.early.isChecked():
+            if can_prefetch and self.early.isChecked():
                 note += "已开启提前分析" + ("和提前合成" if not self.mode.currentIndex() and self.fast.isChecked() else "") + "，可能增加费用。"
             if not self.audible:
                 note += "当前已静音，点扬声器开启语音。"
@@ -960,7 +961,7 @@ class DeepPicker(SharedPicker):
             ocr=bool(
                 writing and scope and scope.vision and self.ocr.isEnabled() and self.ocr.isChecked()
             ),
-            early=p is not None and self.early.isChecked() and not (writing and mode),
+            early=p is not None and mode != 3 and self.early.isChecked() and not (writing and mode),
             adaptive=writing or self.adaptive.isChecked(),
             fast=not writing and not mode and self.early.isChecked() and self.fast.isChecked(),
         )

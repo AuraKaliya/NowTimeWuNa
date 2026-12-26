@@ -5,7 +5,7 @@ import json
 import re
 
 from nowtime.application.task_memory import owner
-from nowtime.core.observation import DesktopError, _control
+from nowtime.core.observation import _control
 
 
 @dataclass(frozen=True)
@@ -62,19 +62,31 @@ class Expected:
 
 def advice_only(text):
     """显式只读要求即使遭遇错误工具提议也不写入。"""
-    return bool(re.search(r"不要操作|不要动手|别动手|仅(?:解释|说明|讲解|查看)|只(?:讲解|回答|解释|告诉我)|"
-                          r"^(?:请问|请教我|告诉我)?(?:怎么|如何|怎样|为什么)|"
-                          r"^(?:请)?(?:不要|别|禁止)[^，,。；;\n]+[。！!]?$", text.strip()))
+    words = re.sub(r"^新任务[：:]\s*", "", text.strip())
+    return bool(re.search(r"不要操作|不要动手|别动手|(?:仅|只)(?:解释|说明|讲解|查看|回答|告诉我|说步骤)|"
+                          r"^(?:请|麻烦)?(?:先)?(?:问|教我|告诉我)?(?:怎么|如何|怎样|为什么)|"
+                          r"^(?:请|麻烦)?(?:先)?(?:不要|别|禁止)|[?？]$|吗[。！!]?$", words))
 
 
-_CLAIM = re.compile(r"已(?:经)?(?:为你|帮你)?(?:完成|成功|执行|创建|新建|添加|勾选|取消勾选|切换|修改|输入|填写|调整|旋转|移动|复制|打开|点击|选中|设置|处理|更新|建好|移入|开启|关闭)|"
-                    r"(?:任务|操作)?完成(?:了|[。！!]|$)|搞定|操作成功|\b(?:done|completed|successfully)\b", re.I)
+_COMMAND = re.compile(r"^(?:新任务[：:])?(?:请|麻烦)?(?:帮我|给我|替我)?(?:把|将|点击|单击|展开|选中|勾选|取消勾选|"
+                      r"创建|建立|新建|建一个|加个|添加|调整|打开|移动|复制|旋转|拖动|填写|输入|依次|分别|执行|操作)")
+_CLAIM = re.compile(r"已经|我已|已(?:为你|帮你)?(?:完成|成功|执行|创建|新建|添加|勾选|取消勾选|切换|修改|输入|填写|调整|旋转|移动|复制|打开|点击|选中|设置|处理|更新|建好|移入|开启|关闭)|"
+                    r"完成(?:了|[。！!]|$)|搞定|成功[。！!]?$|\b(?:done|completed|successfully)\b", re.I)
 
 
-def model_answer(answer, frame, steps):
-    """模型可以回答或澄清。任务进度只由本轮实际回执确定，不沿用上一轮成功。"""
-    if not frame or not frame.autonomous or not _CLAIM.search(answer):
+def model_answer(answer, frame, steps, question=""):
+    """自主写入结果由回执生成。保留清晰的必要提问或失败说明。"""
+    if not frame or not frame.autonomous:
         return answer
+    if not steps and advice_only(question) and not re.search(r"我已|已为你|已帮你", answer):
+        return answer
+    if re.match(r"^(?:无法|没有|未能|不支持|不能|尚未)", answer.strip()):
+        return answer
+    if not _CLAIM.search(answer):
+        if not steps and not _COMMAND.match(question.strip()):
+            return answer
+        if re.search(r"请(?:提供|说明|问|确认|选择|指定)|无法|不能|没有|未能|不支持|[？?]$", answer):
+            return answer
     try:
         counts = json.loads(frame.collaboration or "{}").get("本轮核验", {})
     except (TypeError, ValueError):

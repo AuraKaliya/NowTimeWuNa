@@ -194,7 +194,7 @@ def _apply(s, node, control, a, stop, *, api=None):
             raise d.DesktopError("协作网页滚动需开启视觉并指定网页内位置。")
         return browser_controls.dispatch(s, node, control, a, stop)
     if explorer_controls.explorer(s):
-        if a["type"] != "click":
+        if a["type"] not in ("click", "select"):
             raise d.DesktopError("资源管理器后台操作仅支持选中项目。")
         explorer_controls.select(s, node, control, stop)
         return True
@@ -343,6 +343,8 @@ def _scroll(s, h, provider, action, stop):
         new = getattr(provider, position)
         if not 0 <= new <= 100 or not (new < old if decreasing else new > old):
             return None
+        if hasattr(stop, "progress_verified"):
+            stop.progress_verified(index + 1, abs(steps))
         old = new
     return True
 

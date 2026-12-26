@@ -400,6 +400,8 @@ class TransformTests(TestCase):
     def test_parameters(self):
         """含糊、越界、复合和模型指定的变换不会进入执行。"""
         f = self.frame()
+        with self.assertRaisesRegex(DesktopError, "视角"):
+            self.router.resolve_local(f, "将面前这个立方体转个向")
         for words in ("旋转选中物体", "把选中物体绕Z轴旋转720度", "将选中物体缩放到0倍",
                       self.rotate + "然后保存", "把选中物体沿X轴移动0", "旋转视角"):
             with self.assertRaises(DesktopError):

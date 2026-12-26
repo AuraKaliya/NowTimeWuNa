@@ -308,6 +308,8 @@ class Session:
             return None
         self.latest_version = frame.version
         self.sampled = frame.created
+        if self.options.autonomous and frame.snapshot and self.owns(frame.snapshot):
+            self.collaboration.observe(frame.snapshot)
         if (self.review and self.options.autonomous and frame.snapshot and self.owns(frame.snapshot)
                 and frame.created > self.after):
             # 交还后仍能发现用户自行完成的结果。这里只更新进度，不调用任何执行入口。

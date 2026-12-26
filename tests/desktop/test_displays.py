@@ -126,7 +126,7 @@ class DisplayTests(unittest.TestCase):
         self.assertIn("后台自主操作", payload["messages"][0]["content"])
         self.assertNotIn("reference", str(payload))
         gate = native_tools.Gate(s)
-        gate.arm()
+        gate.arm("请打开显示行号")
         args = dict(type="click", id=2, ticket=gate.observe()["ticket"])
         self.assertEqual(gate.propose(args).snapshot, snap)
         with self.assertRaises(d.DesktopError):

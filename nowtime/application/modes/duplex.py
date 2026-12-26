@@ -144,7 +144,7 @@ class DeepRoom:
                 self.channel = service("tool_calls").FlashSession(
                     session.options.provider, text_reply=True, local_server=self.vision
                 )
-        elif session.options.early:
+        elif session.options.early or session.options.autonomous:
             self.channel = service("tool_calls").FlashSession()
         self.floor = Floor(self)
         self.io = DeepAudio(
@@ -430,6 +430,7 @@ class DeepRoom:
             or self.dispatched != self.onsets
             or self.resumed
             or self.settle.isActive()
+            or self.s.options.autonomous
             or not self.s.options.early
             or (self.text_reply and self.s.options.operate)
             or self.attempted
@@ -484,6 +485,7 @@ class DeepRoom:
         job = self.preview
         if (
             job
+            and not self.s.options.autonomous
             and job.matches(text, self.s, self.c.action_fence)
             and not any(kind in ("error", "proposal") and job.speculative for kind, _ in job.pending)
             and realtime.command(text) == "direct"

@@ -280,7 +280,7 @@ class GroupAuthorization(unittest.TestCase):
         )
         self.addCleanup(session.close)
         gate = native_tools.Gate(session)
-        gate.arm()
+        gate.arm("请点击第二个窗口的选项")
         args = dict(CLICK, ticket=gate.observe()["ticket"])
         swapped = workspace.combine(src, [replace(a, hwnd=47, pid=551), b], monotonic())
         self.assertEqual(group.text, swapped.text)

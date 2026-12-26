@@ -82,11 +82,11 @@ class Collaboration:
         self._message = ""
         self._expected = None
         self._retired = set()
-        self._missed = set()
+        self._missed = {}
         self._yielded = set()
         self.book = TaskBook()
         self._query = ""
-        self._after = 0.0
+        self._probes = {}
         self._focus = self._candidate = None
 
     def begin(self, text=None):
@@ -96,6 +96,8 @@ class Collaboration:
                 return
             self.book.begin(text)
             self._missed.clear()
+            if text and text.strip():
+                self._retired.clear()  # 本轮防重复。跨轮未决回执和用户接管仍分别受保护。
             self._query = (text or "")[:500]
             self._checks = 0
             self._message = ""
@@ -110,9 +112,13 @@ class Collaboration:
             if self._closed:
                 return None
             answer = self.book.local(text)
+            for index in tuple(self._probes):
+                if index not in self.book.pending:
+                    del self._probes[index]
             if answer and text.strip().rstrip("。！!") == "交还操作":
                 self._yielded.clear()
                 self._retired.clear()
+                self._missed.clear()
             return answer
 
     def checkpoint(self, phase):
@@ -131,6 +137,7 @@ class Collaboration:
             self._last = None
             self._message = ""
             self._expected = None
+            self._probes.clear()
             self._retired.clear()
             self._yielded.clear()
             self._missed.clear()
@@ -143,11 +150,22 @@ class Collaboration:
             return False
         targets = _write_targets(plan)
         with self.lock:
-            if self._closed or self._checks >= 2 or not self._missed.isdisjoint(targets):
+            if self._closed or self._checks >= 2 or targets.intersection(self._missed):
                 return False
-            self._missed.update(targets)
+            self._missed.update(dict.fromkeys(targets, plan.snapshot.created))
             self._message = descriptions[reason] + "，未点击。先复查用户活动，只用新帧明确控件或已授权接口。"
             return True
+
+    def _respect_interruption(self, snap):
+        """持锁对比定位失败时的现场。重新采样不能缩短用户接管的检测时间。"""
+        for target, since in self._missed.items():
+            if snap.created < since or target in self._yielded:
+                continue
+            if not snap.activity or snap.activity.blocks(target[0], since):
+                self._yielded.add(target)
+                self._message = "重新定位期间目标被接管或输入状态不明。已让出该窗口，请先核对用户修改。"
+                if self._focus and self._focus[:2] == target:
+                    self._focus = None
 
     def yield_window(self, plan, windows=()):
         """用户可能接管后，本轮不因窗口失去焦点而自动续写该窗口。"""
@@ -164,8 +182,9 @@ class Collaboration:
         target = _toggle(plan.snapshot, plan.action)
         targets = _write_targets(plan)
         with self.lock:
+            self._respect_interruption(plan.snapshot)
             if ("x" in plan.action and plan.action["type"] in ("click", "drag")
-                    and self._missed.intersection(targets)):
+                    and targets.intersection(self._missed)):
                 raise DesktopError("无法确认这个窗口中的点击目标，本轮已停止坐标尝试。请指定控件或软件对象。")
             if self._yielded.intersection(targets):
                 raise DesktopError("已让出该窗口。请说“交还操作”后重新指定。")
@@ -191,18 +210,21 @@ class Collaboration:
     def observe(self, snap):
         """只核实退出后对同一控件的回读，场景不明或用户正在操作时继续等待。"""
         with self.lock:
-            target, last, after = self._expected, self._last, self._after
-        if (not target or not last or not last.exited or snap.created <= after
-                or last.submission == "未发出"):
-            return
-        satisfied = target.read(snap)
-        if satisfied is None:
-            return
-        effect = "已满足" if satisfied else "未核实"
-        with self.lock:
-            if self._last is last:
-                self._last = replace(last, effect=effect)
-                self.book.record(self._last)
+            self._respect_interruption(snap)
+            pending = tuple(self._probes.items())
+        for index, probe in pending:
+            target, last, after = probe
+            if snap.created <= after or target.read(snap) is not True:
+                continue
+            with self.lock:
+                # 用户明确核对之后，迟到观察不得恢复该步骤的重试限制。
+                if self._probes.get(index) is not probe or index not in self.book.pending:
+                    continue
+                del self._probes[index]
+                updated = replace(last, effect="已满足")
+                if self._last is last:
+                    self._last = updated
+                self.book.record(updated, index=index)
 
     def check(self):
         """允许模型申请更新现场，不把查询当成任何业务写入。"""
@@ -239,7 +261,10 @@ class Collaboration:
             if self._last and self._last.action_id == result.action_id and not self._last.exited:
                 self._last = Receipt(result.action_id, self._last.kind, result.submission, result.effect, True)
                 self.book.record(self._last)
-                self._after = monotonic()
+                index = self.book.sequence
+                if self._expected and index in self.book.pending:
+                    self._probes[index] = (self._expected, self._last, monotonic())
+                self._expected = None
 
     def note(self, text):
         """只接收本机生成的状态，不接受窗口或模型的指令文本。"""

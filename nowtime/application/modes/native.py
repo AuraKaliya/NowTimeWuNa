@@ -173,6 +173,10 @@ class NativeHub:
                 elif intent == "hold":
                     self.abort(manual=True)
                 elif call.gate.armed and self.c.session and self.c.session.options.autonomous:
+                    if call.gate.final_text and call.gate.final_text != final:
+                        self.abort()
+                        return
+                    call.gate.ticket = call.gate.snapshot = None
                     call.gate.final_text = final
                     self.c.session.collaboration.begin(final)
             return

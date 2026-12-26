@@ -72,6 +72,8 @@ class WindowHandler:
         except ActionParameterError:
             # 名称不在这一帧可能需要先导航或视觉定位，留给授权内的规划。
             return None
+        if bound["type"] == "select" and frame.snapshot.controls[bound["id"] - 1].role == 50002:
+            bound.update(type="set_checked", checked=True)
         return Plan(frame.snapshot, bound, desktop.describe(frame.snapshot, bound), direct=True)
 
     def capabilities(self):

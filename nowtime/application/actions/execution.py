@@ -51,6 +51,7 @@ class ExecutionContext:
         self._lock = Lock()
         self.submission = "未发出"
         self._children = []
+        self._partial = ""
 
     def commit(self):
         """在资源线程最终校验后占用一次许可，取消不能撤销已提交事实。"""
@@ -93,12 +94,19 @@ class ExecutionContext:
                 # 原调用方已经报告失败，回收不改变原判定。
                 pass
 
+    def progress_verified(self, count, total):
+        """保存实际回读的增量数，发送次数和移动轨迹均不能用作证据。"""
+        if self.submission != "未发出" and 0 < count <= total:
+            self._partial = f"已核实 {count}/{total} 个增量。" if count < total else ""
+
     def accepted(self, message="", *, verified=False):
         """区分接口已受理与对象实际生效。"""
         if self.submission == "未发出" and not verified:
             raise DesktopError("没有取得动作提交依据。")
         if self.submission != "未发出":
             self.submission = "已受理"
+        if self._partial and not verified:
+            return ActionResult(self.action_id, self.submission, "部分生效", self._partial + "其余效果未确认，已暂停。")
         return ActionResult(self.action_id, self.submission, "已满足" if verified else "未核实", message)
 
     def failed(self, error):
@@ -107,7 +115,8 @@ class ExecutionContext:
         if self.submission != "未发出":
             detail += " 本步已尝试提交，未重复操作。"
         recovery = error.reason if self.submission == "未发出" and isinstance(error, Reobserve) else ""
-        return ActionResult(self.action_id, self.submission, "未核实", error=detail, recovery=recovery)
+        effect = "部分生效" if self._partial else "未核实"
+        return ActionResult(self.action_id, self.submission, effect, error=self._partial + detail, recovery=recovery)
 
 
 class ActionDispatcher:

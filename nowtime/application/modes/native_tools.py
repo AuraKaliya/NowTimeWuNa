@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import secrets
 from time import monotonic
 
 from nowtime.core import observation as desktop
 from nowtime.application.conversation import turns
+from nowtime.application.ports.actions import ActionRequest
 from nowtime.application.ports.registry import resolve
 
 from nowtime.core.operations import CONTROLS, DIRECTED_KEYS, NAVIGATION, REVIEWED, TEXT_KEYS
@@ -85,6 +87,9 @@ class Gate:
     def retire(self):
         self.armed = False
         self.final_text = ""
+        self.bound = None
+        self.observed_text = ""
+        self.bound_text = ""
         self.ticket = None
         self.snapshot = None
         self.steps = 0
@@ -113,16 +118,31 @@ class Gate:
         if not self.session.owns(snap):
             raise desktop.DesktopError("窗口发生变化，已停止操作。")
         self.ticket = self.snapshot = None
+        self.observed_text = self.final_text
         result = {"ticket": secrets.token_hex(5), "frame": frame.version, "window": json.loads(snap.text)}
         if self.session.options.autonomous:
             result["协作状态"] = self.session.collaboration.summary(snap)
             if self.final_text and not self.steps:
                 from nowtime.application.routines import reuse
+                from nowtime.application.actions.worklist import Worklist
 
-                direct = (reuse(snap, self.final_text, self.session.routines)
-                          or resolve("actions").objects.parse_final(snap, self.final_text))
-                if direct:
-                    result["原话绑定操作"] = direct.action["type"]
+                if self.bound:
+                    # 重新观察只更新票据。保留原动作、原始时间和原对象，防止跨选区重绑。
+                    if self.bound_text != self.final_text:
+                        raise desktop.DesktopError("操作要求已更新，请重新指定。")
+                    resolve("actions").bind(ActionRequest(self.bound, True), snap)
+                else:
+                    words = self.final_text.strip()
+                    if words.startswith(("新任务：", "新任务:")):
+                        words = words[4:].strip()
+                    direct = (reuse(snap, words, self.session.routines)
+                              or resolve("actions").resolve_local(replace(frame, autonomous=True), words))
+                    if isinstance(direct, Worklist):
+                        raise desktop.DesktopError("组合任务需在普通实时协作中核对依赖。请单独指定当前一步。")
+                    if direct:
+                        self.bound, self.bound_text = direct, self.final_text
+                if self.bound:
+                    result["原话绑定操作"] = self.bound.action["type"]
         self.ticket, self.snapshot = result["ticket"], snap
         return result
 
@@ -137,15 +157,12 @@ class Gate:
 
         if advice_only(self.final_text):
             raise desktop.DesktopError("本轮仅作说明，未执行操作。")
-        # 明确的专业操作不能被替换为画布点击，参数不能来自工具调用。
-        prop = None
-        if self.final_text and self.session.options.autonomous:
-            from nowtime.application.routines import reuse
-
-            prop = (reuse(snap, self.final_text, self.session.routines)
-                    or resolve("actions").objects.parse_final(snap, self.final_text))
+        if self.session.options.autonomous and (not self.final_text.strip() or self.final_text != self.observed_text):
+            raise desktop.DesktopError("请等待指令定稿后重新观察，本步未发出。")
+        prop = self.bound
         if prop:
-            if self.steps or action != {"type": prop.action["type"]}:
+            if self.steps or (action != {"type": prop.action["type"]} and
+                              (prop.object_action or action != prop.action)):
                 raise desktop.DesktopError("本步与已确认的用户指令不一致或已经执行。")
         else:
             prop = turns.proposal(snap, action, autonomous=self.session.options.autonomous)

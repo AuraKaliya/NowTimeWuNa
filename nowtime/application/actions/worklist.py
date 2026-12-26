@@ -300,6 +300,7 @@ def advance(owner, frame, now):
         return
     if task.version >= frame.version:
         return
+    session.collaboration.observe(frame.snapshot)
     item = task.choose(replace(frame, autonomous=True))
     status = task.status()
     session.collaboration.note(status)

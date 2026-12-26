@@ -9,11 +9,12 @@ CYLINDER = "app_blender_cylinder"
 CUBE = "app_blender_cube"
 SPHERE = "app_blender_sphere"
 SELECTION = "app_blender_selection"
+NOT_CONNECTED = "当前未取得 Blender 插件连接。请在视口按 N 检查 NowTime 侧栏，单独共享该主窗口并关闭弹窗跟随。"
 NAMES = {CYLINDER: "圆柱体", CUBE: "立方体", SPHERE: "球体"}
 _SHAPES = {CYLINDER: "cylinder", CUBE: "cube", SPHERE: "sphere"}
 _BEGIN = r"(?:请|麻烦)?(?:帮我|给我|为我)?(?:在Blender(?:里|中)?)?"
 _DEFAULT = r"(?:默认|常规|标准)(?:的)?"
-_CREATE = rf"(?:(?:按|使用|用|采用){_DEFAULT}(?:参数|设置|尺寸))?(?:新建|创建|添加|建|做|生成)(?:一个|个|1个)?"
+_CREATE = rf"(?:(?:按|使用|用|采用){_DEFAULT}(?:参数|设置|尺寸))?(?:新建|创建|添加|建立|建|做|生成|加|画)(?:一个|个|1个)?"
 _ADD = re.compile(_CREATE + rf"(?:{_DEFAULT})?(圆柱体?|立方体|正方体|球体?|UV球)(.*)", re.I)
 _DEFAULT_TAIL = re.compile(rf"[,，、]?(?:按|使用|用|采用)?{_DEFAULT}(?:参数|设置|尺寸)")
 _OTHER = re.compile(_CREATE + r".*(?:圆柱|立方|正方体|球|圆锥|圆环|平面|网格|几何体|模型)", re.I)
@@ -79,7 +80,9 @@ def parse(text, capability):
     key = CYLINDER if name.startswith("圆柱") else CUBE if name in ("立方体", "正方体") else SPHERE
     if capability and capability.paused and SELECTION not in capability.commands:
         raise DesktopError("Blender 的新增基础物体权限已开启。请先结束编辑或局部视图等操作，本次没有新增物体。")
-    if not capability or key not in capability.commands:
+    if not capability:
+        raise DesktopError(NOT_CONNECTED)
+    if key not in capability.commands:
         raise DesktopError("请在 Blender 5.x 的 3D 视口按 N，进入 NowTime，选择“共享并允许新增基础物体”。"
                            "请保持物体模式，退出局部视图和正在进行的操作，再共享该主窗口。")
     values = {CYLINDER: dict(radius=1, height=2, segments=32), CUBE: dict(size=2), SPHERE: dict(radius=1)}[key]

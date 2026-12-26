@@ -8,12 +8,11 @@ import win32gui as gui
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import input_focus
 from nowtime.core.observation import Reobserve
+from nowtime.core.operations import CLICKABLE, SELECTION
 
 
 BUTTON = 50000
 TOGGLE = 50002
-SELECTION = {50007, 50013, 50019, 50024, 50029}
-CLICKABLE = SELECTION | {BUTTON, TOGGLE, 50005, 50011, 50031}
 
 
 HIGH_IMPACT = re.compile(

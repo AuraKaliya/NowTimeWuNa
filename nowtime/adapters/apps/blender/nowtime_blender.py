@@ -345,7 +345,8 @@ def transform_target(before, change):
 def transformed(before, after, change):
     """同一物体的所有变换分量必须吻合，包括本次不应改变的轴。"""
     validate_pose(after)
-    return before["uid"] == after["uid"] and _equivalent(transform_target(before, change), _vectors(after))
+    return (before["uid"] == after["uid"] and (not change["cube"] or after["cube"])
+            and _equivalent(transform_target(before, change), _vectors(after)))
 
 
 class Viewport:
@@ -519,6 +520,8 @@ class Viewport:
             return
         if (not self.writable or not overlay.show_overlays or type(wanted) is not bool
                 or set(request) != {"id", "identity", "revision", "until", "stats"}):
+            return
+        if not _background(self.hwnd) or perf_counter() >= deadline:
             return
         overlay.show_stats = wanted
         self.area.tag_redraw()

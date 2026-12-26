@@ -58,7 +58,7 @@ def bind_target(snapshot, action):
 
 
 _VERBS = {"展开": "expand", "折叠": "collapse", "追加选择": "add_selection", "取消选择": "remove_selection",
-          "悬停在": "hover", "选中": "select", "勾选": "set_checked", "取消勾选": "set_checked",
+          "悬停在": "hover", "选中": "select", "勾选": "set_checked", "取消勾选": "set_checked", "取消选中": "set_checked",
           "点击": "click", "单击": "click"}
 _TEXT = {"全选": "ctrl+a", "移到开头": "home", "移到末尾": "end"}
 

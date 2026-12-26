@@ -16,7 +16,7 @@ class ExplorerHandler(WindowHandler):
 
     def capabilities(self):
         """声明资源管理器的后台动作。"""
-        return FILES + ("click",)
+        return FILES + ("click", "select")
 
     def match(self, request, snapshot):
         """拒绝把文件目标转交前台鼠标或普通控件。"""
@@ -30,7 +30,7 @@ class ExplorerHandler(WindowHandler):
 
     def bind(self, request, snapshot):
         """跨帧重新定位相同文件来源与目标。"""
-        if request.plan.action["type"] == "click":
+        if request.plan.action["type"] in ("click", "select"):
             return super().bind(request, snapshot)
         old = request.plan.snapshot
         if request.autonomous and snapshot.activity:
@@ -45,7 +45,7 @@ class ExplorerHandler(WindowHandler):
 
     def execute(self, request, context):
         """文档打开只判断受理，目录导航和移动须回读对象。"""
-        if request.plan.action["type"] == "click":
+        if request.plan.action["type"] in ("click", "select"):
             return super().execute(request, context)
         from nowtime.adapters.apps.explorer import files
 

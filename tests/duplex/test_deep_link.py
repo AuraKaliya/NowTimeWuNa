@@ -27,6 +27,17 @@ class Decisions(TestCase):
     def match(self):
         return self.job.matches(self.job.words, self.session, self.event)
 
+    def test_autonomous_previews_are_not_committed(self):
+        """预判命中也不能绕过定稿后的本机授权和完整动作重建。"""
+        from nowtime.application.modes.duplex import DeepRoom
+
+        room = Mock(preview=self.job, reserved=None)
+        room.s.options.autonomous = True
+        room.c.direct.side_effect = lambda text: self.assertIsNone(room.reserved)
+        DeepRoom.commit(room, self.job.words)
+        room.discard_preview.assert_called_once()
+        room.c.direct.assert_called_once_with(self.job.words)
+
     def test_words_and_context(self):
         self.assertTrue(self.match())
         self.assertFalse(self.job.matches("显示行号吗", self.session, self.event))

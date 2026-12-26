@@ -124,7 +124,7 @@ class DeepCancellation(TestCase):
             self.enterContext(patch(target))
         self.c = owner()
         self.options = SimpleNamespace(
-            operate=True, adaptive=True, early=False, fast=False, deep="stella", text_reply=False
+            operate=True, autonomous=False, adaptive=True, early=False, fast=False, deep="stella", text_reply=False
         )
         self.room = self.c.deep = DeepRoom(self.c, Mock(options=self.options))
         self.addCleanup(self.room.close)

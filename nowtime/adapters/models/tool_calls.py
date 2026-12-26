@@ -68,7 +68,7 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
     else:
         # Reuse the shared timeline, including the optional previous thumbnail for comparisons.
         messages = awareness.messages(
-            frame, history, question, dialogue, steps, "chat", provider.vision
+            frame, history, question, dialogue, steps, "act" if operate else "chat", provider.vision
         )
         if text_reply:
             messages[0]["content"] = (
@@ -510,6 +510,6 @@ def run(
         if kind == "proposal" and advice_only(question):
             raise ProviderError("本轮仅作说明，未执行操作。")
         if kind == "finish":
-            result = model_answer(result, frame, steps)
+            result = model_answer(result, frame, steps, question)
             post("chunk", result)
     deliver(kind, result)

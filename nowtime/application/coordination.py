@@ -222,7 +222,11 @@ def on_message(self, token, kind, value):
             self.panel.add("点击目标不明确，正在重新检查用户操作和可用控件。", "hint")
             self.on_message(token, "check_activity", None)
             return
-        if result.error:
+        if result.effect == "部分生效" and not result.error:
+            # 目标未完全达成时不自动发起下一次滚动。
+            kind, value = "error", result.message
+            self.restore_windows()
+        elif result.error:
             kind, value = "error", result.error
             self.restore_windows()
         elif result.message:

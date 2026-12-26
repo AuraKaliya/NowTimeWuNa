@@ -18,7 +18,7 @@ _VALUE = r"([+-]?[0-9]{1,6}(?:\.[0-9]{1,6})?)"
 _ROTATE = re.compile(r"(?:绕|沿)(?:世界|全局)?([XYZ])轴?(?:旋转|转动|转)" + _VALUE + r"(?:度|°)", re.I)
 _MOVE = re.compile(r"沿(?:世界|全局)?([XYZ])轴?(?:平移|移动)" + _VALUE + r"(毫米|厘米|米|mm|cm|m)?", re.I)
 _SCALE = re.compile(r"(?:缩放|放大)到(?:原来|当前)?的?" + _VALUE + r"倍")
-_CHANGE = re.compile(r"旋转|转向|转个向|转一?下|转动|转(?=[+-]?[0-9])|移动|挪动|平移|放大|缩小|缩放|改尺寸|改大小|改成|删除|复制|移除|上色|改材质")
+_CHANGE = re.compile(r"旋转|转向|转个向|转个方向|转一转|换个朝向|换个方向|转一?下|转动|转(?=[+-]?[0-9])|移动|挪动|平移|放大|缩小|缩放|改尺寸|改大小|改成|删除|复制|移除|上色|改材质")
 _HINT = "请单独说明选中物体的变换，例如“把选中的物体绕 Z 轴旋转 45 度”“将选中物体沿 X 轴移动 2”或“把选中物体缩放到原来的 2 倍”。"
 
 
@@ -56,7 +56,7 @@ def parse(text, capability):
         return None
     if "视角" in words or "视图" in words or "视口" in words:
         raise DesktopError("暂不支持后台旋转视角。没有修改场景物体。")
-    if not re.search(_SHAPE, words):
+    if not re.search(_SHAPE + r"|圆柱|球体|圆锥|几何体", words):
         return None
     target = re.match(_TARGET, words)
     if "转个向" in words or "转向" in words or ("转" in words and not re.search(r"[XYZ]", words, re.I)):
@@ -78,7 +78,9 @@ def parse(text, capability):
         raise DesktopError(_HINT)
     if capability and capability.paused and SELECTION in capability.commands:
         raise DesktopError("原物体已改变或暂不可编辑，请核对选区、物体模式、锁定和正在进行的操作。未变换物体。")
-    if not capability or key not in capability.commands:
+    if not capability:
+        raise DesktopError(modeling.NOT_CONNECTED)
+    if key not in capability.commands:
         raise DesktopError("修改已有物体需要单独的变换权限。请使用 Blender 插件 0.4.0 或更新版本，"
                            "只选中一个网格，在 NowTime 侧栏选择“共享并允许变换选中物体”，再单独共享该主窗口。")
     action = dict(type=key, axis=axis, value=value, cube=target[1] in ("立方体", "正方体"))

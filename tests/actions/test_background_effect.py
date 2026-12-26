@@ -143,6 +143,17 @@ class BackgroundEvidence(TestCase):
         self.assertEqual(self.provider.Scroll.call_count, 4)
         self.scan.assert_not_called()
 
+    def test_partial_scroll(self):
+        """第一格到达底部，只能确认一格且不得补发后两格。"""
+        self.provider.CurrentVerticallyScrollable = True
+        self.provider.CurrentVerticalScrollPercent = 99
+        self.provider.Scroll.side_effect = lambda *_: setattr(self.provider, "CurrentVerticalScrollPercent", 100)
+        confirmed = self.run_action(dict(type="scroll", id=1, steps=-3), role=50008)
+        receipt = self.context.accepted(verified=confirmed is True)
+        self.provider.Scroll.assert_called_once()
+        self.assertEqual(receipt.effect, "部分生效")
+        self.assertIn("1/3", receipt.message)
+
     def test_no_retry_after_noop_scroll(self):
         """不支持、无效果、接管都不能向其余窗口补发滚轮。"""
         self.provider.CurrentVerticallyScrollable = False
