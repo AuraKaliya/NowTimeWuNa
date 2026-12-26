@@ -18,6 +18,8 @@ description: 在 NowTime 中开发跨窗口自主操作，定位独立 Chrome �
 
 ## 回归次序
 
+选中物体的只读、变换、新增权限分别测试。旋转应比较世界轴和旋转基向量，同时复核活动对象、选区、位置、比例及用户接管。协作网页同时测原页面身份、文字选区、滚动容器真实偏移、滑块释放后回读、取消后释放以及个人浏览器拒绝。独立输入验证仍须把实际应用响应、用户输入和虚拟指针显示分开记录。
+
 增改 Blender 建模时先跑 `tests.apps.test_modeling`。用户定稿原话、插件本机许可与当前物体模式分别复核，禁止从模型参数推定授权。用等顶点数但几何改变、用户切入编辑模式、错误回执和取消覆盖失败路径。合成网格不能证明 Blender 的选择、撤销和用户输入未受干扰。文件复制另测同长度且时间戳可能相同的内容变化。
 
 文件任务先跑 `tests/apps/test_file_tasks.py`，桌面空闲时串行运行 `tests/apps/flows/virtual_mouse_flow.py` 与 `tests/apps/flows/explorer_pair_flow.py`。资源管理器可复用隐藏的预加载宿主，按专用随机目录、进程和单标签核对，避免接管已有工作窗口。浏览器联动运行 `CheckRealApps.cmd --ci`。Chrome 使用默认文字双工（`--mode text`），禁止打开音频输出。Edge 使用普通实时协作。原有带朗读的双工另用 `--mode deep`。仅打开测试页、专用资源管理器、参照窗和多窗口验证程序，串行使用真实 UIA 和预录语音。缺少样本时参阅 [验收记录](../../../ACCEPTANCE.md)。设置入口另跑 `python -B -X utf8 -m tests.apps.flows.real_picker --browser chrome` 和 `--browser edge`，仅展示自带本地欢迎页。
