@@ -136,19 +136,20 @@ class ToolGrid(TestCase):
         self.assertEqual(tool_grid.tiles(Image.effect_noise((340, 270), 100).convert("RGB")), [])
 
     def test_frame_local_number_and_highlight(self):
-        """成排图标中只能选择通过轮廓检查的当帧编号，底板应由原图独立作证。"""
+        """成排图标仅提供当帧编号，轮廓提示不删陌生图标，底板由原图独立作证。"""
         image = Image.new("RGB", (400, 300), "#363636")
         draw = ImageDraw.Draw(image)
         for i, style in enumerate((0,1,2,0,1,3)):
             _icon(draw, 22, 30+36*i, 17, "white", style)
-        choices, sheet = visual_regions.icon_choices(image, "crop")
-        self.assertTrue(sheet)
-        targets = [(n+1, b) for n,b in enumerate(choices) if b]
+        page, = visual_regions.icon_pages(image, "crop")
+        choices = page.choices
+        self.assertEqual(len(choices), 6)
+        targets = [(n+1, b) for n,b in enumerate(choices) if visual_regions.compatible_icon(image, b, "crop")]
         self.assertEqual(len(targets), 1)
         n, box = targets[0]
         self.assertEqual(visual_regions.icon_at(choices, n), box)
         self.assertFalse(visual_regions.highlighted(image, box))
-        for bad in (True, 0, -1, len(choices)+1, "1", choices.index(None)+1):
+        for bad in (True, 0, -1, len(choices)+1, "1"):
             with self.assertRaises(ValueError):
                 visual_regions.icon_at(choices, bad)
         draw.rectangle((9,89,35,115), fill="#537597")
@@ -174,6 +175,49 @@ class ToolGrid(TestCase):
             with self.assertRaises(ValueError):
                 tool_grid.sheet(image, bad)
 
+    def test_activation_preserves_target_and_neighbors(self):
+        """高亮真实迁移可以通过。方向相反、整块覆盖、同时换图、邻项变化与焦点框均拒绝。"""
+        def scene(*selected):
+            """高亮和图标分别绘制，允许同一工具栏先前存在另一个选中工具。"""
+            frame = Image.new("RGB", (400, 300), "#363636")
+            draw = ImageDraw.Draw(frame)
+            for i, style in enumerate((0,1,2,0,1,3)):
+                y = 30+36*i
+                if i in selected:
+                    draw.rectangle((9,y-13,35,y+13), fill="#537597")
+                _icon(draw, 22, y, 17, "white", style)
+            return frame
+
+        target = visual_regions.Target("tool", "goal", (14,94,31,111))
+        highlighted = scene(2)
+        self.assertTrue(target.changed(scene(), highlighted))
+        self.assertTrue(target.changed(scene(1), highlighted))
+        self.assertFalse(target.changed(highlighted, scene()))
+        self.assertFalse(target.changed(scene(), scene(1,2)))
+        self.assertFalse(target.changed(scene(1,3), highlighted))
+        for box in (target.box, (9,89,36,116), (14,130,31,147)):
+            covered = highlighted.copy()
+            covered.paste("blue", box)
+            self.assertFalse(target.changed(scene(), covered))
+        for width in (1,2,3):
+            framed = scene()
+            ImageDraw.Draw(framed).rectangle((9,89,35,115), outline="#537597", width=width)
+            self.assertFalse(visual_regions.highlighted(framed, target.box))
+            self.assertFalse(target.changed(scene(), framed))
+
+    def test_highlight_moves_within_tightly_packed_buttons(self):
+        """上一按钮的选中描边不是重复的第二个被修改对象。"""
+        def buttons(y):
+            """密集工具栏使用仅两像素间隔的圆角选中底板。"""
+            frame = Image.new("RGB", (420,360), "#393939")
+            draw = ImageDraw.Draw(frame)
+            draw.rounded_rectangle((2,y-12,25,y+11),radius=3,fill="#1b6db5",outline="#53a8ed")
+            for i in range(6):
+                _icon(draw,14,42+26*i,16,"white",2)
+            return frame
+        target = visual_regions.Target("tool", "goal", (6,112,22,128))
+        self.assertTrue(target.changed(buttons(94), buttons(120)))
+
     def test_sheet_respects_supplied_order(self):
         """模型获得的图标次序要和编号查询一致，不能按原图位置再次排序。"""
         image = Image.new("RGB", (110, 52), "white")
@@ -186,3 +230,61 @@ class ToolGrid(TestCase):
             right = detail.getpixel((detail.width*3//4, detail.height*2//3))
             self.assertGreater(left[2]-left[0], 200)
             self.assertGreater(right[0]-right[2], 200)
+
+    def test_page_coverage_and_subview(self):
+        """首页容量不能遮掉其它栏，重新审视子区时编号只对应子区内的原图位置。"""
+        image = Image.new("RGB", (940, 650), "#262626")
+        draw = ImageDraw.Draw(image)
+        expected = set()
+        for start in (50, 636):
+            for i in range(5):
+                for j in range(12):
+                    x, y = start+42*i, 56+43*j
+                    expected.add((x, y))
+                    _icon(draw, x, y, 22, "white", (i+j) % 3)
+        pages = visual_regions.icon_pages(image, "unknown")
+        self.assertEqual(len(pages), 2)
+        actual = []
+        for n, page in enumerate(pages, 1):
+            self.assertEqual((page.number, page.total), (n, len(pages)))
+            self.assertLessEqual(len(page.choices), 80)
+            self.assertEqual(len(page.choices), 60)
+            self.assertTrue(page.sheet(image))
+            self.assertLess(page.region[2]-page.region[0], 220)
+            actual.extend(map(visual_regions.center, page.choices))
+        self.assertEqual(len(actual), len(set(actual)))
+        self.assertEqual(set(actual), expected)
+        view = (600, 25, 900, 600)
+        groups = visual_regions.icon_pages(image, "crop", view=view, page_size=20)
+        self.assertGreater(len(groups), 1)
+        # 既有形状只改变顺序，陌生形状仍会完整展示。
+        self.assertEqual({visual_regions.center(b) for p in groups for b in p.choices},
+                         {(x, y) for x, y in expected if x > 600})
+        for size in (0, 81, True, 3.3):
+            with self.assertRaises(ValueError):
+                visual_regions.icon_pages(image, "tool", page_size=size)
+        with self.assertRaises(ValueError):
+            visual_regions.icon_pages(image, "tool", view=(-1, 0, 40, 60))
+
+    def test_overflow_cannot_claim_a_complete_page(self):
+        """超过采集安全上限时仍能主动换一个有界视野，不能只交付序列前段。"""
+        image = Image.new("RGB", (760, 760), "#262626")
+        draw = ImageDraw.Draw(image)
+        for x in range(20, 750, 22):
+            for y in range(20, 750, 22):
+                _icon(draw, x, y, 12, "white", 0)
+        with self.assertRaisesRegex(ValueError, "观察区域"):
+            visual_regions.icon_pages(image, "tool")
+        self.assertTrue(visual_regions.icon_pages(image, "tool", view=(500, 500, 750, 750)))
+
+    def test_unsafe_icon_is_independent_of_requested_subject(self):
+        """关闭叉号、低对比和空白不能通过，未知工具没有匹配的轮廓也能作为待复核候选。"""
+        image = Image.new("RGB", (240, 160), "#202020")
+        draw = ImageDraw.Draw(image)
+        for x, ink in ((30, "white"), (72, "#3e3e3e")):
+            draw.line((x-8, 34, x+8, 50), ink, 2)
+            draw.line((x-8, 50, x+8, 34), ink, 2)
+            self.assertTrue(visual_regions.unsafe_icon(image, (x-9, 34, x+10, 52)))
+        self.assertTrue(visual_regions.unsafe_icon(image, (162, 34, 182, 52)))
+        _icon(draw, 132, 42, 18, "white", 1)
+        self.assertFalse(visual_regions.unsafe_icon(image, (123, 33, 141, 51)))

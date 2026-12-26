@@ -9,6 +9,7 @@ from unittest.mock import Mock, call, patch
 
 from PIL import Image
 
+from nowtime.adapters.vision.visual_regions import Target
 from nowtime.adapters.windows import visual_input as vi
 from nowtime.application.actions.daily import Grant
 from nowtime.application.actions.execution import ExecutionContext
@@ -79,7 +80,7 @@ class VisualInputTests(TestCase):
     def icon(self, purpose):
         """在负坐标客户区模拟工具箱、跨栏的列表边界与图层树。只对视觉提名的位置复核。"""
         self.enterContext(patch.object(vi.d, "_UI", SimpleNamespace(
-            tagPOINT=lambda x, y: (x, y), UIA_ToggleToggleStatePropertyId=23)))
+            tagPOINT=lambda x, y: (x, y), UIA_ToggleToggleStatePropertyId=23, UIA_SelectionItemIsSelectedPropertyId=24)))
         if purpose == "tool":
             self.grant.visual_goal = Goal("tool", "裁切", "selected")
             pane = Control(50032, "面板", "工具箱", (-80, 50, -31, 150), (1,), True, False)
@@ -140,6 +141,114 @@ class VisualInputTests(TestCase):
         self.assertEqual(self.api.ElementFromPoint.call_args_list, [call((-67, 64))]*2)
         self.assertEqual(self.sent.call_args.args[-1], vi.background._packed(13, 14))
         self.assertEqual(self.sent.call_count, 2)
+
+    def named_row(self, purpose):
+        """将独立视觉提名的文字或方框置于同名列表项或开关上。"""
+        box = self.icon("tool")
+        item = purpose == "item"
+        self.grant.visual_goal = Goal(purpose, "夜雾", "selected" if item else "checked")
+        pane, button, *_ = self.scan.return_value
+        node = replace(button, role=50007 if item else 50002, name="夜雾",
+                       checked=None if item else False, selected=False if item else None)
+        self.scan.return_value = (pane, node)
+        current = self.api.ElementFromPoint.return_value
+        current.GetCurrentPattern = Mock(side_effect=AssertionError("禁止用语义动作替代纯视觉点击"))
+        current.CurrentName, current.CurrentControlType = node.name, node.role
+        current.GetCurrentPropertyValueEx.return_value = False if item else 0
+        return box
+
+    def test_already_satisfied_checks_live_state_without_dispatch(self):
+        """已满足只读取同帧完整控件。允许纯像素，无须查投递路由或获得输入提交权。"""
+        for role, result, state in (("item", "selected", True), ("toggle", "checked", True),
+                                    ("toggle", "unchecked", False)):
+            target = Target(role, "goal", self.named_row(role))
+            self.grant.visual_goal = Goal(role, "夜雾", result)
+            pane, node = self.scan.return_value
+            expected = replace(node, selected=state) if role == "item" else replace(node, checked=state)
+            for nodes in ((), (pane,), (pane, expected)):
+                self.scan.reset_mock()
+                self.scan.return_value = nodes
+                self.assertIs(vi.read(self.snap, self.grant, target), self.original)
+                self.assertEqual(self.scan.call_count, 2)
+                self.assertTrue(all(entry.kwargs.get("complete") is True for entry in self.scan.call_args_list))
+        self.api.ElementFromPoint.assert_not_called()
+        self.recipient.assert_not_called()
+        self.sent.assert_not_called()
+        self.assertEqual(self.grant.ctx.submission, "未发出")
+
+    def test_satisfied_rejects_selection_and_identity_conflicts(self):
+        """零输入也不能忽略相反状态、禁用、错位、重名和身份不唯一，按本帧物理坐标核对。"""
+        for role, result, state in (("item", "selected", True), ("toggle", "checked", True),
+                                    ("toggle", "unchecked", False)):
+            target = Target(role, "goal", self.named_row(role))
+            self.grant.visual_goal = Goal(role, "夜雾", result)
+            pane, node = self.scan.return_value
+            field = "selected" if role == "item" else "checked"
+            expected = replace(node, **{field: state})
+            other = replace(expected, box=(-80, 98, -54, 124), runtime_id=(4,))
+            for nodes in ((replace(expected, **{field: not state}),),
+                          (replace(expected, **{field: None}),), (other,), (expected, other),
+                          (expected, replace(other, name="另一个", runtime_id=expected.runtime_id)),
+                          (replace(expected, enabled=False),), (replace(expected, blocked=True),),
+                          (expected, replace(pane, enabled=False)), (replace(expected, name="其它"),),
+                          (replace(expected, runtime_id=()),), (replace(expected, role=50000),)):
+                self.scan.return_value = nodes
+                with self.subTest(role=role, result=result, nodes=nodes), self.assertRaises(DesktopError):
+                    vi.read(self.snap, self.grant, target)
+            self.scan.return_value = ()
+            for invalid in (replace(target, role="tool"), replace(target, box=(150,0,161,12))):
+                with self.assertRaises(DesktopError):
+                    vi.read(self.snap, self.grant, invalid)
+        self.sent.assert_not_called()
+        self.recipient.assert_not_called()
+        self.assertEqual(self.grant.ctx.submission, "未发出")
+
+    def test_item_context_veto_only(self):
+        """命中原文字的同一未选列表项才可定向点击，读回对象与新画面一致。"""
+        box = self.named_row("item")
+        pane, item = self.scan.return_value
+        group = replace(pane, role=50008, runtime_id=(3,), name="分类")
+        self.scan.side_effect = [(pane, group, item)]*4 + [(pane, group, replace(item, selected=True))]*4
+        self.pixels.side_effect = [self.original]*2 + [self.changed]*2
+        self.assertIs(self.action(first=box, purpose="item"), self.changed)
+        self.assertEqual(self.api.ElementFromPoint.call_args_list, [call((-67, 63))]*2)
+        self.assertEqual(self.sent.call_args.args[-1], vi.background._packed(13, 13))
+        self.assertEqual(self.sent.call_count, 2)
+        self.api.ElementFromPoint.return_value.GetCurrentPattern.assert_not_called()
+
+    def test_toggle_readback_is_mandatory(self):
+        """图像发生变化，原控件未勾选，不能把相邻区域变化作为成功证据。"""
+        box = self.named_row("toggle")
+        self.pixels.side_effect = [self.original]*2 + [self.changed]*2
+        with self.assertRaisesRegex(DesktopError, "核实"):
+            self.action(first=box, purpose="toggle")
+        self.assertEqual(self.sent.call_count, 2)
+
+    def test_checking_named_toggle(self):
+        """存在同名可访问开关时，前置和后置状态须与视觉结论一致。"""
+        box = self.named_row("toggle")
+        pane, node = self.scan.return_value
+        self.scan.side_effect = [(pane, node)]*4 + [(pane, replace(node, checked=True))]*4
+        self.pixels.side_effect = [self.original]*2 + [self.changed]*2
+        self.assertIs(self.action(first=box, purpose="toggle"), self.changed)
+        self.assertEqual(self.sent.call_count, 2)
+
+    def test_row_vetoes_before_input(self):
+        """同名异处、状态未知、重叠、身份变化及命中不符不允许透传像素动作。"""
+        box = self.named_row("item")
+        pane, item = self.scan.return_value
+        other = replace(item, box=(-80, 98, -54, 124), runtime_id=(4,))
+        for rows in ((other,), (item, other), (replace(item, name="午夜"),), (replace(item, selected=None),),
+                     (replace(item, selected=True),), (item, replace(item, name="选择", role=50000))):
+            self.scan.return_value = (pane, *rows)
+            with self.subTest(rows=rows), self.assertRaises(DesktopError):
+                self.action(first=box, purpose="item")
+        self.scan.return_value = (pane, item)
+        self.api.ElementFromPoint.return_value.GetCurrentPropertyValueEx.side_effect = [False, True]
+        with self.assertRaises(DesktopError):
+            self.action(first=box, purpose="item")
+        self.assertEqual(self.grant.ctx.submission, "未发出")
+        self.sent.assert_not_called()
 
     def test_icon_does_not_grant_other_operations(self):
         """无本轮授权、非对应业务和手势不能借视觉图标覆盖控件。"""
@@ -236,7 +345,7 @@ class VisualInputTests(TestCase):
         from nowtime.application.actions.execution import ActionFence
         from nowtime.application.modes import standard
         from nowtime.application.session import Session, Options
-        from tests.actions.test_visual import scene, candidate, choose, effect
+        from tests.actions.test_visual import scene, candidate, choose, effect, highlight, intent
         from PIL import ImageDraw
         import json
 
@@ -253,7 +362,7 @@ class VisualInputTests(TestCase):
             x, y = lp & 65535, (lp >> 16) & 65535
             self.assertTrue(20 <= x < 50 and 100 <= y < 130)
             if msg == vi.wc.WM_LBUTTONUP:
-                ImageDraw.Draw(original).rectangle((20,100,49,129), fill="blue")
+                highlight(ImageDraw.Draw(original))
 
         self.sent.side_effect = response
         opts = Options(self.source, operate=True, autonomous=True, progressive=True,
@@ -262,15 +371,17 @@ class VisualInputTests(TestCase):
         words = "选中裁切工具"
         s.begin(words)
         stream = self.enterContext(patch.object(online.turns.providers, "stream"))
-        stream.side_effect = [[json.dumps(row)] for row in (candidate("tool",[20,100,50,130]),
-                                                           choose("tool","inactive"), effect("selected"))]
+        goal = intent("tool", "裁切")
+        stream.side_effect = [[json.dumps(row)] for row in (goal, goal, candidate("tool", [20,100,50,130]),
+                                                           choose("tool", "inactive"), effect("selected"))]
         post = Mock()
         host = SimpleNamespace(deep=None, question=words, steps=[], action_fence=ActionFence(),
                                cfg=SimpleNamespace(provider=SimpleNamespace(vision=True)),
                                work=lambda f: f(Event(), post))
         standard.LiveLink.request(SimpleNamespace(owner=host, current=s))
         self.assertEqual(self.sent.call_count, 2)
-        self.assertEqual(original.getpixel((32,115)), (0,0,255))
+        self.assertEqual(original.getpixel((32,115)), (86,118,170))
+        self.assertEqual(original.getpixel((23,115)), (255,255,255))
         self.assertEqual(host.action_fence.last.effect, "已满足")
         self.assertEqual(post.call_args.args[0], "result")
         self.assertEqual([c.args[1].pressed for c in post.call_args_list

@@ -47,12 +47,12 @@ class ListView(TestCase):
         self.goal = Goal("find", "柔光笔刷工具", "located")
         self.grant = Mock()
         self.grant.options = SimpleNamespace(visual_explore=True, source=SimpleNamespace(vision=True))
-        self.read = self.enterContext(patch.object(visual_labels, "_read"))
+        self.read = self.enterContext(patch.object(visual_labels.visual_text, "read"))
 
-    def propose(self, lines):
+    def propose(self, lines, *, direction="auto"):
         """只用本次返回的识字行，不复用上一轮位置。"""
         self.read.return_value = lines
-        return list_view.proposal(self.image, self.goal, self.grant)
+        return list_view.proposal(self.image, self.goal, self.grant, direction=direction)
 
     def test_two_down_then_find(self):
         """同一列表连续两步向下，目标出现后即使滑块到底也应只提名文字。"""
@@ -69,8 +69,9 @@ class ListView(TestCase):
                 self.assertTrue(x <= l < x+13*scale and x+209*scale < r < x+220*scale)
                 self.assertTrue(y+28*scale <= t <= y+32*scale and y+171*scale < b < y+184*scale)
                 self.assertTrue(list_view.matches(self.image, target, lines[1:]))
-                self.assertFalse(list_view.matches(self.image, pixels.Target("scroll_up", "list", target.box),
-                                                   lines[1:]))
+                # 顶部不能向上。中段两侧有空间时，方向由当前导航任务锁定。
+                self.assertEqual(list_view.matches(self.image, pixels.Target("scroll_up", "list", target.box),
+                                                   lines[1:]), offset > 0)
 
     def test_insufficient_or_ambiguous_evidence(self):
         """无滑块、分段装饰线、多个列表及数字或危险文本都不能推断滚动区。"""
@@ -88,10 +89,40 @@ class ListView(TestCase):
         """到底后不能反向试探，严格匹配目标名，重复和低置信识别不作唯一定位。"""
         lines = _panel(self.image, 52, 27, offset=2)
         for text, score in (("柔光笔刷一", .99), ("柔光笔刷", .45), ("彩色笔", .98)):
-            self.assertIsNone(self.propose([*lines[:-1], (text, lines[-1][1], score)]))
+            self.assertIsNone(self.propose([*lines[:-1], (text, lines[-1][1], score)], direction="down"))
         self.assertIsNone(self.propose(lines + [("柔光笔刷", (502, 200, 604, 222), .96)]))
         self.goal = Goal("find", "喷枪工具", "located")
         self.assertEqual(self.propose(lines), pixels.Target("find", "goal", lines[1][1]))
+
+    def test_unknown_or_absent_heading_and_upward_route(self):
+        """列表标题、对象名字未见过或列表无标题时，用结构定位，按初始滑块选择方向。"""
+        self.goal = Goal("find", "夜行船", "located")
+        rows = _panel(self.image, 52, 27, offset=2)
+        rows[0] = ("藏品分类", rows[0][1], .98)
+        up = self.propose(rows)
+        self.assertEqual(up.role, "scroll_up")
+        self.assertTrue(list_view.has_track(self.image, up, rows[1:]))
+        self.assertEqual(up, self.propose(rows[1:]))
+        self.assertTrue(list_view.matches(self.image, up, rows[1:]))
+        self.assertIsNone(self.propose(rows, direction="down"))
+        rows = _panel(self.image, 52, 27, offset=1)
+        self.assertEqual(self.propose(rows, direction="up").role, "scroll_up")
+        rows = _panel(self.image, 52, 27)
+        self.assertFalse(list_view.matches(self.image, up, rows[1:]))
+        self.assertIsNone(self.propose(rows, direction="up"))
+        rows[2] = ("夜行船", rows[2][1], .98)
+        self.assertEqual(self.propose(rows).role, "find")
+        # 终态要求选择时，禁止拿查找定位冒充已选择。
+        self.goal = Goal("item", "夜行船", "selected")
+        self.assertIsNone(self.propose(rows))
+
+    def test_list_unread_and_bad_direction(self):
+        """截断或未辨识的区域与滚动区交叠时，不能把首批行当作完整列表。"""
+        from nowtime.adapters.vision.ocr.coverage import Labels
+        rows = _panel(self.image, 52, 27)
+        self.assertIsNone(self.propose(rows, direction="other"))
+        with self.assertRaises(DesktopError):
+            self.propose(Labels(rows, [rows[2][1]], (0, 0, *self.image.size)))
 
     def test_wrong_region_and_false_direction(self):
         """拒绝跨面板、包含整页、缺失滑槽的候选；重新检查滑块是否已到底。"""

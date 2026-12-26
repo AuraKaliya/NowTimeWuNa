@@ -18,9 +18,6 @@ from nowtime.core.observation import DesktopError, Takeover
 from nowtime.core.profiles import LOCAL_VISION
 
 
-_INTENT = re.compile(r"逐步|逐层|探索|查找|查询|检索|找到|搜索|查看|浏览|筛选|查.{0,18}(?:编号|分类|项目|附件|清单|报告|工单|版本)|"
-                     r"写字板|分行|[两二三四五六七八九十\d]行|逐行|接着|然后|随后|再把|再将|先.{1,40}再|依次|各复制|"
-                     r"记录到|整理|展开|进入|切换到|批量|复制到.+[，。；].*(?:移动|复制)到")
 _EXCLUDE = re.compile(r"演示|拖动|拖放|拖拽|按键|快捷键|朗读|后台分析|识别窗口文字|(?:打开|启动).{0,6}(?:程序|应用|软件)")
 
 
@@ -31,16 +28,14 @@ def requested(options, provider, words):
             or not options.source or not options.source.hwnd or options.source.follow):
         return False
     if getattr(options, "visual_explore", False):
-        return visual_goal.clearing(words) or visual_goal.parse(words) is not None
+        return bool(words.strip())
     intent = _QUOTE.sub("", words)
     if advice_only(words) or (_EXCLUDE.search(intent) and not (getattr(options, "canvas", False) and "画布" in intent)):
         return False
     if getattr(options, "canvas", False) and "画布" in intent:
         return True
-    # 显示偏好等原有短指令仍可交给当前单步工具，不改为陌生网页导航。
-    if re.match(r"^(?:请|帮我|先)*(?:勾选|取消勾选|选中)", intent) and not re.search("查|探索|浏览", intent):
-        return False
-    return bool(_INTENT.search(intent))
+    # 已启用逐步规划的普通窗口也可处理未见过的表达。专用单步和停止入口优先。
+    return bool(intent.strip()) and intent.strip() not in ("取消", "停止", "暂停")
 
 
 class Grant:
@@ -56,11 +51,40 @@ class Grant:
         self.stats = []
         self.reserve_review = None
         self.deadline = None
+        self.provider = self.visual_goal = None
+        self.revision, self.reserved = None, ()
+        collaboration = getattr(session, "collaboration", None)
+        if collaboration is not None:
+            state = collaboration.intent_state()
+            if isinstance(state, tuple):
+                self.revision, constraints = state
+                self.reserved = tuple(c for c in constraints if c not in words
+                                      and re.search(r"保留|保持|维持|不变|别动|不得更改|不要改变", c))
+
+    def check_constraints(self):
+        """没有把上轮限制与本轮对象一同绑定时，禁止用新目标默默覆盖旧要求。"""
+        if self.reserved:
+            raise DesktopError("本任务仍有需保留的条件，请在本条指令中一并说明。开始独立任务时可使用“新任务：”。")
+
+    def interpret_desktop(self):
+        """由普通单窗适配器按需请求授权，不向模型发送任何控件或图像。"""
+        from nowtime.application.actions.control_intent import Intake
+
+        if self.provider is None or len(self.targets) != 1 or self.visual_goal is not None:
+            raise DesktopError("当前模式不支持普通单窗操作。")
+        self.deadline = monotonic() + 54
+        result = Intake(self).interpret(self.provider)
+        if result.navigate or result.writes:
+            self.check_constraints()
+        self.check(self.frame)
+        self.deadline = None
+        return result
 
     def is_set(self):
         """与普通执行器共用取消信号。"""
         s = self.session
         return (self.stop.is_set() or self.deadline is not None and monotonic() >= self.deadline
+                or self.revision is not None and self.revision != s.collaboration.revision
                 or s.closed.is_set() or s.interrupted or s.last_user != self.words
                 or self.options is not s.options or s.source != self.options.source)
 
@@ -98,8 +122,19 @@ class Grant:
                 return [c for c in choices if c.app not in ("写字板", "文件")]
         return choices
 
+    def _local_states(self, states):
+        """分页摘要只供模型选步。同名、版本和跨窗口字段须用同次本地全量读数检查。"""
+        view = states.get("窗口", {})
+        if "覆盖" not in view:
+            return states
+        port = self.ports.get("窗口")
+        if not hasattr(port, "local_evidence"):
+            raise ValueError("缺少完整窗口读数")
+        return {**states, "窗口": port.local_evidence(view)}
+
     def authorize(self, choice, value, states, trace):
         """软件层验证菜单，业务层独立核实跨应用来源、顺序和写许可。"""
+        states = self._local_states(states)
         port = self.ports[choice.app]
         if choice.app in ("文件", "写字板"):
             self._ready(states, trace)
@@ -119,7 +154,7 @@ class Grant:
 
     def _ready(self, states, trace):
         """写入前按同一来源和指定访问顺序检查读数。"""
-        ready(self.words, states, trace)
+        ready(self.words, self._local_states(states), trace)
 
     def _document_done(self, states, trace):
         """有正文、选区或顺序未核实时禁止继续。"""
@@ -133,13 +168,22 @@ class Grant:
             if name in self.ports:
                 self.ports[name].verify_answer(values)
                 return
+        local = self._local_states(states)
         if "写字板" in self.ports:
-            self._document_done(states, trace)
-        if "文件" in self.ports and self.ports["文件"].check_order(attachment(self.words, states)):
+            self._document_done(local, trace)
+        if "文件" in self.ports and self.ports["文件"].check_order(attachment(self.words, local)):
             raise ValueError("文件尚未全部交付")
         if "窗口" in self.ports and not self.ports["窗口"].writes_verified():
             raise ValueError("仍有窗口操作未核实")
-        verify_answer(self.words, values, states, trace)
+        initial = (not trace and set(self.ports) == {"窗口"}
+                   and hasattr(self.ports["窗口"], "requested_writes_satisfied")
+                   and self.ports["窗口"].requested_writes_satisfied() is True)
+        if initial:
+            verify_window(self.words, local["窗口"])
+        shown = states
+        if "覆盖" in states.get("窗口", {}):
+            shown = {**states, "窗口": self.ports["窗口"].page_evidence(states["窗口"])}
+        verify_answer(self.words, values, shown, trace, local=local, initial=initial)
 
     def checkpoint(self, index, stop, post):
         """只显示不含窗口内容的进展。"""
@@ -186,7 +230,7 @@ class Grant:
             session.collaboration.finished(result)
 
 
-def run(session, provider, frame, words, stop, post, fence):
+def run(session, provider, frame, words, stop, post, fence, *, explain=None):
     """由标准文字或双工定稿进入，条件不符沿用已有模式。进入后绝不重放或绕行。"""
     if not requested(session.options, provider, words):
         return False
@@ -200,14 +244,32 @@ def run(session, provider, frame, words, stop, post, fence):
         cleared = resolve("clear_visual_experience")(frame.snapshot, lambda: not grant.is_set())
         post("result" if cleared else "error", "已清除当前软件的探索经验。" if cleared else "未能清除，请检查软件身份和经验文件。")
         return True
-    goal = visual_goal.bind(visual_goal.parse(words), session.visual_previous) if visual else None
-    if _PRIVATE.search(words) or not goal and _NEVER.search(_QUOTE.sub("", words)):
+    if _PRIVATE.search(words) or not visual and _NEVER.search(_QUOTE.sub("", words)):
         raise DesktopError("这条指令包含敏感字段或限制条件，请确认后再分步操作。")
-    grant.visual_goal = goal
+    grant.provider = provider
+    grant.visual_goal = goal = None
     try:
         grant.check(frame)
-        if goal and (not getattr(provider, "vision", False) or not frame.image):
-            raise DesktopError("视觉探索需要有画面权限的视觉模型。")
+        if visual:
+            from nowtime.application.actions.visual_budget import ObservationBudget
+            from nowtime.application.actions.visual_intent import Intake
+
+            if not getattr(provider, "vision", False) or not frame.image:
+                raise DesktopError("视觉探索需要有画面权限的视觉模型。")
+            post("status", "正在核对目标和允许的操作…")
+            grant.budget = ObservationBudget(grant)
+            goal = Intake(grant).interpret(provider)
+            if goal == "read" and explain is not None:
+                grant.check(frame)
+                explain()
+                return True
+            if not isinstance(goal, visual_goal.Goal):
+                post("error", "还不能确定操作范围。请说明具体对象、希望达到的状态和需要保留的内容。没有执行操作。")
+                return True
+            if goal.navigation or goal.kind != "find":
+                grant.check_constraints()
+            grant.visual_goal = goal
+            grant.check(frame)
         post("status", "正在识别窗口和可用操作…")
         grant.ports = resolve("exploration")(frame.snapshot, words, grant)
         engine_type = Workflow
@@ -227,7 +289,7 @@ def run(session, provider, frame, words, stop, post, fence):
                        windows=exc.windows or grant.targets) from exc
     except DesktopError as exc:
         if grant.deadline and monotonic() >= grant.deadline and not stop.is_set():
-            raise DesktopError("视觉探索超时，请先核对已经发出的操作。") from exc
+            raise DesktopError("本轮超时，请先核对已经发出的操作。") from exc
         raise
     finally:
         grant.reserve_review = None

@@ -7,6 +7,8 @@ from io import BytesIO
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw
 
+from nowtime.adapters.vision import visual_rows
+
 
 Box = tuple[int, int, int, int]
 
@@ -65,26 +67,39 @@ def _crop_strokes(image, box):
 
 
 def compatible_icon(image, box, category):
-    """自由框选与编号图共用轮廓否决。裁切的两条折线应在左上和右下相交。"""
+    """识别熟悉的轮廓，返回假只代表没有这种正向旁证。"""
     from nowtime.adapters.vision import tool_grid
     return tool_grid.plausible(image, box, category) and (category != "crop" or _crop_strokes(image, box))
 
 
-def icon_choices(image, category):
-    """从这一帧提名工具图标。稀疏场景沿用原有的全图定位和补看。"""
+def unsafe_icon(image, box):
+    """通用写入否决。拒绝低对比度、失去轮廓和紧凑交叉的关闭符号。"""
+    l, t, r, b = box
+    if image.mode != "RGB" or not (0 < l < r < image.width and 0 < t < b < image.height):
+        return True
+    if not 7 <= min(r-l, b-t) <= max(r-l, b-t) <= 144:
+        return True
+    try:
+        ink = _ink(image, (l-1, t-1, r+1, b+1))[1:-1, 1:-1]
+    except ValueError:
+        return True
+    if np.ptp(np.asarray(image.crop(box), dtype=np.int16), axis=(0, 1)).max() < 40:
+        return True
+    # 叉号在两个对角线带内均有连续笔画且几乎没有其余内容。
+    h, w = ink.shape
+    yy, xx = np.ogrid[:h, :w]
+    x, y = (xx+.5)/w, (yy+.5)/h
+    tolerance = min(.24, max(.12, 2/min(h, w)))
+    main, reverse = abs(x-y) <= tolerance, abs(x+y-1) <= tolerance
+    return bool((ink & main).any(axis=1).mean() >= .85
+                and (ink & reverse).any(axis=1).mean() >= .85
+                and (ink & ~(main | reverse)).sum() < .11*ink.sum())
+
+
+def icon_pages(image, category, *, view=None, page_size=80):
+    """保留视野内的全部已提名组。页面容量与采集覆盖分离。"""
     from nowtime.adapters.vision import tool_grid
-    boxes = tool_grid.tiles(image)
-    if len(boxes) < 4:
-        return (), None
-    # 形状只能否决，保留其它工具作为对照，禁止把仅剩一项当作语义证据。
-    valid = [compatible_icon(image, box, category) for box in boxes]
-    if category in ("crop", "rectangle") and any(valid):
-        # 保留相邻项供辨别，不让数十个无关笔画淹没小图标。
-        keep = [i for i in range(len(boxes)) if any(valid[max(0,i-1):i+2])]
-        boxes = [boxes[i] for i in keep]
-        valid = [valid[i] for i in keep]
-    choices = tuple(box if ok else None for box, ok in zip(boxes, valid))
-    return choices, tool_grid.sheet(image, boxes)
+    return tool_grid.pages(image, category, view=view, page_size=page_size)
 
 
 def icon_at(choices, index):
@@ -123,7 +138,7 @@ def locate(image, view, raw, role):
             raise ValueError("列表边界不明确")
         _ink(image, box)
         return box
-    icon = role in ("tool", "layer", "port")
+    icon = role in ("tool", "layer", "port", "toggle")
     bound = 64 if role == "port" else 144
     if h > bound or w > (bound if icon else 460) or icon and not .38 <= w/h <= 2.6:
         raise ValueError("候选过大或跨越多个对象")
@@ -182,27 +197,83 @@ def _linked(mask, start, end):
     return False
 
 
-def highlighted(image, box):
-    """图标内圈须与同栏底色存在可见差异，不能把复核用的标记框当作已选中。"""
+def _plate(image, box):
+    """图标紧邻的一周应为同一块底色，排除轮廓被裁断、遮挡和邻项侵入。"""
     l, t, r, b = box
-    if l < 1 or t < 1 or r >= image.width or b >= image.height:
-        return False
+    if image.mode != "RGB" or not (0 < l < r < image.width and 0 < t < b < image.height):
+        return None
     patch = np.asarray(image.crop((l-1, t-1, r+1, b+1)), dtype=np.int16)
-    inside = np.median(np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1])), axis=0)
-    # 同一方向两侧应都有底板边界，避开贴窗口边缘时缺失的一侧。
+    rim = np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1]))
+    inside = np.median(rim, axis=0)
+    return inside if (np.max(abs(rim-inside), axis=1) < 20).mean() >= .95 else None
+
+
+def highlighted(image, box):
+    """水平、垂直两个方向都要在图标附近找到成对底板边界，单根栏线不能作证。"""
+    inside = _plate(image, box)
+    if inside is None:
+        return False
+    l, t, r, b = box
     for axis in (0, 1):
         size = (b-t, r-l)[axis]
         a, z = (t, b) if not axis else (l, r)
         lo, hi = max(0, a-size), min(image.size[1-axis], z+size)
         if not (a-lo >= 3 and hi-z >= 3):
-            continue
+            return False
         strip = np.asarray(image.crop((l,lo,r,hi) if not axis else (lo,t,hi,b)), dtype=np.int16)
         colors = np.median(strip, axis=1-axis)
-        for step in range(2, min(a-lo, hi-z)+1):
-            left, right = colors[a-lo-step], colors[z-lo+step-1]
-            if np.max(abs(left-right)) < 15 and np.max(abs(left-inside)) >= 24:
-                return True
-    return False
+        # 检查边界之外有连续的面板底色。若紧贴边框后立刻回到内部色，只是轮廓提示。
+        for step in range(3, min(a-lo, hi-z)):
+            outside = colors[[a-lo-step, a-lo-step-1, z-lo+step-1, z-lo+step]]
+            if np.ptp(outside, axis=0).max() < 20 and np.max(abs(outside[0]-inside)) >= 24:
+                far = np.concatenate((colors[max(0,a-lo-step-6):a-lo-step+1],
+                                      colors[z-lo+step-1:z-lo+step+6]))
+                if (np.max(abs(far-inside), axis=1) < 20).mean() < .5:
+                    break
+        else:
+            return False
+    return True
+
+
+def _activated(before, after, box):
+    """要求从无选中底板到有底板，拒绝图标消失、换图和单纯重绘。"""
+    old, new = _plate(before, box), _plate(after, box)
+    if old is None or new is None or np.max(abs(old-new)) < 24:
+        return False
+    if highlighted(before, box) or not highlighted(after, box):
+        return False
+    return visual_rows.same_ink(np.asarray(before.crop(box), dtype=np.int16),
+                                np.asarray(after.crop(box), dtype=np.int16), old, new)
+
+
+def _tool_changed(before, after, box, mask):
+    """核对选中底板及相邻同栏的图标。至多另一项撤销高亮，其余笔画应不变。"""
+    if not _substantial(mask, box) or not _activated(before, after, box):
+        return False
+    from nowtime.adapters.vision import tool_grid
+    x, y = center(box)
+    size = max(box[2]-box[0], box[3]-box[1])
+    l, t = max(0,x-size*5), max(0,y-size*5)
+    area = l, t, min(before.width,x+size*5), min(before.height,y+size*5)
+    try:
+        # 同一图标的高亮描边和内部笔画只能算一项，与分页提名使用相同的去重逻辑。
+        peers = tool_grid.ranked(before.crop(area), strict=True)
+    except ValueError:
+        return False
+    prior = None
+    for left, top, right, bottom in peers:
+        peer = left+l, top+t, right+l, bottom+t
+        u, v = center(peer)
+        along, cross = sorted((abs(x-u), abs(y-v)), reverse=True)
+        if not (1.1*size < along <= 4.5*size and cross <= .25*size
+                and .6*size <= max(right-left, bottom-top) <= 1.5*size):
+            continue
+        if not _patch(mask, peer).any():
+            continue
+        if prior or not _activated(after, before, peer):
+            return False
+        prior = peer
+    return True
 
 
 def _in_bar(image, box):
@@ -357,7 +428,7 @@ class Target:
         views = [jpeg(image)] if overview else []
         for box in (self.box, self.end):
             if box:
-                small = self.role in ("tool", "layer", "connect", "menu", "find") and box[2]-box[0] <= 120
+                small = self.role in ("tool", "layer", "toggle", "item", "connect", "menu", "find") and box[2]-box[0] <= 120
                 region = neighborhood(image.size, box, 68 if small else 120)
                 views.append(jpeg(image, region, mark=box, scale=3 if small else 1))
         return views
@@ -376,6 +447,13 @@ class Target:
             inside = _patch(mask, self.box).sum()
             return (inside >= 20 and inside >= count*.7
                     and _scrolled(before, after, self.box, self.kind == "scroll_down"))
+        if self.role == "toggle":
+            old = visual_rows.switch_state(before, self.box)
+            new = visual_rows.switch_state(after, self.box)
+            return ({old, new} == {"checked", "unchecked"}
+                    and _patch(mask, self.box).sum() == count)
+        if self.role == "item":
+            return visual_rows.item_changed(before, after, self.box, mask)
         if self.role == "layer":
             # 画布可以变化，目标可见性开关必须变化，相邻行同一列不得同时改变。
             l, t, r, b = self.box
@@ -383,5 +461,5 @@ class Target:
             others = mask[:max(0, t-h//2), l:r].sum() + mask[b+h//2:, l:r].sum()
             return _substantial(mask, self.box) and others < 4
         if self.role == "tool":
-            return _substantial(mask, self.box) or _substantial(mask, neighborhood(before.size, self.box, 4))
+            return _tool_changed(before, after, self.box, mask)
         return _patch(mask, neighborhood(before.size, self.box, 80)).sum() >= 20

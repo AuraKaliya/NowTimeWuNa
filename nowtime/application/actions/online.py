@@ -211,7 +211,7 @@ class StructuredRequests:
     def check_budget(self):
         """子类可限制真实请求次数，包含补发。"""
 
-    def request(self, provider, frame, prompt, data, stop, *, pictures=()):
+    def request(self, provider, frame, prompt, data, stop, *, pictures=(), bound_words=None):
         """使用实际配置的流接口。只在收到完整、唯一且有界的结构后接受决策。"""
         body = json.dumps(data, ensure_ascii=False, allow_nan=False)
         if len(body.encode("utf8")) > 32000 or prompt not in self.planning + self.reviewing:
@@ -233,7 +233,7 @@ class StructuredRequests:
             if stop.is_set():
                 raise DesktopError("本轮已停止。")
             self.check_budget()
-            self.guard.check_words(data["用户原话"])
+            self.guard.check_words(data["用户原话"] if bound_words is None else bound_words)
             self.guard.check(frame)
             began = monotonic()
             response = ""

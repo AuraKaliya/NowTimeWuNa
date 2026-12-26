@@ -25,7 +25,7 @@ from nowtime.paths import PATHS
 
 # 只保存适配端口能独立确认的枚举。不得从窗口标题、OCR 或用户原话生成自由文本。
 KINDS = frozenset("""
-    inspect find tool layer visibility menu panel node connect drag select scroll toggle
+    inspect find tool item layer visibility menu panel node connect drag select scroll toggle
     crop brush eraser move zoom hand eyedropper pencil rectangle ellipse line
 """.split())
 KEYS = KINDS | frozenset("""

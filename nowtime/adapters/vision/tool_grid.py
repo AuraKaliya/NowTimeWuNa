@@ -1,5 +1,6 @@
 """在本帧像素里提名成排图标。编号没有操作权限，不缓存或跨帧复用。"""
 
+from dataclasses import dataclass
 from math import ceil, sqrt
 
 import numpy as np
@@ -34,7 +35,7 @@ def _strokes(image, view):
     return contrast >= max(25, .38*contrast.max())
 
 
-def isolated(image: Image.Image, *, max_aspect=1.65) -> list[pixels.Box]:
+def isolated(image: Image.Image, *, max_aspect=1.65, strict=False) -> list[pixels.Box]:
     """按连通边缘、笔画和留白筛选图标。供本机按列查找时保留完整候选，过载时放弃整帧。"""
     if image.mode != "RGB" or not 0 < image.width * image.height <= 16_000_000:
         raise ValueError("需要尺寸有效的 RGB 客户区图像。")
@@ -42,6 +43,8 @@ def isolated(image: Image.Image, *, max_aspect=1.65) -> list[pixels.Box]:
         groups = shapes._components(_edges(image))
     except ValueError:
         # 沿用本机色块检测的复杂度上限。密集纹理不做截断猜测。
+        if strict:
+            raise ValueError("图标检测超出本次范围，请缩小观察区域。") from None
         return []
     boxes = set()
     for runs in groups:
@@ -75,13 +78,15 @@ def isolated(image: Image.Image, *, max_aspect=1.65) -> list[pixels.Box]:
             if min(w, h) >= 7 and w*h >= 56 and .60 <= w/h <= max_aspect:
                 boxes.add(box)
         if len(boxes) > 1024:
+            if strict:
+                raise ValueError("图标检测超出本次范围，请缩小观察区域。")
             return []
     return sorted(boxes, key=lambda b: (b[1], b[0], b[3], b[2]))
 
 
-def tiles(image: Image.Image) -> list[pixels.Box]:
-    """从同排或同列、尺寸接近的图标提名。优先间距规律的组，返回原图半开笔画框。"""
-    boxes = isolated(image)
+def ranked(image, *, strict=False):
+    """给同排或同列、尺寸接近的图标排序。保留全部候选供本帧按区域分页。"""
+    boxes = isolated(image, strict=strict)
     if len(boxes) < 2:
         return []
     centers = np.array([pixels.center(box) for box in boxes])
@@ -103,17 +108,83 @@ def tiles(image: Image.Image) -> list[pixels.Box]:
         scored.append((regular, int(near.sum()), index))
     # 一圈选中底板和内部笔画可能各有独立边缘。优先使用得到邻居支持的内层，
     # 以免把大图标中央的空洞当成小图标。保留画面顺序，编号仅对本次结果有效。
-    ranked = sorted(scored, key=lambda item: (-item[0], -item[1], item[2]))
-    supported = [boxes[i] for _, _, i in ranked]
+    ordered = sorted(scored, key=lambda item: (-item[0], -item[1], item[2]))
+    supported = [boxes[i] for _, _, i in ordered]
     selected = []
-    for _, _, index in ranked:
+    for _, _, index in ordered:
         l, t, r, b = boxes[index]
         if any(l < x and t < y and r > u and b > v for x, y, u, v in supported):
             continue
-        selected.append(index)
-        if len(selected) == _LIMIT:
-            break
-    return [boxes[i] for i in sorted(selected)]
+        selected.append(boxes[index])
+    return selected
+
+
+def _order(box):
+    """同一页从上到下、从左到右编号。"""
+    l, t, r, b = box
+    return t, l, b, r
+
+
+def tiles(image: Image.Image) -> list[pixels.Box]:
+    """兼容单页只读预览。多页探索使用 pages，不以本页长度推断完整性。"""
+    return sorted(ranked(image)[:_LIMIT], key=_order)
+
+
+@dataclass(frozen=True)
+class IconPage:
+    """一批原图坐标。页号和图标编号仅相对本轮视野有效，图片按需生成。"""
+
+    choices: tuple[pixels.Box, ...]
+    region: pixels.Box
+    number: int
+    total: int
+
+    def sheet(self, image):
+        """从本次原图中按页内次序取图，不屏蔽未知形状。"""
+        return sheet(image, self.choices)
+
+
+def _partition(boxes, limit):
+    """沿相邻图标间隔划分区域，优先在栏之间分页，密集矩阵按轴均分。"""
+    if len(boxes) <= limit:
+        yield tuple(sorted(boxes, key=_order))
+        return
+    # 只在中间部分寻找断点，避免单个离群图标导致极端递归和大量单项页。
+    guard = max(1, len(boxes)//4)
+    best = None
+    for axis in (1, 0):
+        ordered = sorted(boxes, key=lambda b: pixels.center(b)[axis])
+        for index in range(guard, len(ordered)-guard+1):
+            gap = ordered[index][axis] - ordered[index-1][axis+2]
+            rank = gap, -abs(2*index-len(boxes))
+            if best is None or rank > best[0]:
+                best = rank, ordered, index
+    _, ordered, mid = best
+    yield from _partition(ordered[:mid], limit)
+    yield from _partition(ordered[mid:], limit)
+
+
+def pages(image, category, *, view=None, page_size=_LIMIT):
+    """按指定视野重新检测并映射回原图。熟悉的外观仅影响页序，不删除不匹配项。"""
+    if type(page_size) is not int or not 1 <= page_size <= _LIMIT:
+        raise ValueError("无效的图标页容量。")
+    if view is None:
+        view = (0, 0, *image.size)
+    if not isinstance(view, tuple) or len(view) != 4 or any(type(n) is not int for n in view):
+        raise ValueError("图标视野无效。")
+    x, y, u, v = view
+    if not (0 <= x < u <= image.width and 0 <= y < v <= image.height):
+        raise ValueError("图标视野超出当前帧。")
+    part = image if view == (0, 0, *image.size) else image.crop(view)
+    boxes = [(l+x, t+y, r+x, b+y) for l, t, r, b in ranked(part, strict=True)]
+    if len(boxes) < 4:
+        return ()
+    groups = list(_partition(boxes, page_size))
+    if len(groups) > 1 and category in ("crop", "rectangle"):
+        groups.sort(key=lambda group: not any(plausible(image, box, category) for box in group))
+    return tuple(IconPage(group, (min(b[0] for b in group), min(b[1] for b in group),
+                                  max(b[2] for b in group), max(b[3] for b in group)), n, len(groups))
+                 for n, group in enumerate(groups, 1))
 
 
 def _bars(ink):

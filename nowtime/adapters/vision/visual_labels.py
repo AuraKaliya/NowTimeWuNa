@@ -1,13 +1,14 @@
 """只在本机检查视觉提案与可见标签是否冲突。识字不能生成操作或决定开关状态。"""
 
 import re
-from time import monotonic
 
 import numpy as np
 
 from nowtime.adapters.vision import visual_regions as pixels
-from nowtime.adapters.vision.ocr import gpu_ocr
-from nowtime.core.observation import DesktopError, Frame, contained
+from nowtime.adapters.vision import visual_text
+from nowtime.adapters.vision.visual_text import UNSAFE as _UNSAFE, near as _near, gpu_ocr
+from nowtime.adapters.vision.ocr.coverage import require_coverage
+from nowtime.core.observation import DesktopError, contained
 
 
 _MENU = {
@@ -24,12 +25,7 @@ _PANEL = {
     "历史": ("历史", "历史记录", "history"), "导航": ("导航", "导航器", "navigator"),
     "预览": ("预览", "preview"), "画笔": ("画笔", "brushes", "brush"), "时间轴": ("时间轴", "timeline"),
 }
-_UNSAFE = re.compile(
-    r"删除|清空|授权|付款|支付|购买|执行|运行|发送|提交|保存|导出|确认|重置|覆盖|移除|安装|"
-    r"密码|验证码|登录|上传|下载|分享|退出|注销|脚本|命令|转账|同意|审批|发布|充值|订阅|"
-    r"\b(delete|remove|clear|reset|confirm|approve|allow|save|export|submit|pay|buy|send|transfer|sign in|"
-    r"login|password|publish|download|upload|install|run|execute|quit|overwrite|share|accept|subscribe)\b", re.I)
-_ROLES = {"menu", "tab", "panel", "layer", "scroll_up", "scroll_down"}
+_ROLES = {"menu", "tab", "panel", "layer", "item", "toggle", "scroll_up", "scroll_down"}
 
 
 def _region(image, target):
@@ -37,10 +33,14 @@ def _region(image, target):
     l, t, r, b = target.box
     if not contained(target.box, (0, 0, *image.size)):
         raise DesktopError("视觉候选不在当前窗口内。")
+    if target.role in ("item", "toggle"):
+        return 0, 0, *image.size
     if target.role == "menu":
         if (t+b)//2 > min(120, image.height//6):
             raise DesktopError("无法核实为顶部菜单。")
         return max(0, l-300), 0, min(image.width, r+300), min(image.height, b+40)
+    if target.role in ("panel", "tab"):
+        return max(0, l-320), max(0, t-48), min(image.width, r+320), min(image.height, b+48)
     if target.role == "layer":
         # 同一列的可见范围均需查重，不将同名行截断在局部框外。
         return max(0, l-360), 0, min(image.width, r+360), image.height
@@ -50,45 +50,34 @@ def _region(image, target):
 
 
 def _read(image, region, grant):
-    """受限等待本机识字。识别不出文字、用户接管或子进程异常时不能继续。"""
-    if not gpu_ocr.available():
-        raise DesktopError("核实此类入口需要本机 GPU 识字组件，未执行操作。")
-    encoded = pixels.jpeg(image, region, limit=1600)
-    frame = Frame(1, monotonic(), True, encoded, "", None, region)
-    worker = gpu_ocr.Worker()
-    try:
-        grant.check(grant.frame)
-        worker.submit(frame)
-        until = monotonic() + 10
-        while monotonic() < until and not worker.failed:
-            grant.check(grant.frame)
-            lines = worker.latest(frame)
-            if lines:
-                if len(lines) >= 96:
-                    raise DesktopError("局部文字过多，无法排除重复目标。")
-                return [(line.text.strip(), pixels.mapped(region, list(line.box)), line.score) for line in lines]
-            if grant.wait(.05):
-                raise DesktopError("视觉探索已停止。")
-        raise DesktopError("未能在本机核实标签，请先核对目标。")
-    finally:
-        worker.close()
-        if not worker.wait_closed():
-            raise DesktopError("本机识字尚未退出，已停止探索。")
-
-
-def _near(box, other):
-    """要求文字与候选的垂直中心落在同一行，不按最短距离猜测。"""
-    return abs(pixels.center(box)[1] - pixels.center(other)[1]) <= max(4, (other[3]-other[1])*.36)
+    """标签复核和提名共享同一只读分区策略。"""
+    return visual_text.read(image, region, grant)
 
 
 def _named(lines, target, goal, *, image=None, grant=None):
     """文字必须直接落在候选上。多菜单沿用同排旁证，孤立的文件菜单另验下拉标记。"""
     if target.role == "panel":
-        names = _PANEL.get(goal.target, ())
+        names = _PANEL.get(goal.target, (goal.target.casefold(),))
+        if _UNSAFE.search(goal.target):
+            return False
     else:
         names = (_MENU if target.role == "menu" else _TAB).get(target.key, ())
     row = [(re.sub(r"\s*[（(]&?[a-z][)）]$", "", text.casefold()), box, score)
            for text, box, score in lines if _near(target.box, box)]
+    if target.key == "peer" or target.role == "panel" and goal.target not in _PANEL:
+        # 陌生标签只能由同一导航条上的两个独立邻居作旁证，不能用孤立命令充当面板。
+        x, y = pixels.center(target.box)
+        hits = [name for name, (a,b,c,d), score in row if a <= x < c and b <= y < d
+                and score >= .9 and name.strip() and not _UNSAFE.search(name)]
+        if len(hits) != 1 or target.role == "panel" and hits[0] not in names:
+            return False
+        names = hits
+        aliases = _MENU if target.role == "menu" else {**_PANEL, **_TAB}
+        neighbors = {name for name, (a,b,c,d), score in row if name not in names and score >= .9
+                     and (c <= target.box[0] or a >= target.box[2])
+                     and any(name in known for known in aliases.values())}
+        if len(neighbors) < 2:
+            return False
     if (target.role == "menu" and target.key == "file" and image is not None and grant is not None
             and not any(name in alternatives for name, _, _ in row
                         for key, alternatives in _MENU.items() if key != "file")):
@@ -164,6 +153,25 @@ def _list(lines, target):
     return False
 
 
+def protection(image, names, grant, target):
+    """具名保留对象必须在可核实的行内。仅在本轮比较图像，不将读数或名称存入经验。"""
+    from nowtime.adapters.vision.visual_items import unique_row, state
+    from hashlib import sha256
+
+    lines = _read(image, (0, 0, *image.size), grant)
+    result = []
+    for name in names:
+        box = unique_row(lines, name)
+        if not box or _near(box, target.box):
+            raise DesktopError("无法区分或核对需要保留的对象，已停止。")
+        if target.role == "item" and state(image, box) != "inactive":
+            raise DesktopError("切换选区可能改变需要保留的条目，未提交。")
+        require_coverage(lines, pixels.Target("item", "goal", box))
+        band = (0, box[1], image.width, box[3])
+        result.append((box, sha256(image.crop(band).tobytes()).digest()))
+    return tuple(result)
+
+
 def check(image, target, goal, grant):
     """该接口没有执行权。结果只可否决既有候选，文字不出本机也不进入任务记忆。"""
     if target.role not in _ROLES:
@@ -174,7 +182,12 @@ def check(image, target, goal, grant):
     try:
         lines = _read(image, _region(image, target), grant)
         grant.check(grant.frame)
-        if target.role == "layer":
+        require_coverage(lines, target)
+        if target.role in ("item", "toggle"):
+            from nowtime.adapters.vision import visual_items, visual_switches
+            source = visual_items if target.role == "item" else visual_switches
+            ok = source.check(image, target, goal, lines)
+        elif target.role == "layer":
             ok = _layer(image, lines, target, goal)
             blocked = any(_near(target.box, box) and re.search(r"禁用|锁定|disabled|locked", name, re.I)
                           for name, box, _ in lines)
@@ -185,12 +198,14 @@ def check(image, target, goal, grant):
                 near = max(0, l-8), max(0, t-40), min(image.width, r+220), min(image.height, b+80)
                 local = _read(image, near, grant)
                 grant.check(grant.frame)
+                require_coverage(local, target)
                 from nowtime.adapters.vision import visual_layers
                 if visual_layers.recovered(lines, local, goal.target):
                     ok = _layer(image, local, target, goal)
         elif target.role.startswith("scroll_"):
             from nowtime.adapters.vision import list_view
-            ok = _list(lines, target) or list_view.matches(image, target, lines)
+            ok = (list_view.matches(image, target, lines) if list_view.has_track(image, target, lines)
+                  else _list(lines, target))
         else:
             ok = _named(lines, target, goal, image=image, grant=grant)
         if ok:

@@ -114,7 +114,7 @@ def _recipient(api, snap, nodes, target, op, stop):
     hwnd = controls.recipient(snap, start, stop)
     root = api.ElementFromHandle(hwnd)
     controls.safe(root)
-    if (root.CurrentControlType not in d._CONTAINERS or len(nodes) >= 128
+    if (root.CurrentControlType not in d._CONTAINERS
             or win32process.GetWindowThreadProcessId(hwnd)[1] != snap.pid):
         raise DesktopError("此区域不是可核对的独立画布。")
     for node in nodes:
@@ -168,8 +168,11 @@ class Canvas:
         """不允许桌面截图回退，先检查窗口完整可见树中的敏感字段。"""
         s = self.snap
         controls.guard(s, self.stop)
-        nodes = d._scan(api, s.hwnd, s.rect, True)
+        nodes = d._scan(api, s.hwnd, s.rect, True, complete=True, stop=self.stop)
         frame = d._client_pixels(s.hwnd, s.rect)
+        latest = d._scan(api, s.hwnd, s.rect, True, complete=True, stop=self.stop)
+        if latest != nodes or any(a.focused != b.focused for a, b in zip(nodes, latest)):
+            raise Takeover("画布取景期间控件发生变化，未继续输入。")
         controls.guard(s, self.stop)
         return frame, nodes
 

@@ -8,7 +8,7 @@ from nowtime.core.operations import CLICKABLE
 from nowtime.core.observation import DesktopError, Group, Screen, _point, inside
 
 _SENSITIVE = re.compile(r"密码|密钥|验证码|口令|令牌|银行卡|https?://|password|api[ _-]?key|token|bearer|sk-", re.I)
-_PROTECTED = re.compile(r"不要|不得|不许|禁止|不能|别|保留|只用|仅限|务必|必须|改成|改为|改到|毫米|厘米|\d")
+_PROTECTED = re.compile(r"不要|不得|不许|禁止|不能|别|保留|保持|维持|不变|只用|仅限|务必|必须|改成|改为|改到|毫米|厘米|\d")
 _QUERY = re.compile(r"(?:查看)?任务进度|回查第([1-9][0-9]{0,6})步|已核对第([1-9][0-9]{0,6})步|交还操作|清除任务记录")
 _NAMES = {"click": "点击", "type": "填写", "drag": "拖动", "copy": "复制", "move": "移动",
           "open": "打开", "rename": "更名", "scroll": "滚动", "hover": "悬停",

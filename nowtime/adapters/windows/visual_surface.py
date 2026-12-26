@@ -1,10 +1,12 @@
 """固定窗口的视觉操作端口。将提议区域收敛到原图对象，动作编号只活到下一次取景。"""
 
+from dataclasses import replace
+
 from nowtime.adapters.vision import visual_labels, visual_regions as pixels
 from nowtime.adapters.windows import canvas, foreground, visual_input, window_tree
 from nowtime.application.actions import pointer
 from nowtime.adapters.windows.experience import Experience
-from nowtime.application.actions.visual_goal import AREAS, NAVIGATION
+from nowtime.application.actions.visual_goal import AREAS, NAVIGATION, Goal
 from nowtime.core.observation import DesktopError
 
 
@@ -26,6 +28,8 @@ class VisualSurface:
         self.seen = set()
         self.count = 0
         self.target = self.probe = None
+        self.partial_icons = False
+        self.protected = ()
         self.done = False
         self.refresh()
 
@@ -36,11 +40,11 @@ class VisualSurface:
         self.candidates = []
         self.target = self.probe = None
 
-    def validate(self):
+    def validate(self, satisfied=None):
         """以新观察验证引用，不发布采集时钟或置信度到业务状态。"""
         self.grant.check(self.grant.frame)
         if (window_tree.process(self.snap.pid) != self.owner or foreground.foreground_root(self.hwnd) != self.root
-                or not canvas._same(self.image, visual_input.read(self.snap, self.grant))):
+                or not canvas._same(self.image, visual_input.read(self.snap, self.grant, satisfied))):
             raise DesktopError("观察期间窗口内容发生变化，已停止旧计划。请核对后重新发令。")
 
     def hints(self):
@@ -79,44 +83,96 @@ class VisualSurface:
         """一次只发送一种坐标系，局部定位仍映射至原始画面。"""
         return pixels.jpeg(self.image, self.view)
 
+    def full_view(self):
+        """检查是否位于本帧总览，应用层不访问原始像素。"""
+        return self.view == (0, 0, *self.image.size)
+
+    def sheet(self, page):
+        """按当前帧生成编号对照。"""
+        return page.sheet(self.image)
+
+    def evidence(self, target):
+        """只向只读核对提供当前候选所需的受限证据。"""
+        return target.evidence(self.image)
+
     def proposal(self):
         """从授权帧提名有文字和图形共同支持的对象。没有模型确认时没有动作。"""
         if self.goal.kind == "connect":
             from nowtime.adapters.vision import ports
             found = ports.pair(self.image)
             return pixels.Target("connect", "goal", *found) if found else None
+        if not visual_labels.gpu_ocr.available():
+            return None
         if self.goal.kind == "layer":
-            from nowtime.adapters.vision import visual_layers
-            return visual_layers.proposal(self.image, self.goal, self.grant)
+            from nowtime.adapters.vision import visual_layers, visual_switches
+            eye = visual_layers.proposal(self.image, self.goal, self.grant)
+            if eye:
+                return eye
+            # 另一类软件以行首复选框表示可见性。仍以显隐语义和原文核对，不接受其它列的开关。
+            mark = visual_switches.proposal(self.image, self._visibility(), self.grant)
+            return replace(mark, role="layer") if mark else None
+        if self.goal.kind in ("item", "toggle"):
+            from nowtime.adapters.vision import visual_items, visual_switches
+            source = visual_items if self.goal.kind == "item" else visual_switches
+            found = source.proposal(self.image, self.goal, self.grant)
+            if found:
+                return found
         if self.goal.kind == "find":
             from nowtime.adapters.vision import menu_view
             if menu_view.requested(self.goal):
                 target = menu_view.proposal(self.image, self.goal, self.grant)
-                if not target:
-                    raise DesktopError("未能区分导出入口与快捷操作，没有点击。")
-                return target
-        if self.goal.kind == "find" and self.goal.target.endswith("工具"):
+                if target and (target.role == "find" or self.goal.navigation):
+                    return target
+        if self.goal.kind in ("find", "item", "toggle") and self.goal.navigation:
             from nowtime.adapters.vision import list_view
-            if visual_labels.gpu_ocr.available():
-                return list_view.proposal(self.image, self.goal, self.grant)
+            direction = {"scroll_up": "up", "scroll_down": "down"}.get(self.route[-2], "auto") if self.route else "auto"
+            return list_view.proposal(self.image, self.goal, self.grant, direction=direction)
         return None
+
+    def _visibility(self):
+        """把可见性作为开关状态交叉检查，不修改原有显隐许可。"""
+        return replace(self.goal, kind="toggle", result="checked" if self.goal.result == "visible" else "unchecked")
+
+    def accepts(self, role, key):
+        """导航权限和目标权限分开，不允许建议或补看改变操作范围。"""
+        return (role == self.goal.kind and key == "goal"
+                or self.goal.navigation and key in NAVIGATION.get(role, ()))
 
     def suggest(self):
         """候选归端口持有，外层只读其类型和当前帧证据。"""
         target = self.proposal()
         if not target:
             return None
-        if not (target.role == self.goal.kind and target.key == "goal"
-                or target.key in NAVIGATION.get(target.role, ())):
+        if not self.accepts(target.role, target.key):
             raise ValueError("提名不属于本次目标")
         self.candidates = [target]
         return [target.role, target.key], target.evidence(self.image)
 
-    def icons(self):
-        """仅在明确的选工具任务使用当前原图的编号。"""
+    def pages(self):
+        """候选覆盖率与单页容量分离。过载仍可观察局部，但不能用不完整的编号作唯一证据。"""
         if self.goal.kind != "tool":
-            return (), None
-        return pixels.icon_choices(self.image, self.goal.category)
+            return ()
+        try:
+            return pixels.icon_pages(self.image, self.goal.category)
+        except ValueError:
+            self.partial_icons = True
+            return ()
+
+    def fingerprint(self):
+        """仅在任务内比较导航结果，避免反复滚回同一现场。"""
+        return self.image.resize((96, 96)).tobytes()
+
+    def needs_identity(self, target):
+        """对未见工具、外观不吻合或候选过载的情况，另取不带名称的语义证据。"""
+        return (target.role == "tool" and (self.partial_icons or self.goal.category == "tool"
+                or not pixels.compatible_icon(self.image, target.box, self.goal.category)))
+
+    def identity_matches(self, name):
+        """未经提示的独立识别要与用户点名一致。识别器有明确反证时不能据此放行。"""
+        if not isinstance(name, str) or not name.strip() or len(name) > 120:
+            return False
+        return (name.strip().casefold() == self.goal.target.casefold()
+                or self.goal.category != "tool" and Goal("tool", name, "selected").category == self.goal.category)
 
     def identify(self, choices, index):
         """编号转换为本帧候选，不能影响权限、动作类型或省略独立复核。"""
@@ -132,7 +188,8 @@ class VisualSurface:
         """只读放大从同一原图裁切，不操作软件滚轮。"""
         view = pixels.mapped(self.view, raw)
         l, t, r, b = view
-        if view == self.view or min(r-l, b-t) < 32:
+        left, top, right, bottom = self.view
+        if (r-l)*(b-t) > .85*(right-left)*(bottom-top) or min(r-l, b-t) < 32:
             raise ValueError("局部区域无效")
         self.view = view
 
@@ -147,7 +204,7 @@ class VisualSurface:
             role, key = row["role"], row["key"]
             ports = role == "connect"
             if (set(row) != ({"role", "key", "box", "end"} if ports else {"role", "key", "box"})
-                    or not (role == self.goal.kind and key == "goal" or key in NAVIGATION.get(role, ()))):
+                    or not self.accepts(role, key)):
                 raise ValueError("候选不能增加目标或改变操作类型")
             shape = "port" if ports else "list" if role.startswith("scroll_") else role
             start = pixels.locate(self.image, self.view, row["box"], shape)
@@ -181,7 +238,9 @@ class VisualSurface:
             raise DesktopError("未确认图层已经隐藏，没有点击。")
         try:
             if target.role == "tool":
-                if not pixels.compatible_icon(self.image, target.box, self.goal.category):
+                if self.partial_icons:
+                    raise ValueError("图标候选尚未看全，无法排除同名工具。请缩小窗口范围。")
+                if pixels.unsafe_icon(self.image, target.box):
                     raise ValueError("图标轮廓与目标工具不一致，没有点击。")
                 if pixels.highlighted(self.image, target.box) != (state == "selected"):
                     raise ValueError("选中标记与识别结果不一致，没有点击。")
@@ -189,8 +248,24 @@ class VisualSurface:
                 pixels.confirm_shape(self.image, target)
         except ValueError as exc:
             raise DesktopError(str(exc)) from exc
-        visual_labels.check(self.image, target, self.goal, self.grant)
+        self.check_state(target, state)
+        if self.goal.protected:
+            self.protected = visual_labels.protection(self.image, self.goal.protected, self.grant, target)
         self.validate()
+
+    def check_state(self, target, state):
+        """核实具名行、对应开关及其真实状态；同一条件也用于操作后回读。"""
+        from nowtime.adapters.vision import visual_items, visual_switches
+        goal = self.goal
+        if target.role == "layer" and not target.observation_only and visual_switches.state(self.image, target.box):
+            target = replace(target, role="toggle")
+            goal = self._visibility()
+            state = {"visible": "checked", "hidden": "unchecked"}[state]
+        visual_labels.check(self.image, target, goal, self.grant)
+        if target.role in ("item", "toggle"):
+            source = visual_items if target.role == "item" else visual_switches
+            if source.state(self.image, target.box) != state:
+                raise DesktopError("条目或开关的实际状态与判断不一致。")
 
     def _visit(self, target):
         """滚动同一个列表可继续，回到同一内容和方向才算循环。"""
@@ -200,7 +275,7 @@ class VisualSurface:
 
     def arm(self, target, probe):
         """只为当前唯一候选授予一次提交机会，已通过的导航不能循环触发。"""
-        if (self.done or self.target or target.observation_only or not any(c is target for c in self.candidates)
+        if (not self.accepts(target.role, target.key) or self.done or self.target or target.observation_only or not any(c is target for c in self.candidates)
                 or target.role == "find" or self._visit(target) in self.seen):
             raise DesktopError("没有新的安全操作，已停止探索。")
         self.target, self.probe = target, probe
@@ -233,6 +308,16 @@ class VisualSurface:
             if not target.changed(before, after):
                 raise DesktopError("未看到目标位置的预期变化，请核对，本步不会重发。")
             stop.check(stop.frame)
+            if target.role in ("item", "toggle"):
+                self.check_state(target, self.goal.result)
+            if target.role == "layer":
+                from nowtime.adapters.vision import visual_switches
+                if visual_switches.state(before, target.box):
+                    if not visual_switches.state(after, target.box):
+                        raise DesktopError("未核实原开关的状态，禁止重发。")
+                    self.check_state(target, self.goal.result)
+            if self.protected and visual_labels.protection(after, self.goal.protected, stop, target) != self.protected:
+                raise DesktopError("需要保留的对象已变化，已停止。请核对现场。")
             self.probe(target, target.evidence(before) + target.evidence(after))
         finally:
             before.close()
@@ -240,8 +325,10 @@ class VisualSurface:
         self.done = target.role == self.goal.kind
         self.count += 1
         self.route.extend([target.role if target.kind.startswith("scroll_") else
-                           self.goal.category if self.done else target.key, self.area(target)])
+                           self.goal.category if self.done else target.role if target.key == "peer" else target.key, self.area(target)])
         self.seen.add(visited)
+        self.partial_icons = False
+        self.protected = ()
         self.refresh()
 
     def remember(self):

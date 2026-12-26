@@ -1,4 +1,4 @@
-"""为受限的导出入口查找提名本帧候选。唯一可导航的是顶栏文件菜单，导出项只可标注。"""
+"""根据菜单的常见布局提供候选线索。缺失时调用方可改用其它只读定位方法。"""
 
 import re
 
@@ -92,6 +92,7 @@ def single_file(image, lines, target, goal, grant):
     region = max(0, l-pad), max(0, t-pad), min(arrow-1, r+pad), min(image.height, b+pad)
     clean = labels._read(image, region, grant)
     grant.check(grant.frame)
+    labels.require_coverage(clean, target)
     return (len(clean) == 1 and clean[0][2] >= .9
             and clean[0][0].casefold() == _FILE.fullmatch(text)[1].casefold()
             and labels._near(label, clean[0][1]) and intersects(label, clean[0][1]))
@@ -115,6 +116,8 @@ def proposal(image, goal, grant) -> pixels.Target | None:
             if len(exports) != 1:
                 return None
             text, box, score = exports[0]
+            target = pixels.Target("find", "goal", box)
+            labels.require_coverage(lines, target)
             parts = _parts(image, box, menu=False)
             if not parts:
                 return None
@@ -128,13 +131,14 @@ def proposal(image, goal, grant) -> pixels.Target | None:
                 region = max(0,l-pad), max(0,t-pad), min(dots-1,r+pad), min(image.height,b+pad)
                 clean = labels._read(image, region, grant)
                 grant.check(grant.frame)
+                labels.require_coverage(clean, target)
                 if (len(clean) != 1 or clean[0][2] < .9 or not intersects(clean[0][1], box)
                         or clean[0][0].casefold() != _EXPORT.fullmatch(text)[1].casefold()):
                     return None
             if sum(labels._near(box, other) and other[2] >= box[0]-(box[3]-box[1])
                    and other[0] < box[2] for _, other, _ in lines) != 1:
                 return None
-            return pixels.Target("find", "goal", box)
+            return target
         if any(re.search(r"导出|export", text, re.I) for text, _, _ in lines):
             return None
         files = [box for text, box, _ in lines if _FILE.fullmatch(text)
@@ -142,6 +146,7 @@ def proposal(image, goal, grant) -> pixels.Target | None:
         if len(files) == 1:
             box = pixels.locate(image, files[0], [0, 0, 1000, 1000], "menu")
             target = pixels.Target("menu", "file", box)
+            labels.require_coverage(lines, target)
             if labels._named(lines, target, goal, image=image, grant=grant):
                 return target
     except (OSError, ValueError, OverflowError):

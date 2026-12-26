@@ -246,6 +246,16 @@ class Collaboration:
                 self.book.prepare(plan, self._last)
                 self._expected = Expected.from_plan(plan, target)
 
+    def intent_state(self):
+        """取得一份不可变的当前任务代次与限制。历史要求只能收紧本轮许可。"""
+        with self.lock:
+            return self.book.revision, tuple(self.book.constraints)
+
+    @property
+    def revision(self):
+        """快速撤销检查可发生在已有锁内。正式提交仍须重新检查窗口和输入归属。"""
+        return self.book.revision
+
     def guard_windows(self, targets, current=None):
         """所有依赖窗口都必须仍在授权范围，未决提交先交由用户检查。"""
         with self.lock:

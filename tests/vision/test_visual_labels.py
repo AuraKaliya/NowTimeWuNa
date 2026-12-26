@@ -39,7 +39,7 @@ class LocalLabels(TestCase):
             coords = tuple(round(1000*(p-start)/(end-start))
                            for p, start, end in zip(box, (l,t,l,t), (r,b,r,b)))
             items.append(labels.gpu_ocr.Line(text, coords, scores[0] if scores else .98))
-        self.worker.latest.return_value = tuple(items)
+        self.worker.reading.return_value = labels.gpu_ocr.Reading(tuple(items)) if items else None
         return labels.check(self.image, target, self.goal, self.grant)
 
     def test_header_and_crop(self):
@@ -75,6 +75,20 @@ class LocalLabels(TestCase):
             for bad in ("图层设置", "删除图层", "工具"):
                 with self.assertRaises(DesktopError):
                     self.run_check(target, [(bad, box)])
+
+    def test_unseen_label(self):
+        """陌生名称仍须符合当前导航条的结构，不能把孤立的文字按钮当成面板。"""
+        target = Target("menu", "peer", self.menu.box)
+        rows = [self.lines[0], ("纹理", self.menu.box), ("Edit", (184,14,220,36))]
+        self.run_check(target, rows)
+        with self.assertRaises(DesktopError):
+            self.run_check(target, rows[1:])
+        self.goal = Goal("panel", "雾化曲线", "visible")
+        panel = Target("panel", "goal", self.menu.box)
+        rows = [("历史", (16,14,55,36)), ("雾化曲线", self.menu.box), ("属性", (190,14,220,36))]
+        self.run_check(panel, rows)
+        with self.assertRaises(DesktopError):
+            self.run_check(panel, rows[1:2])
 
     def test_layer(self):
         """拒绝错误行、重名、没有同列图标、纯水平分隔线或图标上覆盖文字。"""
@@ -160,7 +174,7 @@ class LocalLabels(TestCase):
         self.grant.wait.return_value = True
         with self.assertRaises(DesktopError):
             self.run_check(self.menu, [])
-        with patch.object(labels, "monotonic", side_effect=[1,1,12]), self.assertRaises(DesktopError):
+        with patch.object(labels.visual_text, "monotonic", side_effect=[1,1,12]), self.assertRaises(DesktopError):
             self.run_check(self.menu, [])
         self.worker.failed = True
         with self.assertRaises(DesktopError):

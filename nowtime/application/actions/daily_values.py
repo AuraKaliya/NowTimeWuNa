@@ -239,20 +239,20 @@ def web_fields_ready(words, states, trace):
         return False
 
 
-def verify_answer(words, values, states, trace):
-    """结构化查询须返回所要求的完整字段，顺序由原话指定。"""
+def verify_answer(words, values, states, trace, *, local=None, initial=False):
+    """回答须有展示过的依据。核验结构化字段时另查同帧全量数据，避免漏掉页外重复值。"""
     rows = list(evidence(states, trace))
     if any(PRIVATE.search(v) or not any(v in line for line in rows) for v in values):
         raise ValueError("回答缺少可见依据")
     intent = QUOTE.sub("", words)
     query = re.search(r"告诉我|回答|只返回", intent)
-    if not values and (not trace or query):
+    if not values and (not trace and not initial or query):
         raise ValueError("缺少操作或查询结果")
     fields = (query and _FIELD.findall(intent[query.end():])) or _FIELD.findall(intent)
     if not query and {"写字板", "文件"} & states.keys():
         if values:
             raise ValueError("未要求额外复述内容")
     elif fields:
-        expected = [v for field in fields for v in _values(field, words, states, trace)]
+        expected = [v for field in fields for v in _values(field, words, local or states, trace)]
         if values != list(dict.fromkeys(expected)):
             raise ValueError("读数或回答顺序不符")

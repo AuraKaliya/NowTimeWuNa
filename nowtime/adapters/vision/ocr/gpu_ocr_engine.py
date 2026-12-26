@@ -70,6 +70,7 @@ class Engine:
         self.previous = {}
 
     def _regions(self, image):
+        """只在确实丢弃轮廓或第 97 个合格框时报告截断，保留检测阶段的依据。"""
         height, width = image.shape[:2]
         scale = min(_DET_W / width, _DET_H / height, 2)
         w, h = max(1, round(width * scale)), max(1, round(height * scale))
@@ -82,6 +83,7 @@ class Engine:
         mask = cv2.dilate((heat > 0.3).astype(np.uint8), np.ones((2, 2), np.uint8))
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         boxes = []
+        limits = ["contours"] if len(contours) > 384 else []
         for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:384]:
             x, y, dx, dy = cv2.boundingRect(contour)
             if min(dx, dy) < 3 or dy > 2 * dx:
@@ -94,10 +96,11 @@ class Engine:
             right = min(width, round((x + dx + pad) * width / w))
             bottom = min(height, round((y + dy + pad) * height / h))
             if right - left >= 4 and bottom - top >= 4:
-                boxes.append((left, top, right, bottom))
                 if len(boxes) == 96:
+                    limits.append("boxes")
                     break
-        return sorted(boxes, key=lambda b: (b[1], b[0]))
+                boxes.append((left, top, right, bottom))
+        return sorted(boxes, key=lambda b: (b[1], b[0])), limits
 
     def _recognize(self, crops):
         self.rec_image.fill(0)
@@ -118,13 +121,18 @@ class Engine:
             yield text, score
 
     def read(self, jpeg):
+        """保留安装诊断使用的行列表接口。"""
+        return self.scan(jpeg)["lines"]
+
+    def scan(self, jpeg):
+        """把截断与识别失败分开报告。低分内容只返回位置，不返回不可靠文本。"""
         if not jpeg.startswith(b"\xff\xd8"):
             raise ValueError("JPEG required")
         image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
         if image is None or max(image.shape[:2]) > 4096:
             raise ValueError("Invalid frame")
         height, width = image.shape[:2]
-        boxes = self._regions(image)
+        boxes, limits = self._regions(image)
         keys, new, current = [], {}, {}
         for left, top, right, bottom in boxes:
             crop = image[top:bottom, left:right]
@@ -140,14 +148,18 @@ class Engine:
             recognized = self._recognize([new[key] for key in batch])
             current.update(zip(batch, recognized, strict=True))
         self.previous = current
-        result = []
+        result, unread = [], []
         for key, box in zip(keys, boxes, strict=True):
             text, score = current[key]
-            if text and text.isprintable() and 0.70 <= score <= 1.0001:
-                rect = [round(1000 * p / s) for p, s in zip(box, (width, height) * 2, strict=True)]
-                if rect[0] < rect[2] and rect[1] < rect[3]:
-                    result.append([text, rect, min(1.0, round(score, 4))])
-        return result
+            rect = [round(1000 * p / s) for p, s in zip(box, (width, height) * 2, strict=True)]
+            if rect[0] >= rect[2] or rect[1] >= rect[3]:
+                if "geometry" not in limits:
+                    limits.append("geometry")
+            elif text and len(text) <= 160 and text.isprintable() and 0.70 <= score <= 1.0001:
+                result.append([text, rect, min(1.0, round(score, 4))])
+            else:
+                unread.append(rect)
+        return {"lines": result, "limits": limits, "unread": unread}
 
 
 def main():
@@ -159,7 +171,7 @@ def main():
     while packet := sys.stdin.buffer.readline(4 * 1024 * 1024 + 1):
         if not packet.endswith(b"\n"):
             raise ValueError("Truncated frame")
-        lines = engine.read(base64.b64decode(packet[:-1], validate=True))
+        lines = engine.scan(base64.b64decode(packet[:-1], validate=True))
         output.write(json.dumps(lines, ensure_ascii=False).encode("utf-8") + b"\n")
         output.flush()
         del lines, packet

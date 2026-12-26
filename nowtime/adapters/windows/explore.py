@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
+import json
 import re
 from time import monotonic
 
@@ -28,6 +29,7 @@ _EXPLAIN = re.compile(r"教我|演示步骤|说明如何|如何|怎么|怎样|�
 _WRITE = re.compile(r"(?:请|帮我|再|然后|接着|并且|并|最后|随后|先)*(?:(取消勾选|勾选)[「“]?([\w ·-]{1,40})[」”]?"
                     r"|在[「“]?([\w ·-]{1,40}?)[」”]?(?:中|里)(?:输入|填写|写入)(?:「([^」]+)」|“([^”]+)”))")
 _CHANGED = "目标控件、窗口或授权条件已改变，已停止本次探索。"
+_UNCERTAIN = "未核实写入目标和其它控件状态，结果待核实。已保留现场，不会重发。"
 
 
 def _unsafe(name):
@@ -74,6 +76,26 @@ def _requests(words):
     return tuple(result)
 
 
+def _semantic_scope(intent, words):
+    """上层核验原文和写入顺序。这里只绑定本轮授权和 Windows 可核实的控件类型。"""
+    from nowtime.application.actions.control_intent import Scope
+
+    if type(intent) is not Scope or intent.words != words:
+        raise DesktopError("尚未核实当前窗口的操作范围。")
+    requests = []
+    for kind, name, value in intent.writes:
+        if not _unsafe(name):
+            if kind == "edit" and type(value) is str and not (
+                    d._SECRET.search(value) or d._FORBIDDEN_TEXT.search(value.lstrip())):
+                requests.append((50004, name, value))
+                continue
+            if kind == "toggle" and type(value) is bool:
+                requests.append((50002, name, value))
+                continue
+        raise DesktopError("该控件或内容不支持后台写入。")
+    return tuple(requests), intent.labels, intent.navigate
+
+
 @dataclass(frozen=True)
 class _Option:
     """本机保留动作和原始参数，模型仅能选择菜单中的当次编号。"""
@@ -87,10 +109,10 @@ class _Option:
         return self.action.get("text", "")
 
 
-def _navigation(node, words):
+def _navigation(node, words, navigate):
     """允许查找指令逐层进入索引，具体按钮必须与用户点名的对象对应。"""
     role, name = node.role, node.name
-    if not _BROWSING.search(words) or _EXPLAIN.search(words):
+    if not navigate:
         return None
     named = len(name) >= 2 and name in words
     if role == 50000 and (named or _INDEX.fullmatch(name)):
@@ -112,10 +134,72 @@ def _edit_state(api, snap, node, expected, stop):
     return "空白" if current == "" else "已核实填写" if current == expected else "已有内容"
 
 
+def _readable_states(snap, rows, action=None):
+    """按完整窗口的运行时身份核对可读状态。预期只改本步目标，不读取额外编辑框的正文。"""
+    counts = Counter(node.runtime_id for node in snap.controls)
+    states = {}
+    for index, node in enumerate(snap.controls, 1):
+        edit = rows.get(index, {}).get("内容状态")
+        checked = node.checked
+        if action and index == action["id"]:
+            if action["type"] == "set_checked":
+                checked = action["checked"]
+            else:
+                edit = "已核实填写"
+        values = (checked, node.selected, node.expanded, node.range_value, edit)
+        if all(v is None for v in values):
+            continue
+        if not node.runtime_id or counts[node.runtime_id] != 1:
+            raise DesktopError("可读控件的身份不唯一，无法核实本步影响。")
+        states[node.runtime_id] = (node.role, node.name, node.enabled, node.blocked, values)
+    return states
+
+
+def _pages(rows, options, words, limit):
+    """同帧关联行与动作，按可读条数、菜单容量和 UTF-8 大小切页，保留每个本地编号。"""
+    by_id = {o.action["id"]: o for o in options}
+
+    def divide(indices):
+        """任何动作都随对应行展示，另为上、下页预留菜单位置。"""
+        page, choices, used = [], [], 0
+        for index in indices:
+            row, option = rows[index], by_id.get(index)
+            size = len(json.dumps(row, ensure_ascii=False).encode("utf-8"))
+            if option:
+                size += 30 + len(option.label.encode("utf-8"))
+            if page and (len(page) >= d.SUMMARY_LIMIT or used + size > 10500
+                         or option and len(choices) >= max(1, limit - 2)):
+                yield page, choices
+                page, choices, used = [], [], 0
+            page.append(row)
+            used += size
+            if option:
+                choices.append(option)
+        if page:
+            yield page, choices
+
+    pages = list(divide(rows))
+    if len(pages) == 1:
+        return pages
+    # 用户点名、与原话有连续片段重叠的项排在前面。排序不能创建许可，未入首页仍能读取。
+    terms = {words[i:i+2].casefold() for i in range(len(words)-1)}
+    query = words.casefold()
+
+    def rank(index):
+        """只有本轮明确请求的写入和文本相关度可改变排序，不改现场与执行编号。"""
+        name = rows[index]["名称"].casefold()
+        item = by_id.get(index)
+        write = item is not None and item.action["type"] in ("type", "set_checked")
+        score = sum(name[i:i+2] in terms for i in range(len(name)-1))
+        return write, name in query, score
+
+    return list(divide(sorted(rows, key=rank, reverse=True)))
+
+
 class DesktopSurface:
     """一条定稿、一扇获准客户窗。重新观察前禁止再次使用已经发出的提议。"""
 
-    def __init__(self, snapshot, words, *, limit=20):
+    def __init__(self, snapshot, words, *, limit=20, stop=None, intent=None):
         """初始授权仅绑定单窗，不把组合坐标或专业插件对象当普通控件。"""
         if (type(snapshot) is not Snapshot or not snapshot.hwnd or not 1 <= limit <= 64
                 or snapshot.capabilities or not words or d._SECRET.search(words)):
@@ -124,14 +208,27 @@ class DesktopSurface:
         self._owner = window_tree.process(self.pid)
         self._root = d.foreground_root(self.hwnd)
         self._limit = limit
-        self._requests = _requests(words)
-        self._words = re.sub(r"(?:输入|填写|写入)(?:「[^」]*」|“[^”]*”)", "", words)
+        self._stop = stop
+        self._semantic = intent is not None
+        if self._semantic:
+            self._requests, self._words, self._navigate = _semantic_scope(intent, words)
+        else:
+            # 旧的多窗调用方仍使用原来的窄许可。语义校验失败绝不退回旧路径。
+            self._requests = _requests(words)
+            self._words = re.sub(r"(?:输入|填写|写入)(?:「[^」]*」|“[^”]*”)", "", words)
+            self._navigate = bool(_BROWSING.search(self._words) and not _EXPLAIN.search(self._words))
         self._generation = 0
         self._state = None
+        self._view = None
+        self._seen = {}
+        self._page = 0
+        self._paging = False
         self._menu = {}
         self._written = {}
         self._spent = set()
         self._verified = False
+        self._expected = None
+        self._uncertain = False
         self.validate()
 
     def validate(self):
@@ -146,17 +243,15 @@ class DesktopSurface:
 
     def _project(self, api, snap, stop):
         """构造受限读数和可用动作。隐藏句柄、进程、运行时标识、坐标及输入框原值。"""
-        if len(snap.controls) >= 128:
-            raise DesktopError("可见控件太多，无法排除同名目标，请缩小共享范围。")
-        counts = Counter(n.name for n in snap.controls if n.role != 50020)
-        rows, menu, satisfied = [], [], set()
+        counts = Counter(n.name.casefold() for n in snap.controls if n.role != 50020)
+        rows, menu, satisfied = {}, [], set()
         requested = {(role, name): value for role, name, value in self._requests}
         for index, node in enumerate(snap.controls, 1):
             role, name = node.role, node.name
             if role not in _ROLES or _unsafe(name) or node.blocked:
                 continue
             row = {"角色": _ROLES[role], "名称": name}
-            rows.append(row)
+            rows[index] = row
             for field, label in (("selected", "已选中"), ("checked", "已勾选"),
                                  ("expanded", "已展开"), ("range_value", "数值")):
                 value = getattr(node, field)
@@ -164,7 +259,11 @@ class DesktopSurface:
                     row[label] = value
             if not node.enabled:
                 row["不可用"] = True
-            if not node.enabled or not node.runtime_id or counts[name] != 1:
+            if counts[name.casefold()] > 1 and role != 50020:
+                if name in self._words and len(name) >= 2:
+                    raise DesktopError("可见区域含同名目标，请先区分它们。")
+                continue
+            if not node.enabled or not node.runtime_id:
                 continue
             identity = (role, name)
             if identity in requested:
@@ -179,14 +278,17 @@ class DesktopSurface:
                 elif type(node.checked) is bool:
                     if node.checked == wanted:
                         satisfied.add(identity)
-                    elif name.startswith(("显示", "隐藏", "自动换行")) or d.auto_allowed(snap, {"type": "click", "id": index}):
+                    elif (self._semantic or name.startswith(("显示", "隐藏", "自动换行"))
+                          or d.auto_allowed(snap, {"type": "click", "id": index})):
                         menu.append(_Option(("勾选" if wanted else "取消勾选") + name,
                                             {"type": "set_checked", "id": index, "checked": wanted}))
                 continue
-            nav = _navigation(node, self._words)
+            nav = _navigation(node, self._words, self._navigate)
             if nav:
                 menu.append(_Option(f"{nav[0]}{_ROLES[role]}「{name}」", {"type": nav[1], "id": index}))
 
+        if self._expected is not None and _readable_states(snap, rows) != self._expected:
+            raise DesktopError(_UNCERTAIN)
         for identity, rid in self._written.items():
             if identity not in satisfied or not any(n.runtime_id == rid and (n.role, n.name) == identity
                                                     for n in snap.controls):
@@ -204,11 +306,22 @@ class DesktopSurface:
         if not rows:
             raise DesktopError("此窗口未提供可核实的可访问控件，请选择其他区域。")
         self._verified = pending is None
-        return {"控件": rows}, tuple(approved[:self._limit])
+        return rows, tuple(approved)
 
     def _read(self, stop=None):
-        """只对可丢弃的过期采样短时重读，不能据此重放操作。"""
+        """写入后的任一有效读数有反证即停止，后续恢复原状也不能抹掉已经观察到的影响。"""
         self._verified = False
+        if self._uncertain:
+            raise DesktopError(_UNCERTAIN)
+        try:
+            return self._sample(stop)
+        except Exception:
+            self._verified = False
+            self._uncertain = self._expected is not None
+            raise
+
+    def _sample(self, stop):
+        """只对可丢弃的过期采样短时重读，不能据此重放操作。"""
         self.validate()
         with d._session() as api:
             for attempt in range(3):
@@ -225,13 +338,68 @@ class DesktopSurface:
 
     def observe(self):
         """同名同位置但运行时身份变化也会令原选择作废，模型看不到本机绑定详情。"""
-        snap, state, options = self._read()
-        stamp = (snap.title, snap.rect, snap.controls, state, options)
+        self._menu.clear()
+        self._view = None
+        paging, self._paging = self._paging, False
+        try:
+            snap, rows, options = self._read(self._stop)
+        except Exception:
+            self._state = None
+            self._seen.clear()
+            raise
+        stamp = (snap.title, snap.rect, snap.controls, rows, options)
         if stamp != self._state:
+            self._seen.clear()
             self._generation += 1
+            self._page = 0
+            if paging:
+                self._state = None
+                raise DesktopError("翻页时控件已改变，请重新观察。")
         self._state = stamp
-        self._menu = {f"ui-{self._generation}-{i}": item for i, item in enumerate(options, 1)}
-        return {**state, "actions": [{"id": key, "label": item.label} for key, item in self._menu.items()]}
+        pages = _pages(rows, options, self._words, self._limit)
+        visible, choices = pages[self._page]
+        self._seen[self._page] = tuple(dict(row) for row in visible)
+        self._view = {"控件": visible}
+        choices = list(choices)
+        if len(pages) > 1:
+            self._view["覆盖"] = {"范围": "本次可见控件", "全部展示": False, "可展示项": len(rows),
+                                "本页项": len(visible), "当前页": self._page+1, "总页数": len(pages),
+                                "版本": self._generation}
+            for offset, label in ((1, "下一页"), (-1, "上一页")):
+                if 0 <= self._page + offset < len(pages):
+                    choices.append(_Option("仅查看控件摘要" + label + "（不操作窗口）",
+                                           {"type": "inspect_page", "page": self._page + offset}))
+        self._menu = {f"ui-{self._generation}-{i}": item for i, item in enumerate(choices, 1)}
+        return {**self._view, "actions": [{"id": key, "label": item.label,
+                                          "observation": item.action["type"] == "inspect_page"}
+                                         for key, item in self._menu.items()]}
+
+    def page_evidence(self, view):
+        """只合并同一状态下实际展示过的页，回访不复制证据，不对未查看的行作答。"""
+        if self._state is None or self._view is None or self._view != view:
+            raise ValueError("当前观察已过期")
+        return {"控件": [dict(row) for page in sorted(self._seen) for row in self._seen[page]]}
+
+    def local_evidence(self, view):
+        """仅供本机核对同名字段和写入范围，禁止将分页之外的完整数据混入模型上下文。"""
+        if self._state is None or self._view is None or self._view != view:
+            raise ValueError("当前观察已过期")
+        return {"控件": list(self._state[3].values())}
+
+    def reveal_page(self, key, value, stop):
+        """仅推进同一观察的本地页号。窗口变化时取消翻页，不建立实际输入或写入记录。"""
+        self.authorize(key, value)
+        action = self._menu[key].action
+        if action["type"] != "inspect_page":
+            raise ValueError("需要本页的观察编号")
+        d._checkpoint(stop)
+        self.validate()
+        self._menu.clear()
+        self._view = None
+        old, self._page = self._page, action["page"]
+        self._paging = True
+        self._generation += 1
+        return old + 1, self._page + 1
 
     def authorize(self, key, value):
         """菜单以外的提议、附加参数或名称相同的替代文本没有执行许可。"""
@@ -246,29 +414,52 @@ class DesktopSurface:
         """最后一次实际回读需覆盖原话中所有写入子句，不能以模型完成声明替代。"""
         return self._verified
 
+    def requested_writes_satisfied(self):
+        """仅有明确写入目标且本次已逐项核实，才可将初始状态视作已满足。"""
+        return bool(self._semantic and self._requests and self._verified and self._view is not None)
+
     def perform(self, key, value, stop):
         """提交前整窗重绑，提交后独立观察。只调用一次既有后台执行器。"""
         d._checkpoint(stop)
         self.authorize(key, value)
         action = self._menu[key].action
+        if action["type"] == "inspect_page":
+            raise ValueError("查看摘要不能派发为操作")
         self._menu.clear()
+        # 提交前复查如遇到窗口变化或接管，原页同样不能再作为当前证据。
+        stamp = self._state
+        self._view = self._state = None
+        self._seen.clear()
         snap, before, options = self._read(stop)
-        if (snap.title, snap.rect, snap.controls, before, options) != self._state:
+        if (snap.title, snap.rect, snap.controls, before, options) != stamp:
             raise DesktopError(_CHANGED)
         node, kind = snap.controls[action["id"] - 1], action["type"]
+        writing = kind in ("type", "set_checked")
+        expected = _readable_states(snap, before, action) if writing else None
         self._spent.add((node.runtime_id, kind))
         d._checkpoint(stop)
-        background.execute(snap, action, stop)
-        if kind in ("type", "set_checked"):
-            self._written[node.role, node.name] = node.runtime_id
+        # 发生实际导航后重新建立新页面的状态基线。
+        self._expected = expected
+        self._verified = False
+        try:
+            background.execute(snap, action, stop)
+            if writing:
+                self._written[node.role, node.name] = node.runtime_id
+                # 对照两次完整回读，也覆盖异步反转的其它开关。下一次操作前仍沿用这个基线。
+                for _ in range(2):
+                    d._checkpoint(stop, .045)
+                    self._read(stop)
+                return
+        except Exception:
+            self._verified = False
+            self._uncertain = writing
+            raise
         # Invoke 可以异步切页。位置或临时编号变化不足以证明页面确实已切换。
         deadline = monotonic() + 1.5
         while True:
             d._checkpoint(stop, .045)
             current, after, _ = self._read(stop)
-            if kind in ("type", "set_checked"):
-                return  # _project 已验证已写入对象和值。
-            if kind == "click" and before != after:
+            if kind == "click" and list(before.values()) != list(after.values()):
                 return
             if kind in ("select", "expand") and any(
                     (n.role, n.runtime_id, n.name) == (node.role, node.runtime_id, node.name)

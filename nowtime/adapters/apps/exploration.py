@@ -80,7 +80,14 @@ def bind(snapshot, words, stop):
             from nowtime.adapters.windows.visual_surface import VisualSurface
             name, port = "视觉", VisualSurface(win, stop.visual_goal, stop)
         else:
-            name, port = "窗口", DesktopSurface(win, words)
+            # 普通单窗才需要单独提取控件意图，不允许绕开专用宿主或合并多窗授权。
+            intent = None
+            interpret = getattr(stop, "interpret_desktop", None)
+            if not hasattr(snapshot, "clients") and interpret is not None:
+                intent = interpret()
+                if intent is None:
+                    raise DesktopError("尚未核实当前窗口的操作范围。")
+            name, port = "窗口", DesktopSurface(win, words, stop=stop, intent=intent)
         if name in ports:
             raise DesktopError("同类窗口不唯一，请为这轮探索各选一个窗口。")
         ports[name] = port

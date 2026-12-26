@@ -214,6 +214,61 @@ class SamplingTests(unittest.TestCase):
             self.assertTrue(watch.wait_closed())
         self.assertEqual(events, [])
 
+    def test_visible_scan_does_not_stop_at_summary(self):
+        """单次缓存分批核验，128 是摘要容量。敏感字段和禁止操作项在末尾仍须拦截。"""
+        api, ui = Mock(), Mock()
+        root = api.ElementFromHandle.return_value
+        root.CurrentNativeWindowHandle = 0
+        root.CurrentIsPassword = False
+        root.CurrentName = "普通窗口"
+        cache = root.FindAllBuildCache.return_value
+        box = Mock(left=-180, top=32, right=-150, bottom=53)
+        node = Mock(CachedNativeWindowHandle=0, CachedProcessId=19, CachedIsPassword=False,
+                    CachedName="普通条目", CachedBoundingRectangle=box, CachedControlType=50000,
+                    CachedLocalizedControlType="按钮", CachedIsEnabled=True)
+        node.GetCachedPropertyValue.return_value = (91, 82)
+        blocked = Mock(wraps=node, CachedNativeWindowHandle=0, CachedProcessId=19, CachedIsPassword=False,
+                       CachedName="删除", CachedBoundingRectangle=box, CachedControlType=50000,
+                       CachedLocalizedControlType="按钮", CachedIsEnabled=True)
+        blocked.GetCachedPropertyValue.return_value = (91, 83)
+        with (patch.object(d, "_UI", ui),
+              patch.object(d.win32process, "GetWindowThreadProcessId", return_value=(4,19))):
+            for n in (127, 128, 129, 1399, 1400, 1401):
+                with self.subTest(size=n):
+                    cache.Length = n
+                    cache.GetElement.side_effect = lambda index: node if index < n-1 else blocked
+                    self.assertEqual(len(d._scan(api, 10, RECT, True)), min(n, 128))
+                    all_items = d._scan(api, 10, RECT, True, complete=True)
+                    self.assertEqual(len(all_items), n)
+                    self.assertTrue(all_items[-1].blocked)
+                    blocked.CachedIsPassword = True
+                    for complete in (False, True):
+                        with self.assertRaisesRegex(d.DesktopError, "敏感"):
+                            d._scan(api, 10, RECT, True, complete=complete)
+                    blocked.CachedIsPassword = False
+
+    def test_single_image_requires_post_capture_guard(self):
+        """单次普通视觉观察与多分辨率取景一样，截图后若新增敏感字段必须丢弃。"""
+        with (patch.object(d, "_target", return_value=(WIN.pid, WIN.title)),
+              patch.object(d, "_rect", return_value=RECT),
+              patch.object(d, "_client_pixels", return_value=Image.new("RGB", (100, 100))) as pixels,
+              patch.object(d, "_scan", side_effect=[(), d.DesktopError("新增敏感字段")]) as scan):
+            with self.assertRaisesRegex(d.DesktopError, "敏感"):
+                d._observe(None, WIN.hwnd, True, expected=WIN)
+            pixels.assert_called_once()
+            self.assertEqual(scan.call_count, 2)
+
+    def test_visible_scan_cancel_and_expiry(self):
+        """大窗口读数可在批内中止，超时不能将前半截作为完整证据。"""
+        stop = threading.Event()
+        batch = d._indices(Mock(Length=1401), True, stop, time.monotonic())
+        self.assertEqual(next(batch), 0)
+        stop.set()
+        with self.assertRaisesRegex(d.DesktopError, "已取消"):
+            list(batch)
+        with patch.object(d.time, "monotonic", return_value=4), self.assertRaises(d.FrameMoved):
+            list(d._indices(Mock(Length=1401), True, None, 2))
+
     def test_rebuild_only_failed_read_cache(self):
         """工具切换时只重取只读缓存，权限错误、树上限和持续故障不能放行。"""
         api, ui = Mock(), Mock()
@@ -226,7 +281,7 @@ class SamplingTests(unittest.TestCase):
         denied = d.comtypes.COMError(-2147024891, "拒绝访问", None)
         with (patch.object(d, "_UI", ui), patch.object(d.time, "sleep"),
               patch.object(d.win32process, "GetWindowThreadProcessId", return_value=(4,19))):
-            read.side_effect = [fail, Mock(Length=0), Mock(Length=1401)]
+            read.side_effect = [fail, Mock(Length=0), Mock(Length=d._SCAN_LIMIT + 1)]
             self.assertEqual(d._scan(api, 10, RECT, True, complete=True), ())
             self.assertEqual(read.call_count, 2)
             with self.assertRaisesRegex(d.DesktopError, "过多"):

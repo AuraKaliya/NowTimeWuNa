@@ -4,7 +4,7 @@ import re
 
 import numpy as np
 
-from nowtime.adapters.vision import tool_grid, visual_labels as labels, visual_regions as pixels
+from nowtime.adapters.vision import tool_grid, visual_text as labels, visual_regions as pixels
 from nowtime.core.observation import DesktopError
 
 
@@ -64,12 +64,11 @@ def _aligned(box, others):
 
 
 def _rows(image, eyes, grant):
-    """只识别图标列附近，保留同列所有可能同名行，避免整窗缩放丢失短后缀。"""
+    """覆盖图标两侧与整列，右侧开关和没有可见图标的同名行也参加复核。"""
     w, h = image.size
     l, r = min(b[0] for b in eyes), max(b[2] for b in eyes)
-    t, b = min(a[1] for a in eyes), max(a[3] for a in eyes)
-    rect = max(0,l-12), max(0,t-40), min(w,r+220), min(h,b+56)
-    return labels._read(image, rect, grant)
+    rect = max(0, l-320), 0, min(w, r+320), h
+    return labels.read(image, rect, grant)
 
 
 def _matches(lines, name):
@@ -86,7 +85,7 @@ def recovered(lines, local, name):
     if matches:
         row = matches[0][0]
         for text, box, _ in lines:
-            if labels._near(row, box) and box[0] < row[2] and box[2] > row[0]:
+            if labels.near(row, box) and box[0] < row[2] and box[2] > row[0]:
                 if len(text) < 2 or not name.casefold().startswith(text.casefold()):
                     raise DesktopError("两次核对的图层名称不一致，没有点击。")
     return matches
@@ -94,13 +93,13 @@ def recovered(lines, local, name):
 
 def _columns(image):
     """逐列检查完整候选，不受工具栏放大图的数量上限影响。"""
-    candidates = [b for b in tool_grid.isolated(image, max_aspect=2.3) if _eye(image, b)]
+    candidates = [b for b in tool_grid.isolated(image, max_aspect=2.3, strict=True) if _eye(image, b)]
     return [b for b in candidates if _aligned(b, candidates)]
 
 
 def _switch(eyes, row):
     """同排多个相近的开关必须停止，不能把歧义交给自由框选。"""
-    hits = [box for box in eyes if labels._near(box, row)
+    hits = [box for box in eyes if labels.near(box, row)
             and 0 <= max(row[0]-box[2], box[0]-row[2]) <= min(180, 6*(box[2]-box[0]))]
     if len(hits) > 1:
         raise DesktopError("同一图层旁有多个可能的开关，没有点击。")
@@ -127,6 +126,7 @@ def proposal(image, goal, grant):
     if not eyes:
         return None
     lines = _rows(image, eyes, grant)
+    readings = [lines]
     grant.check(grant.frame)
     matches = _matches(lines, goal.target)
     if not matches:
@@ -135,15 +135,18 @@ def proposal(image, goal, grant):
         short = [b for name, b, _ in lines if len(name) >= 2 and goal.target.casefold().startswith(name.casefold())]
         if not short or len(short) > 4:
             return None
-        nearby = [b for b in eyes if any(labels._near(b, row) and 0 < row[0]-b[2] < 155 for row in short)]
+        nearby = [b for b in eyes if any(labels.near(b, row)
+                                         and 0 <= max(row[0]-b[2], b[0]-row[2]) < 155 for row in short)]
         if not nearby:
             return None
-        l = min(b[0] for b in nearby)
+        l = min(b[0] for b in nearby+short)
+        r = max(b[2] for b in nearby+short)
         h = max(row[3]-row[1] for row in short)
         top = min(row[1] for row in short)
         bottom = max(row[3] for row in short)
-        roi = max(0,l-6), max(0,top-h), min(image.width,l+240), min(image.height,bottom+3*h)
-        local = labels._read(image, roi, grant)
+        roi = max(0,l-6), max(0,top-h), min(image.width,max(l+240,r+2*h)), min(image.height,bottom+3*h)
+        local = labels.read(image, roi, grant)
+        readings.append(local)
         grant.check(grant.frame)
         matches = recovered(lines, local, goal.target)
         # 补全名称不能消除首次读取的禁用、锁定提示。
@@ -151,16 +154,17 @@ def proposal(image, goal, grant):
     if not matches or not .9 <= matches[0][1] <= 1:
         return None
     row = matches[0][0]
-    if any(labels._near(row, b) and re.search(r"禁用|锁定|disabled|locked", text, re.I)
+    if any(labels.near(row, b) and re.search(r"禁用|锁定|disabled|locked", text, re.I)
            for text, b, _ in lines):
         raise DesktopError("该图层可能已禁用或锁定，没有点击。")
     switch = _switch(eyes, row)
+    target = None
     if not switch and goal.result == "hidden":
         # 至少两行的眼睛支持同一列，才允许按该列投影到目标行检查轮廓。
         options = []
         for box in eyes:
             l, t, r, b = box
-            if not 0 <= row[0]-r <= 6*(r-l):
+            if not 0 <= max(row[0]-r, l-row[2]) <= 6*(r-l):
                 continue
             y = pixels.center(row)[1]
             candidate = (l, y-(b-t)//2, r, y+(b-t+1)//2)
@@ -168,7 +172,10 @@ def proposal(image, goal, grant):
                     and not any(abs(l-old[0]) <= 2 for old in options)):
                 options.append(candidate)
         if len(options) == 1:
-            return pixels.Target("layer", "goal", options[0], observation_only=True)
-    if switch and switch[2] <= row[0]:
-        return pixels.Target("layer", "goal", switch)
-    return None
+            target = pixels.Target("layer", "goal", options[0], observation_only=True)
+    if switch:
+        target = pixels.Target("layer", "goal", switch)
+    if target:
+        for reading in readings:
+            labels.require_coverage(reading, target)
+    return target

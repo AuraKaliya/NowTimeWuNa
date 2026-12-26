@@ -20,6 +20,10 @@ from nowtime.application.session import Session, Options
 from nowtime.core.observation import Activity, Frame, Snapshot, Source, DesktopError, Takeover
 
 
+_PROPOSAL = surface.VisualSurface.proposal
+_LABEL_CHECK = surface.visual_labels.check
+
+
 def candidate(role, box, key="goal", **extra):
     """合成模型只看到图片，不能调用测试检查器。"""
     return {"candidates": [dict(role=role, box=box, key=key, **extra)]}
@@ -31,8 +35,39 @@ def choose(role, state, key="goal", index=1):
 
 
 def effect(state):
-    """业务判据与像素判断分别验证。"""
-    return dict(effect=state, same_target=True, others_intact=True)
+    """替身报告实际前后读数，不接收期望值。"""
+    before = {"selected":"inactive","hidden":"visible","opened":"closed","down":"scrollable",
+              "connected":"free","checked":"unchecked","unchecked":"checked"}
+    return dict(before=before[state], after=state, same_target=True, others_intact=True)
+
+
+def intent(kind, target, result="selected", *, other="", navigate=False, constraints=()):
+    """仅为合成输入生成受控语义输出。"""
+    return dict(kind=kind, target=target, result=result, other=other,
+                navigation=navigate, constraints=[dict(clause=c, scope="no_activation" if kind=="find" else "others", objects=[]) for c in constraints])
+
+
+def interpretation(words):
+    """本组原始回归样例使用独立的定稿解释，未列出的原话不匹配任何执行协议。"""
+    return {
+        **{s:intent("tool", "裁切") for s in ("选中裁切工具","帮我选中裁切工具","再次选中裁切工具","点击裁切工具")},
+        "选中画笔工具":intent("tool","画笔"),
+        "找到裁切图标":intent("find","裁切图标","located"),
+        "找到导出入口，先别导出":intent("find","导出入口","located",navigate=True,constraints=["先别导出"]),
+        "找到编号工具":intent("find","编号工具","located",navigate=True),
+        "隐藏草稿层":intent("layer","草稿","hidden"),
+        "隐藏草稿一图层":intent("layer","草稿一","hidden"),
+        "把颜色输出连接到基础色输入":intent("connect","颜色输出","connected",other="基础色输入"),
+        "为什么刚才的红线不见了？":{"mode":"read"},
+        "找到上次那个工具":{"mode":"previous"},
+    }.get(words)
+
+
+def highlight(draw, left=20):
+    """选中底板变化，图标本身仍然可见。"""
+    draw.rectangle((left-6, 96, left+34, 134), fill="#5676aa")
+    draw.line([(left+3,103), (left+3,124), (left+25,124)], "white", 3)
+    draw.line([(left+1,107), (left+21,107), (left+21,127)], "white", 3)
 
 
 def scene(selected=False):
@@ -61,22 +96,23 @@ class Rules(TestCase):
                 ("重新选择右侧工具栏的矩形工具", "矩形", "rectangle"),
                 ("再次找到并选中笔刷工具", "笔刷", "brush")):
             with self.subTest(words=words):
-                goal = visual_goal.parse(words)
+                goal = visual_goal.decode(intent("tool", name), words)
                 self.assertEqual(goal, visual_goal.Goal("tool", name, "selected"))
                 self.assertEqual(goal.category, category)
         for words in ("再次选中它", "再选中上次那个工具", "再次按上次位置选中裁切工具", "不要再次选中裁切工具",
                       "如果需要再次选中裁切工具", "是否再次选中裁切工具", "再次选中裁切工具吗",
                       "再次选中裁切工具并将草稿图层隐藏", "找到裁切工具再选中画笔工具",
                       "先找到图层面板再次选中裁切工具", "找到裁切工具并点击它"):
-            self.assertIsNone(visual_goal.parse(words), words)
+            with self.subTest(words=words), self.assertRaises(ValueError):
+                visual_goal.decode(intent("tool", "裁切" if "裁切" in words else "上次那个工具"), words)
 
     def test_tool_lookup_shares_category_only(self):
         """同一工具的别名可查询同一类别，查找目标与权限仍按当轮原话保留。"""
         for name in ("裁剪图标", "裁切工具", "剪裁"):
-            lookup = visual_goal.parse("找到" + name)
+            lookup = visual_goal.decode(intent("find", name, "located"), "找到" + name)
             self.assertEqual(lookup, visual_goal.Goal("find", name, "located"))
             self.assertEqual(lookup.category, "crop")
-        self.assertEqual(visual_goal.parse("找到自定义裁切图标").category, "find")
+        self.assertEqual(visual_goal.decode(intent("find","自定义裁切图标","located"), "找到自定义裁切图标").category, "find")
 
     def test_intent_and_negatives(self):
         """找入口不激活，疑问、复合风险与否定不增加许可。"""
@@ -85,11 +121,15 @@ class Rules(TestCase):
                 ("把草稿那一层藏起来，别动其他层", "layer", "草稿"), ("打开图层面板", "panel", "图层"),
                 ("将左边的颜色输出连接到右边的基础色输入", "connect", "左边的颜色输出")):
             with self.subTest(words=words):
-                parsed = visual_goal.parse(words)
+                raw = intent(kind, goal, "hidden" if kind=="layer" else visual_goal.RESULTS[kind][0],
+                             other="右边的基础色输入" if kind=="connect" else "",
+                             constraints=["别动其他层"] if "别动其他层" in words else [])
+                parsed = visual_goal.decode(raw, words)
                 self.assertEqual((parsed.kind, parsed.target), (kind, goal))
         for words in ("请勿选中橡皮工具", "怎么选中裁切工具", "点击下载", "别隐藏图层", "能否帮我打开图层面板",
                       "删除草稿层", "隐藏草稿图层再把文件保存", "选中画笔工具？", "找到导出按钮并点击删除"):
-            self.assertIsNone(visual_goal.parse(words), words)
+            with self.subTest(words=words), self.assertRaises(ValueError):
+                visual_goal.decode(intent("tool", "裁切" if "裁切" in words else "上次那个工具"), words)
 
     def test_permissions(self):
         """无画面、跟随、多窗、只读、没有单独授权的经验均拒绝。"""
@@ -127,11 +167,14 @@ class Rules(TestCase):
         """图层的实际名字不能被量词规则截短。"""
         for words, target in (("隐藏名为草稿一图层", "草稿一"), ("显示出草稿图层", "草稿"),
                               ("隐藏名为“草稿一个”的图层", "草稿一个"), ("显示草稿个图层", "草稿个")):
-            self.assertEqual(visual_goal.parse(words).target, target)
-        for words in ("隐藏第一个图层", "隐藏图层", "隐藏那一层", "如果需要将颜色输出连接到基础色输入"):
-            self.assertIsNone(visual_goal.parse(words))
-        self.assertEqual(visual_goal.bind(visual_goal.parse("找到上次那个工具"),
-                                         visual_goal.parse("选中裁切工具")).target, "裁切工具")
+            self.assertEqual(visual_goal.decode(intent("layer",target,"hidden" if "隐藏" in words else "visible"), words).target, target)
+        for words,name in (("隐藏第一个图层","第一个"),("隐藏图层",""),("隐藏那一层","那一层"),
+                           ("如果需要将颜色输出连接到基础色输入","颜色"),("隐藏「雾一」图层","雾")):
+            with self.subTest(words=words), self.assertRaises(ValueError):
+                visual_goal.decode(intent("layer",name,"hidden"), words)
+        previous = visual_goal.Goal("tool","裁切","selected")
+        self.assertEqual(visual_goal.decode({"mode":"previous"}, "找到上次那个工具", previous),
+                         visual_goal.Goal("find","裁切","located"))
 
     def test_intermediate_port(self):
         """按下前拒绝沿途可能误接的第三个端口。"""
@@ -223,10 +266,14 @@ class DailyVisual(TestCase):
         self.mutate(ImageDraw.Draw(self.pixels), kind, regions.center(box), end)
         return self.pixels.copy()
 
-    def run_task(self, words, replies):
+    def run_task(self, words, replies, *, semantic=None):
         """经正式入口发送原话。每次模型调用只能消耗一项受控回复。"""
         self.session.begin(words)
-        stream = iter(replies)
+        first = interpretation(words)
+        if semantic is None:
+            semantic = ([first] * (2 if first.get("kind") and (first["kind"] != "find" or first["navigation"]) else 1)
+                        if first else [])
+        stream = iter([*semantic, *replies])
 
         def model(provider, messages, stop):
             """记录消息结构，仅合成新画面。"""
@@ -240,6 +287,57 @@ class DailyVisual(TestCase):
                question=words, steps=[], work=lambda f: f(self.stop, self.post))
         standard.LiveLink.request(NS(owner=c, current=self.session))
 
+    def test_paged_and_blind(self):
+        """第二页有真实候选，末次回读不能见到原话、期望值、经验或指定动作。"""
+        from nowtime.adapters.vision.tool_grid import IconPage
+
+        pages = [IconPage((box,),box,i,2) for i,box in enumerate(((20,20,50,50),(20,100,50,130)), 1)]
+        self.mutate = lambda draw, *_: highlight(draw)
+        with patch.object(regions, "icon_pages", return_value=pages):
+            self.run_task("选中裁切工具", [{"icon":0}, {"icon":1}, choose("tool","inactive"), {"name":"裁切"}, effect("selected")])
+        self.inputs.assert_called_once()
+        check = json.loads(self.model.call_args_list[-1].args[1][1]["content"][0]["text"])
+        self.assertEqual(check, {"观察类别":"tool", "对象":"裁切", "另一端":""})
+
+    def test_duplicate_paged(self):
+        """第二页又有目标时不采用第一页的唯一结论。"""
+        from nowtime.adapters.vision.tool_grid import IconPage
+
+        pages = [IconPage((box,),box,i,2) for i,box in enumerate(((20,20,50,50),(20,100,50,130)), 1)]
+        with patch.object(regions, "icon_pages", return_value=pages), self.assertRaises(DesktopError):
+            self.run_task("选中裁切工具", [{"icon":1}, {"icon":1}])
+        self.inputs.assert_not_called()
+
+    def test_partial_after_zoom(self):
+        """过载后切回总览不能抹掉缺页信息，仍然不能点击。"""
+        with patch.object(regions, "icon_pages", side_effect=ValueError), self.assertRaises(DesktopError):
+            self.run_task("选中裁切工具", [{"look":[0,0,500,500]}, {"overview":True},
+                          candidate("tool",[20,100,50,130]), choose("tool","inactive")])
+        self.inputs.assert_not_called()
+
+    def test_multiple_views(self):
+        """补看次数由新视野决定，第三次仍可回投原图。"""
+        self.mutate = lambda draw, *_: highlight(draw)
+        self.run_task("选中裁切工具", [{"look":[0,0,800,800]}, {"look":[0,0,500,500]}, {"look":[0,0,500,500]},
+                      candidate("tool",[100,500,250,650]), choose("tool","inactive"), effect("selected")])
+        self.inputs.assert_called_once()
+
+    def test_visual_checkbox(self):
+        """从未出现的复选行经原图、实际开关读数和无提示核验三者确认。"""
+        from tests.vision.test_visual_rows import scene as switches
+
+        self.pixels, lines, boxes = switches(switch=True, selected=None)
+        updated, _, _ = switches(switch=True, selected=None, checked=(2,))
+        self.mutate = lambda *_: self.pixels.paste(updated)
+        self.labels.side_effect = _LABEL_CHECK
+        with (patch.object(surface.VisualSurface, "proposal", _PROPOSAL),
+              patch.object(surface.visual_labels.gpu_ocr, "available", return_value=True),
+              patch.object(surface.visual_labels.visual_text, "read", return_value=lines)):
+            self.run_task("让 Tide 处于打钩状态", [{"accept":True}, choose("toggle","unchecked"), effect("checked")],
+                          semantic=[intent("toggle","Tide","checked")]*2)
+        self.assertEqual(self.inputs.call_args.args[4], boxes[2])
+        self.assertEqual(self.events[-1][0], "result")
+
     def test_zoom_tool_and_history(self):
         """从原图裁切重新定位。经历通道和终态复核后才写入经验。"""
         self.session.options = replace(self.opts, visual_memory=True)
@@ -247,7 +345,7 @@ class DailyVisual(TestCase):
         def clicked(draw, kind, point, end):
             self.assertEqual(kind, "click")
             self.assertTrue(20 < point[0] < 50 and 100 < point[1] < 130)
-            draw.rectangle((20,100,49,129), fill="blue")
+            highlight(draw)
 
         self.mutate = clicked
         self.run_task("帮我选中裁切工具", [
@@ -257,8 +355,8 @@ class DailyVisual(TestCase):
         self.store.remember.assert_called_once_with("crop", ["crop","top_left"], active=ANY)
         self.assertEqual(self.inputs.call_count, 1)
         self.assertEqual(self.fence.last.effect, "已满足")
-        self.assertEqual(self.model.call_count, 4)
-        first = self.model.call_args_list[0].args[1][1]["content"]
+        self.assertEqual(self.model.call_count, 6)
+        first = self.model.call_args_list[2].args[1][1]["content"]
         self.assertIn("view", first[0]["text"])
         self.assertTrue(first[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
         self.assertNotIn("样本", first[0]["text"])
@@ -273,13 +371,13 @@ class DailyVisual(TestCase):
         def clicked(draw, kind, point, end):
             self.assertEqual(kind, "click")
             self.assertTrue(920 < point[0] < 950 and 100 < point[1] < 130)
-            draw.rectangle((920, 100, 949, 129), fill="blue")
+            highlight(draw, 920)
 
         self.mutate = clicked
         self.run_task("再次选中裁切工具", [
             candidate("tool", [920, 100, 950, 130]), choose("tool", "inactive"), effect("selected")])
         self.store.paths.assert_called_once_with("crop")
-        first = json.loads(self.model.call_args_list[0].args[1][1]["content"][0]["text"])
+        first = json.loads(self.model.call_args_list[2].args[1][1]["content"][0]["text"])
         self.assertEqual(first["经验"], [["crop", "top_left"]])
         self.assertEqual(self.inputs.call_count, 1)
         self.store.remember.assert_called_once_with("crop", ["crop", "top_right"], active=ANY)
@@ -308,13 +406,13 @@ class DailyVisual(TestCase):
         self.pixels = scene()
         self.store.reset_mock()
         self.model.reset_mock()
-        self.mutate = lambda draw, *_: draw.rectangle((20, 100, 49, 129), fill="blue")
+        self.mutate = lambda draw, *_: highlight(draw)
         self.run_task("再次选中裁切工具", [
             candidate("tool", [20, 100, 50, 130]), choose("tool", "inactive"), effect("selected")])
         self.assertEqual(self.inputs.call_count, 1)
         self.store.paths.assert_not_called()
         self.store.remember.assert_not_called()
-        first = json.loads(self.model.call_args_list[0].args[1][1]["content"][0]["text"])
+        first = json.loads(self.model.call_args_list[2].args[1][1]["content"][0]["text"])
         self.assertEqual(first["经验"], [])
 
     def test_explore_then_locate(self):
@@ -447,7 +545,7 @@ class DailyVisual(TestCase):
             self.run_task("请清除当前软件的探索经验！", [])
             registry.assert_called_once_with("clear_visual_experience")
             self.assertEqual(self.events[-1][0], "result")
-        self.model.assert_not_called()
+        self.assertEqual(self.model.call_count, 1)  # 只有前一轮只读指代，清除不联系模型
 
     def test_no_write_on_ambiguous_link(self):
         """模型误判现有连线不能成为已达成的依据。"""
@@ -475,7 +573,7 @@ class DailyVisual(TestCase):
         """动作后审查失败保留未核实状态，清理像素和反向引用。"""
         self.session.options = replace(self.opts, visual_memory=True)
         captured = []
-        self.mutate = lambda draw, *_: draw.rectangle((20,100,49,129), fill="blue")
+        self.mutate = lambda draw, *_: highlight(draw)
         original = surface.VisualSurface.close
 
         def close(port):
@@ -498,7 +596,7 @@ class DailyVisual(TestCase):
         def verify():
             workflow = self.model.call_args.args[2].reserve_review.__self__
             self.assertIsInstance(workflow, VisualWorkflow)
-            workflow.calls.extend([{}]*20)
+            workflow.calls.extend([{}]*(workflow.guard.budget.allowance - workflow.guard.budget.intake - 2))
             return choose("tool", "inactive")
 
         with self.assertRaisesRegex(DesktopError, "观察上限"):
@@ -513,7 +611,7 @@ class DailyVisual(TestCase):
         self.assertEqual(self.events[-1][0], "result")
         self.inputs.assert_called_once()
         self.assertEqual(self.inputs.call_args.kwargs["purpose"], "layer")
-        self.assertEqual(self.model.call_count, 3)
+        self.assertEqual(self.model.call_count, 5)
 
     def test_observation_only_is_not_clickable(self):
         """空心轮廓只可核实隐藏，复核误认为可见也不能反向切换。"""
@@ -528,7 +626,8 @@ class DailyVisual(TestCase):
         with self.assertRaises(DesktopError):
             self.run_task("找到导出入口，先别导出", [{"accept": True}])
         self.inputs.assert_not_called()
-        self.model.assert_not_called()
+        self.assertEqual(self.model.call_count, 2)  # 拒绝越界提名，不发送图像
+        self.assertTrue(all(type(call.args[1][1]["content"]) is str for call in self.model.call_args_list))
 
     def test_active_layer(self):
         """实际切换眼睛并核对邻行和复核时原话中的名称。"""

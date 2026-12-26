@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from nowtime.adapters.vision import menu_view as menu, visual_labels as labels
+from nowtime.adapters.vision.ocr.coverage import Labels
 from nowtime.adapters.vision.visual_regions import Target, center
 from nowtime.application.actions.visual_goal import Goal
 from nowtime.core.observation import DesktopError, Takeover
@@ -103,6 +104,9 @@ class MenuView(TestCase):
         self.assertEqual(self.propose(lines, [("导出", self.entry, .99)]).role, "find")
         for second in ([], [("导出", self.entry, .82)], [("立即导出", self.entry, 1.)]):
             self.assertIsNone(self.propose(lines, second))
+        partial = Labels([("导出", self.entry, .99)], [self.entry], self.entry)
+        with self.assertRaisesRegex(DesktopError, "无法辨认"):
+            self.propose(lines, partial)
 
     def test_long_menu_reaches_bottom(self):
         """对长下拉菜单检查完整窗口，图标位置和颜色主题不固定。"""

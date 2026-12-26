@@ -42,6 +42,7 @@ class Choice:
     app: str
     key: str
     label: str
+    observation: bool = False
 
 
 def observe(ports):
@@ -59,7 +60,7 @@ def observe(ports):
                     or key in identifiers or len(label) > 120 or len(choices) >= 64):
                 raise DesktopError("应用操作菜单无效。")
             identifiers.add(key)
-            choices.append(Choice(name, key, label))
+            choices.append(Choice(name, key, label, item.get("observation") is True))
     return states, choices
 
 
@@ -108,6 +109,9 @@ def model_context(packet):
     return result
 
 
+_MAX_PAGE_READS = 12
+
+
 class Workflow(StructuredRequests):
     """仅在本轮显式绑定的能力内执行。不得切换本地代答或对已提交操作重试。"""
 
@@ -129,6 +133,9 @@ class Workflow(StructuredRequests):
         self.invalid = 0
         self.submissions = 0
         self.snapshots = 0
+        self.page_reads = 0
+        self._pages = set()
+        self._revisits = 0
 
     def see(self, stop):
         """回读所有应用。操作者中止后不再触发新观察或后续操作。"""
@@ -141,6 +148,24 @@ class Workflow(StructuredRequests):
         """提交前复查所有依赖来源，资源执行期间独占会话的执行许可。"""
         if self.see(stop) != before:
             raise DesktopError("操作前现场已改变，已停止旧计划。")
+        if choice.observation:
+            # 控件摘要换页不向应用发送任何输入。不能借此累计操作、解锁写权限或声明完成。
+            if choice not in before[1]:
+                raise DesktopError("只读观察编号已失效。")
+            self.guard.check(frame)
+            self.guard.authorize(choice, value, before[0], self.trace)
+            if self.page_reads >= _MAX_PAGE_READS:
+                raise DesktopError("本轮已达只读观察上限，请缩小范围。")
+            source, target = self.ports[choice.app].reveal_page(choice.key, value, stop)
+            current = self.see(stop)
+            self.page_reads += 1
+            self._pages.add((choice.app, source))
+            destination = (choice.app, target)
+            self._revisits = self._revisits + 1 if destination in self._pages else 0
+            if self._revisits >= 2:
+                raise DesktopError("连续重复查看旧页，没有获得新信息。")
+            self._pages.add(destination)
+            return current
         uid = uuid4().hex
         self.fence.start(uid)
         result = ActionResult(uid, "未发出", "未满足")
@@ -164,11 +189,38 @@ class Workflow(StructuredRequests):
                 if after == before[0] and menu == before[1]:
                     raise DesktopError("未能观察到操作效果。")
             result = ActionResult(uid, "已受理", "已满足")
+            self._pages.clear()
+            self._revisits = 0
             self.trace.append({"应用": choice.app, "标识": choice.key, "操作": choice.label, "值": value,
                                "回读": after[choice.app]})
             return after, menu
         finally:
             self.fence.finish(result)
+
+    def page_summary(self, states, words, answer=()):
+        """仅在本次已展示的同帧页中选取相关读数。包含总数说明，不能把摘要当成所有证据。"""
+        view = states.get("窗口", {})
+        if not self.page_reads or "覆盖" not in view:
+            return {}
+        rows = self.ports["窗口"].page_evidence(view)["控件"]
+        fields = [r["名称"] for r in rows if r["角色"] in ("文本", "标题", "状态", "列名")
+                  and r not in view["控件"]]
+        if not fields:
+            return {}
+        # 字符相邻关系仅影响证据的展示顺序，不用于判断授权或答案正确性。
+        def score(text):
+            """优先保留拟答值的出处和与用户原文相邻字重合的行。"""
+            return (any(value in text for value in answer or ()),
+                    sum(text[i:i+2] in words for i in range(len(text)-1)))
+
+        excerpt = []
+        budget = 4000
+        for text in sorted(fields, key=score, reverse=True):
+            size = len(json.dumps(text, ensure_ascii=False).encode("utf8")) + 2
+            if size <= budget:
+                excerpt.append(text)
+                budget -= size
+        return {"已查看其它页": {"文本摘要": excerpt, "省略条数": len(fields)-len(excerpt)}}
 
     def plan(self, session, provider, frame, words, stop, post):
         """标准文本会话的入口。按步骤取新观察，完成声明必须再通过只读复核。"""
@@ -176,12 +228,17 @@ class Workflow(StructuredRequests):
         if not frame.autonomous or self.finished or self.calls or session.closed.is_set():
             raise DesktopError("当前任务已失效。")
         current = self.see(stop)
-        for step in range(self.limit + 1):
+        while True:
             states, choices = current
             if self.execution:
                 choices = self.guard.planning_choices(states, choices, self.trace)
             data = {"用户原话": words, "现场": states, "已生效历史": self.trace,
                     "菜单": {i: [c.app, c.label] for i, c in enumerate(choices, 1)}}
+            data.update(self.page_summary(states, words))
+            if any(c.observation for c in choices):
+                data["只读翻页"] = {"剩余次数": _MAX_PAGE_READS - self.page_reads,
+                                   "已查看页": sorted(self._pages),
+                                   "说明": "只刷新本地摘要，不操作窗口。按需查看新页，避免重复翻页。"}
             for attempt in range(2):
                 raw = None
                 try:
@@ -204,10 +261,13 @@ class Workflow(StructuredRequests):
             if choice is None:
                 self.finish(provider, frame, words, value, current, stop, post)
                 return
-            if step == self.limit:
+            if not choice.observation and len(self.trace) >= self.limit:
                 raise DesktopError("本轮已达动作上限。")
             current = self.submit(choice, value, current, stop, frame)
-            self.guard.checkpoint(len(self.trace), stop, post)
+            if choice.observation:
+                post("status", "正在核对新一页控件…")
+            else:
+                self.guard.checkpoint(len(self.trace), stop, post)
             if stop.is_set():
                 return
 
@@ -216,6 +276,7 @@ class Workflow(StructuredRequests):
         if self.see(stop) != current:
             raise DesktopError("复核前现场已变化。")
         data = {"用户原话": words, "最新内容": current[0], "已生效历史": self.trace, "拟答复": answer}
+        data.update(self.page_summary(current[0], words, answer))
         check = self.request(provider, frame, REVIEW, model_context(data), stop)
         if set(check) != {"verdict"} or check["verdict"] not in ("satisfied", "unknown", "blocked"):
             raise DesktopError("复核格式无效。")

@@ -255,8 +255,7 @@ class LiveLink:
                     s.planner.plan(s, provider, frame, goal, stop, post)
                     return
                 from nowtime.application.conversation import locate
-                if (not steps and getattr(frame, "detail", None) and locate.requested(goal)
-                        and (not s.options.operate or getattr(s.options, "visual_explore", False))):
+                if not steps and getattr(frame, "detail", None) and not s.options.operate and locate.requested(goal):
                     post("status", "正在定位预览中的候选…")
                     message, position = locate.mark(provider, frame, goal, stop, lambda: s.feed.latest(max_age=1.5))
                     if not stop.is_set() and not s.closed.is_set():
@@ -268,7 +267,6 @@ class LiveLink:
                     return
                 if frame.autonomous and not steps:
                     from nowtime.application.actions.evidence import model_answer
-                    from nowtime.application.actions import visual_goal
 
                     def explain():
                         """仅以普通图文协议回答，任何模型输出都不会作为工具提议。"""
@@ -286,25 +284,16 @@ class LiveLink:
                         turns.live(provider, frame, history, goal, dialogue, (), "chat", stop, answer)
                         return
                     visual = getattr(s.options, "visual_explore", False)
-                    if visual and visual_goal.read_only(goal):
-                        explain()
+                    if visual:
+                        # 开放式语义入口不允许失败后回退到旧的任意动作提议。
+                        if not daily.run(s, provider, frame, goal, stop, post, fence, explain=explain):
+                            explain()
                         return
-                    bound = visual and (visual_goal.parse(goal) or visual_goal.clearing(goal))
-                    plan = None if bound else s.resolve_local(frame, goal)
+                    plan = s.resolve_local(frame, goal)
                     if plan:
                         post("proposal", plan)
                         return
-                    if visual and not bound:
-                        # 视觉模式不得把未绑定的自然语言转给可自由提议点击的旧路径。
-                        if any(word in goal for word in ("图层", "把它", "上一", "选中", "隐藏", "连接到", "点击")):
-                            post("error", "请明确指定要操作的工具、图层名称或两个端口。没有发送输入。")
-                        else:
-                            explain()
-                        return
                     if daily.run(s, provider, frame, goal, stop, post, fence):
-                        return
-                    if visual:
-                        explain()
                         return
                 post("status", "正在看…" if mode == "chat" else "正在分析窗口…")
                 turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post)

@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 from nowtime.adapters.vision import visual_labels, visual_layers, visual_regions as pixels
+from nowtime.adapters.vision.ocr.coverage import Labels
 from nowtime.application.actions.visual_goal import Goal
 from nowtime.core.observation import DesktopError, Takeover
 
@@ -43,7 +44,7 @@ class LayerCandidates(TestCase):
 
     def setUp(self):
         """初始目标名同时具有更短的前缀同名行。"""
-        self.read = self.enterContext(patch.object(visual_labels, "_read"))
+        self.read = self.enterContext(patch.object(visual_labels.visual_text, "read"))
         self.grant = Mock()
         self.grant.options.visual_explore = self.grant.options.source.vision = True
         self.goal = Goal("layer", "草稿一", "hidden")
@@ -102,6 +103,31 @@ class LayerCandidates(TestCase):
             for x in range(15, 360, 30):
                 draw.rectangle((x-9, y-9, x+9, y+9), outline="white", width=2)
         self.assertEqual(pixels.center(self.propose().box), (405, 146))
+
+    def test_switch_can_be_right_of_the_name(self):
+        """文字可位于开关左侧，整列均须读到，不能遗漏远端的同名行。"""
+        left = [(name, (285, t, 357, b), score) for name, (_, t, _, b), score in self.lines]
+        self.read.return_value = left
+        self.assertEqual(pixels.center(self.propose().box), (405, 146))
+        l, t, r, b = self.read.call_args.args[1]
+        self.assertLess(l, 285)
+        self.assertEqual((t,b), (0,self.image.height))
+        self.assertGreater(r, 416)
+        self.read.return_value = [*left, ("草稿一", (285,350,357,370), .96)]
+        with self.assertRaisesRegex(DesktopError, "同名"):
+            self.propose()
+
+    def test_partial_recovery_keeps_unknown_rows(self):
+        """补全后缀不等于排除同名。主读和补读的未决区域都参与判断。"""
+        short = self.lines.copy()
+        short[1] = ("草稿", *short[1][1:])
+        region = (0,0,*self.image.size)
+        for index in (0,1):
+            reads = [short, [self.lines[1]]]
+            reads[index] = Labels(reads[index], [(466,202,528,222)], region)
+            self.read.side_effect = reads
+            with self.assertRaisesRegex(DesktopError, "同名"):
+                self.propose()
 
     def test_multiple_columns_and_incomplete_label(self):
         """无法区分哪一列是目标时不按远近猜测；也不能仅由名称前缀确定目标。"""

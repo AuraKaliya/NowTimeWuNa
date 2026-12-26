@@ -125,6 +125,41 @@ class GPUOCRTest(unittest.TestCase):
         self.assertFalse(w.latest(frame()))
         self.assertTrue(w.wait_closed())
 
+    def test_truncation_survives_score_filter(self):
+        """第 97 个框未被处理。即使前 96 个中一条被过滤，也不能宣称读完。"""
+        raw = {"lines": [["同行", [10, 5*y, 40, 5*y+3], .94] for y in range(95)],
+               "limits": ["boxes"], "unread": [[5, 600, 80, 700]]}
+        worker = self.start("print('ready')\ninput()\nprint(" + repr(json.dumps(raw)) + ")\ninput()")
+        worker.submit(frame())
+        batch = self.wait(lambda: worker.reading(frame()))
+        self.assertEqual(len(batch.lines), 95)
+        self.assertEqual(batch.lines, worker.latest(frame()))
+        self.assertEqual(batch.limits, ("boxes",))
+        self.assertEqual(batch.unread, ((5, 600, 80, 700),))
+        self.assertNotIn("同行", repr(batch))
+        self.assertIsNone(worker.reading(frame(hwnd=12)))
+        worker.close()
+        self.assertIsNone(worker.reading(frame()))
+
+    def test_unknown_coverage_only_supports_legacy_reader(self):
+        """旧版管道中的数组仍能供本机标注，但无法证明范围完整。"""
+        worker = self.start(_ECHO)
+        worker.submit(frame())
+        batch = self.wait(lambda: worker.reading(frame()))
+        self.assertEqual(batch.limits, ("legacy",))
+        self.assertEqual(batch.lines, worker.latest(frame()))
+
+    def test_empty_reading_and_invalid_coverage(self):
+        """已读空白区域与尚未收到消息分开；拒绝不完整或畸形的覆盖声明。"""
+        blank = {"lines": [], "unread": [], "limits": []}
+        self.assertEqual(gpu_ocr._decode_reading(json.dumps(blank).encode()).lines, ())
+        for change in ({"limits": ["unknown"]}, {"limits": ["boxes", "boxes"]},
+                       {"limits": ["boxes"]}, {"unread": [[1, 2, True, 4]]},
+                       {"unread": [[1, 2, 3, 4]] * 97}, {"unread": [[1, 2, 3, 1001]]},
+                       {"scope": "other"}, {"lines": False}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                gpu_ocr._decode_reading(json.dumps(blank | change).encode())
+
     def test_stop_inflight_before_callback(self):
         w = self.start("print('ready')\ninput()\ntime.sleep(15)")
         w.submit(frame())

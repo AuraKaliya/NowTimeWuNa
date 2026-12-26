@@ -7,6 +7,9 @@ from dataclasses import replace
 from time import monotonic
 from unittest.mock import patch
 
+from PIL import Image, ImageDraw
+
+from nowtime.adapters.vision import visual_regions
 from nowtime.adapters.windows import foreground
 from nowtime.application.conversation import locate, turns
 from nowtime.core.profiles import Provider
@@ -14,7 +17,7 @@ from tests.vision.test_scene_understanding import TOOL, decode, sample
 
 
 _FOUND = '{"matches":[[599,308,631,360]]}'
-_OK = '{"unique":true,"matched":true}'
+_OK = '{"matches":[[570,428,682,575]]}'
 
 
 class ReadOnlyLocator(unittest.TestCase):
@@ -68,7 +71,7 @@ class ReadOnlyLocator(unittest.TestCase):
         self.stream.assert_not_called()
 
     def test_reprojects_original_pixels_without_sending_controls(self):
-        """整窗、局部、笔画位置及最终预览均与原始窗口像素对应。"""
+        """复核须独立给出笔画位置。固定格子不以目标为中心，不带粉框、提案或预期答复。"""
         self.stream.side_effect = [iter([_FOUND[:8], _FOUND[8:]]), iter([_OK])]
         text, (x, y) = self.mark()
         self.assertIn("候选", text)
@@ -85,8 +88,66 @@ class ReadOnlyLocator(unittest.TestCase):
             self.assertTrue(parts[1]["image_url"]["url"].endswith(self.frame.image))
             if i:
                 detail = decode(parts[2]["image_url"]["url"].split(",")[1])
-                self.assertLess(detail.width, 512)
-                self.assertGreater(detail.getpixel((detail.width // 2, detail.height // 2))[0], 210)
+                self.assertEqual(detail.size, (480,360))
+                self.assertGreater(detail.getpixel((300,180))[0], 210)
+                self.assertLess(detail.getpixel((240,180))[0], 110)
+                original = locate.scene._crop(self.frame, (880,180,1360,540))
+                self.assertEqual(detail.tobytes(), decode(visual_regions.jpeg(original)).tobytes())
+
+    def dense(self):
+        """两个分离的工具栏，各五十格，实际候选在末页最后一格。"""
+        image = Image.new("RGB", (1920,1080), "#393939")
+        draw = ImageDraw.Draw(image)
+        for start in (50, 1156):
+            for i in range(5):
+                for j in range(10):
+                    x, y = start+42*i, 84+42*j
+                    draw.rectangle((x-11,y-11,x+10,y+10), outline="white", width=2)
+        frame = sample(pixels=image)
+        self.enterContext(patch.object(locate, "monotonic", return_value=frame.created))
+        return frame
+
+    def test_last_page_and_independent_reprojection(self):
+        """首页没有不等于找不到。编号仅对本页有效，末页命中仍需重新定位。"""
+        frame = self.dense()
+        self.stream.side_effect = [['{"icon":0}'], ['{"icon":50}'], ['{"matches":[[225,739,292,828]]}']]
+        _, point = self.mark(frame=frame, words="标出方边图标")
+        self.assertIsNotNone(point)
+        self.assertAlmostEqual(point[0], 1324/1919, delta=.002)
+        self.assertAlmostEqual(point[1], 462/1079, delta=.002)
+        self.assertEqual(self.stream.call_count, 3)
+        for i, call in enumerate(self.stream.call_args_list, 1):
+            messages = call.args[1]
+            metadata = json.loads(messages[1]["content"][0]["text"])
+            if i < 3:
+                self.assertEqual((metadata["页码"], metadata["总页数"]), (i, 2))
+                self.assertEqual(messages[0]["content"], locate.visual.ICON)
+            else:
+                self.assertEqual(metadata, {"对象":"方边图标"})
+        # 对照图标虽很相似，复核框落在上方一格仍应拒绝。
+        self.stream.side_effect = [['{"icon":0}'], ['{"icon":50}'], ['{"matches":[[225,622,292,711]]}']]
+        self.assertIsNone(self.mark(frame=frame, words="标出方边图标")[1])
+
+    def test_first_hit_needs_remaining_pages(self):
+        """命中后仍要查重。缺页、格式错误、低把握和重复命中不得回退为单点猜测。"""
+        frame = self.dense()
+        for reply in ('{"icon":50}', '{"icon":', '{"icon":false}', '{"icon":51}', '{"blocked":true}'):
+            self.stream.side_effect = [['{"icon":1}'], [reply]]
+            self.assertIsNone(self.mark(frame=frame, words="标出方边图标")[1])
+        self.stream.reset_mock()
+        pages = visual_regions.icon_pages(locate.scene._crop(frame, (0,0,1920,1080)), "tool")
+        with patch.object(visual_regions, "icon_pages", return_value=pages[:1]):
+            self.assertIsNone(self.mark(frame=frame, words="标出方边图标")[1])
+        self.stream.assert_not_called()
+
+        def stale(*args):
+            """当页结束后用户停止，后续页和结果复核均不得发起。"""
+            yield '{"icon":1}'
+            self.stop.set()
+
+        self.stream.side_effect = stale
+        self.assertIsNone(self.mark(frame=frame, words="标出方边图标")[1])
+        self.stream.assert_called_once()
 
     def test_refuses_ambiguous_duplicate_empty_and_action_responses(self):
         """模型无权把标注替换成操作，也不能在空白处指定理想位置。"""
@@ -102,8 +163,9 @@ class ReadOnlyLocator(unittest.TestCase):
         for item in invalid:
             self.assertIsNone(self.mark()[1], item)
         self.assertEqual(self.stream.call_count, len(invalid))
-        self.stream.side_effect = [iter([_FOUND]), iter(['{"unique":1,"matched":true}'])]
-        self.assertIsNone(self.mark()[1])
+        for reply in ('{"unique":true,"matched":true}', '{"matches":[]}', '{"matches":[[570,428,682,575]],"type":"click"}'):
+            self.stream.side_effect = [iter([_FOUND]), iter([reply])]
+            self.assertIsNone(self.mark()[1])
 
     def test_rejects_name_conflicts_and_stale_snapshots(self):
         """同名控件与丢失、过期、来源不一致时不向模型提问。"""

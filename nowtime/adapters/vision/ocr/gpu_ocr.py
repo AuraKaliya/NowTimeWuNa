@@ -66,8 +66,25 @@ class Line:
         return self.text[1:].lstrip() if self.text.startswith(("□", "☐", "☑", "☒")) else self.text
 
 
-def _decode(raw: bytes) -> tuple[Line, ...]:
-    values = json.loads(raw)
+@dataclass(frozen=True)
+class Reading:
+    """同帧文字、容量截断原因和未能辨认的区域。后两者不能从已识别行数推断。"""
+
+    lines: tuple[Line, ...] = field(repr=False)
+    limits: tuple[str, ...] = ()
+    unread: tuple[tuple[int, int, int, int], ...] = ()
+
+
+def _rectangle(box):
+    """只接收相对本次输入图的非空整数区域。"""
+    if (not isinstance(box, list) or len(box) != 4 or any(type(x) is not int for x in box)
+            or not (0 <= box[0] < box[2] <= 1000 and 0 <= box[1] < box[3] <= 1000)):
+        raise ValueError
+    return tuple(box)
+
+
+def _records(values) -> tuple[Line, ...]:
+    """校验子进程协议中的文字、分数和框。"""
     if not isinstance(values, list) or len(values) > 96:
         raise ValueError
     lines = []
@@ -80,16 +97,34 @@ def _decode(raw: bytes) -> tuple[Line, ...]:
             or not text.strip()
             or len(text) > 160
             or not text.isprintable()
-            or not isinstance(box, list)
-            or len(box) != 4
-            or any(type(x) is not int for x in box)
-            or not (0 <= box[0] < box[2] <= 1000 and 0 <= box[1] < box[3] <= 1000)
             or type(score) not in (int, float)
             or not 0.70 <= score <= 1
         ):
             raise ValueError
-        lines.append(Line(text, tuple(box), score))
+        lines.append(Line(text, _rectangle(box), score))
     return tuple(lines)
+
+
+def _decode_reading(raw: bytes) -> Reading:
+    """有界解码可信本机子进程的单条回执；旧版帧不能作为完整性证明。"""
+    packet = json.loads(raw)
+    if isinstance(packet, list):
+        return Reading(_records(packet), ("legacy",))
+    if type(packet) is not dict or set(packet) != {"lines", "limits", "unread"}:
+        raise ValueError
+    lines = _records(packet["lines"])
+    limits, unread = packet["limits"], packet["unread"]
+    if (type(limits) is not list or any(reason not in ("contours", "boxes", "geometry") for reason in limits)
+            or len(set(limits)) != len(limits) or type(unread) is not list
+            or len(unread) + len(lines) > 96
+            or ("boxes" in limits and "geometry" not in limits and len(unread) + len(lines) != 96)):
+        raise ValueError
+    return Reading(lines, tuple(limits), tuple(_rectangle(box) for box in unread))
+
+
+def _decode(raw: bytes) -> tuple[Line, ...]:
+    """保留原有诊断工具只读取文字的接口。"""
+    return _decode_reading(raw).lines
 
 
 def _key(frame):
@@ -150,7 +185,7 @@ class Worker:
         self._timer = None
         self._key = self._pending = None
         self._version = -1
-        self._lines = ()
+        self._reading = None
 
     @property
     def failed(self):
@@ -169,25 +204,31 @@ class Worker:
             if self._key == key:
                 return
             self._key = self._pending = key
-            self._lines = ()
+            self._reading = None
             if key is not None and not self._started:
                 self._started = True
                 self._thread.start()
             self._cv.notify()
 
     def latest(self, frame) -> tuple[Line, ...]:
+        """普通标注沿用仅取行列表的接口。"""
+        batch = self.reading(frame)
+        return batch.lines if batch is not None else ()
+
+    def reading(self, frame) -> Reading | None:
+        """视觉复核需要同一张图对应的覆盖状态。None 表示没有新结果。"""
         key = _key(frame)
         with self._cv:
             if key is None or frame.version < self._version or self._key != key:
-                return ()
-            return self._lines
+                return None
+            return self._reading
 
     def _timeout(self):
         with self._cv:
             if self._timer is threading.current_thread() and self._process and not self._closed:
                 self._failed = True
                 self._key = self._pending = None
-                self._lines = ()
+                self._reading = None
                 self._process.kill()
 
     @contextmanager
@@ -234,17 +275,17 @@ class Worker:
                     raw = proc.stdout.readline(_MAX_REPLY)
                     if not raw.endswith(b"\n"):
                         raise OSError
-                    result = _decode(raw)
+                    result = _decode_reading(raw)
                 with self._cv:
                     if job is self._key and not self._closed and not self._failed:
-                        self._lines = result
+                        self._reading = result
                 del data, raw, result, job
         except Exception:
             with self._cv:
                 if not self._closed:
                     self._failed = True
                 self._pending = self._key = None
-                self._lines = ()
+                self._reading = None
         finally:
             with self._cv:
                 self._process = None
@@ -257,7 +298,7 @@ class Worker:
         with self._cv:
             self._closed = True
             self._key = self._pending = None
-            self._lines = ()
+            self._reading = None
             self._cv.notify()
             if self._process is not None and self._process.poll() is None:
                 self._process.kill()

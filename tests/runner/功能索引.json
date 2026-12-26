@@ -2,12 +2,12 @@
   "VisualExplore": {
     "title": "单窗视觉探索、目标核验与软件使用经验",
     "skills": ["nowtime-desktop", "nowtime-background", "nowtime-session", "nowtime-realtime"],
-    "paths": ["nowtime/application/actions/visual*.py", "nowtime/adapters/vision/visual_*.py", "nowtime/adapters/vision/tool_grid.py", "nowtime/adapters/vision/ports.py", "nowtime/adapters/vision/list_view.py", "nowtime/adapters/vision/menu_view.py",
+    "paths": ["nowtime/application/actions/visual*.py", "nowtime/application/actions/intent_policy.py", "nowtime/application/actions/online.py", "nowtime/adapters/vision/ocr/coverage.py", "nowtime/adapters/vision/ocr/gpu_ocr*.py", "nowtime/adapters/vision/visual_*.py", "nowtime/adapters/vision/tool_grid.py", "nowtime/adapters/vision/ports.py", "nowtime/adapters/vision/list_view.py", "nowtime/adapters/vision/menu_view.py",
       "nowtime/adapters/apps/krita.py", "nowtime/adapters/apps/inkscape.py", "nowtime/adapters/apps/blender/input.py",
       "nowtime/adapters/windows/visual_*.py", "nowtime/adapters/windows/experience.py", "nowtime/application/conversation/scene.py", "nowtime/application/conversation/locate.py",
       "nowtime/adapters/apps/exploration.py", "nowtime/application/actions/daily.py", "nowtime/ui/dialogs.py"],
-    "l1": ["tests.vision.test_visual_layers", "tests.vision.test_menu_view", "tests.vision.test_list_view", "tests.vision.test_ports", "tests.vision.test_tool_grid", "tests.actions.test_visual_experience", "tests.actions.test_visual.Rules"],
-    "l2": ["tests.actions.test_visual.DailyVisual", "tests.vision.test_visual_locate", "tests.vision.test_visual_labels", "tests.session.test_visual_picker", "tests.actions.test_visual_input", "tests.vision.test_scene_understanding", "tests.actions.test_daily"]
+    "l1": ["tests.vision.test_visual_rows", "tests.vision.test_visual_layers", "tests.vision.test_menu_view", "tests.vision.test_list_view", "tests.vision.test_ports", "tests.vision.test_tool_grid", "tests.actions.test_visual_experience", "tests.actions.test_visual.Rules"],
+    "l2": ["tests.actions.test_visual.DailyVisual", "tests.actions.test_agent_transfer", "tests.actions.test_agent_flow", "tests.vision.test_visual_coverage", "tests.vision.test_visual_locate", "tests.vision.test_visual_labels", "tests.session.test_visual_picker", "tests.actions.test_visual_input", "tests.vision.test_scene_understanding", "tests.actions.test_daily"]
   },
   "CanvasDrag": {
     "title": "画布拖动与接管释放",
@@ -63,11 +63,11 @@
     "title": "通用桌面控件与陌生应用探索",
     "skills": ["nowtime-desktop", "nowtime-background"],
     "paths": ["nowtime/adapters/windows/controls.py", "nowtime/adapters/windows/foreground.py", "nowtime/adapters/windows/handler.py",
-      "nowtime/adapters/windows/explore.py", "nowtime/adapters/apps/exploration.py", "tests/desktop/fixtures/practice.py",
+      "nowtime/application/actions/control_intent.py", "nowtime/application/actions/intent_policy.py", "nowtime/adapters/windows/explore.py", "nowtime/adapters/apps/exploration.py", "tests/desktop/fixtures/practice.py",
       "tests/desktop/fixtures/task_window.py", "tests/session/fixtures/面板探索.json", "TestWindow.cmd",
       "CheckDesktop.cmd"],
     "l1": ["tests.actions.test_contracts"],
-    "l2": ["tests.desktop.test_desktop", "tests.desktop.test_explore", "tests.actions.test_operations",
+    "l2": ["tests.desktop.test_desktop", "tests.desktop.test_explore", "tests.actions.test_agent_flow", "tests.actions.test_operations",
       "tests.actions.test_user_scenarios", "tests.actions.test_review"],
     "tasks": ["WIN-*", "DISC-*"]
   },
@@ -107,7 +107,7 @@
       "tests/apps/fixtures/reports.py", "tests/desktop/fixtures/workflow_guard.py", "tests/desktop/flows/*workflow*.py",
       "tests/session/flows/daily*.py"],
     "l1": ["tests.actions.test_daily_values", "tests.actions.test_workflow_evidence", "tests.session.test_daily_checks"],
-    "l2": ["tests.actions.test_daily", "tests.actions.test_workflow", "tests.actions.test_workflow_guard",
+    "l2": ["tests.actions.test_agent_flow", "tests.actions.test_daily", "tests.actions.test_workflow", "tests.actions.test_workflow_guard",
       "tests.apps.test_discovery", "tests.apps.test_atlas"],
     "tasks": ["READ-*", "LOOK-*", "FLOW-*", "HALT-*"]
   },
@@ -212,7 +212,7 @@
     "skills": ["nowtime-desktop"],
     "paths": ["nowtime/adapters/vision/ocr/*", "nowtime/adapters/vision/local_vision.py", "tools/vision/*",
       "tools/diagnostics/verify_ocr.py", "tests/vision/*", "requirements-ocr*.txt"],
-    "l2": ["tests.vision.test_gpu_ocr", "tests.vision.test_gpu_ocr_device", "tests.vision.test_visual_locate", "tests.vision.test_scene_understanding"],
+    "l2": ["tests.vision.test_visual_coverage", "tests.vision.test_gpu_ocr", "tests.vision.test_gpu_ocr_device", "tests.vision.test_visual_locate", "tests.vision.test_scene_understanding"],
     "cases": ["VISION-001"]
   },
   "Setup": {

@@ -164,11 +164,10 @@ def _hover(s, h, control, stop, api):
     target = uia.recipient(s, control.center, stop)
     if not h:
         # 无独立 HWND 的 UIA 节点必须在实际接收子树内，且前后两帧都没有叠放其它目标。
-        current = d._scan(api, s.hwnd, s.rect, True)
+        current = d._scan(api, s.hwnd, s.rect, True, complete=True, stop=stop)
         for controls in (s.controls, current):
             hits = [item for item in controls if uia.inside(item.box, control.center)]
-            if (len(controls) >= 128 or any(item.blocked or not item.enabled or uia.HIGH_IMPACT.search(item.name)
-                                            for item in hits)
+            if (any(item.blocked or not item.enabled or uia.HIGH_IMPACT.search(item.name) for item in hits)
                     or [item for item in hits if item.role not in _SURFACE or item == control] != [control]):
                 raise d.DesktopError("悬停位置有遮挡或目标已改变。")
         host = api.ElementFromHandle(target)
@@ -367,7 +366,7 @@ def _coordinates(s, a, api, root, stop):
     start = d._point(s, a)
     drag = a["type"] == "drag"
     end = d._point(s, a, "to_") if drag else start
-    controls = d._scan(api, s.hwnd, s.rect, True)
+    controls = d._scan(api, s.hwnd, s.rect, True, complete=True, stop=stop)
     d._compare_points(s, [start, end] if drag else [start])
     h = uia.recipient(s, start, stop)
     hit = api.ElementFromHandle(h)
@@ -385,7 +384,7 @@ def _coordinates(s, a, api, root, stop):
             raise d.DesktopError(uia.CHANGED)
         return _apply(s, node, control, a, stop)
     if drag:
-        if hit.CurrentControlType not in _SURFACE or len(controls) >= 128:
+        if hit.CurrentControlType not in _SURFACE:
             raise d.DesktopError(uia.UNSUPPORTED)
         _drag(s, h, start, end, controls, stop)
         return

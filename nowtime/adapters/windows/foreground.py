@@ -171,10 +171,39 @@ def _session():
             _user.SetThreadDpiAwarenessContext(old)
 
 
-def _scan(api, hwnd, rect, vision, *, complete=False):
-    """普通快照限制展示项数。视觉输入在本机保留全部受检控件用于否决，仍受敏感扫描上限约束。"""
+# 摘要只影响模型看到的数量。安全扫描必须完整，不能以摘要长度推断是否截断。
+SUMMARY_LIMIT = 128
+_SCAN_BATCH = 1400
+_SCAN_LIMIT = 4 * _SCAN_BATCH
+
+
+def _indices(nodes, strict, stop, started):
+    """按缓存长度扩展本地核验，不把跨次枚举的元素拼成同一帧。"""
+    size = nodes.Length
+    if type(size) is not int or size < 0 or strict and size > _SCAN_LIMIT:
+        raise DesktopError("窗口控件过多，无法完整核对当前范围，请缩小共享范围。")
+    end = size if strict else min(size, _SCAN_BATCH)
+    # FindAllBuildCache 是一次原生请求。超大缓存分批解码，逾时只丢弃整帧。
+    def check():
+        """大缓存包括原生采样时间，若已过期不再继续逐项解码。"""
+        _checkpoint(stop)
+        if size > _SCAN_BATCH and time.monotonic() - started >= 1.5:
+            raise FrameMoved("窗口控件较多，完整核验已过期。")
+
+    for base in range(0, end, _SCAN_BATCH):
+        for index in range(base, min(base + _SCAN_BATCH, end)):
+            if index % 64 == 0 or index == base:
+                check()
+            yield index
+    check()
+
+
+def _scan(api, hwnd, rect, vision, *, complete=False, stop=None):
+    """完整采集用于本机复核。普通快照仅保留一页，启用图像时仍检查后续敏感字段。"""
     from nowtime.adapters.windows.window_tree import process
 
+    _checkpoint(stop)
+    started = time.monotonic()
     root = api.ElementFromHandle(hwnd)
     verified = {win32process.GetWindowThreadProcessId(hwnd)[1]}
     handle = int(root.CurrentNativeWindowHandle or 0) & 0xFFFFFFFF
@@ -214,13 +243,11 @@ def _scan(api, hwnd, rect, vision, *, complete=False):
         except comtypes.COMError as exc:
             if not delay or exc.hresult & 0xffffffff != 0x80004005:
                 raise
-            time.sleep(delay)
-    if (vision or complete) and nodes.Length > 1400:
-        raise DesktopError("窗口控件过多，无法完整检查敏感字段。请关闭视觉。")
+            _checkpoint(stop, delay)
     controls = []
     row_index = None
     x, y, right, bottom = rect
-    for i in range(min(nodes.Length, 1400)):
+    for i in _indices(nodes, vision or complete, stop, started):
         obj = nodes.GetElement(i)
         handle = int(obj.CachedNativeWindowHandle or 0) & 0xFFFFFFFF
         if handle and not within(hwnd, handle):
@@ -232,10 +259,10 @@ def _scan(api, hwnd, rect, vision, *, complete=False):
             process(pid)
             verified.add(pid)
         if obj.CachedIsPassword or _SECRET.search(obj.CachedName or ""):
-            if vision:
+            if vision or complete:
                 raise DesktopError("页面含敏感字段，已阻止截图。请关闭视觉或切换窗口。")
             continue
-        if len(controls) >= 128 and not file_view and not complete:
+        if len(controls) >= SUMMARY_LIMIT and not file_view and not complete:
             if not vision:
                 break
             continue
@@ -285,17 +312,17 @@ def _scan(api, hwnd, rect, vision, *, complete=False):
                 box,
                 tuple(rid or ()),
                 bool(obj.CachedIsEnabled),
-                bool(_RISK.search(name)),
+                bool(_RISK.search(name) or _RISK.search(obj.CachedName or "")),
                 checked,
                 selected,
                 expanded=expanded, range_value=value,
                 focused=obj.GetCachedPropertyValueEx(_UI.UIA_HasKeyboardFocusPropertyId, True) is True,
             )
         )
-    if file_view and len(controls) > 128:
+    if file_view and len(controls) > SUMMARY_LIMIT:
         # 资源管理器可能在文件列表之前返回大量工具栏与导航控件。
         controls.sort(key=lambda node: (node.role not in (50007, 50029), node.selected is not True))
-    return tuple(controls if complete else controls[:128])
+    return tuple(controls if complete else controls[:SUMMARY_LIMIT])
 
 
 def _bitmap(rect, draw):
@@ -366,23 +393,23 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False, 
     _checkpoint(stop)
     try:
         # 文本探索也需遇到密码控件即停止，检查完整可见树但不因此采集图像。
-        nodes = _scan(api, hwnd, rect, vision or strict_text)
+        nodes = _scan(api, hwnd, rect, vision or strict_text, complete=strict_text, stop=stop)
         _checkpoint(stop)
-        if vision and detail is not None:
-            # 两种分辨率共用一次客户区采样。采样后若新出现敏感字段，连缩图一起丢弃。
+        if vision:
+            # 单图和多分辨率入口都要在截图后复核敏感字段。未核实前保留在本机内存。
             pixels = _client_pixels(hwnd, rect)
             _checkpoint(stop)
-            _scan(api, hwnd, rect, True)
+            _scan(api, hwnd, rect, True, stop=stop)
             _checkpoint(stop)
             # 限制持续观察的开销。小窗已是原始尺寸，超过预算只保留原有全局缩图。
-            if max(pixels.size) > 1440 and pixels.width * pixels.height <= 10_000_000:
+            if detail is not None and max(pixels.size) > 1440 and pixels.width * pixels.height <= 10_000_000:
                 pixels.save(detail, "JPEG", quality=90)
                 if detail.tell() > 2 * 1024 * 1024:
                     detail.seek(0)
                     detail.truncate()
             image = _jpeg(pixels)
         else:
-            image = _capture(hwnd, rect) if vision else None
+            image = None
     except comtypes.COMError as exc:
         # UIA_E_ELEMENTNOTAVAILABLE。页面切换可能在读取缓存节点时令其失效。
         # 只废弃本次只读采样，交给既有同源重采和超时逻辑，不能重发任何输入。

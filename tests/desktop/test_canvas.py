@@ -2,6 +2,7 @@
 
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
 from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -110,11 +111,26 @@ class CanvasOperations(unittest.TestCase):
         actual = canvas._recipient(api, snap, [], target, op, stop)
         self.assertEqual(actual, (42, (-440, 130), (-310, 130)))
         node = SimpleNamespace(box=(-370, 112, -352, 144), role=50000, name="按钮", enabled=True, blocked=False)
+        outside = [SimpleNamespace(box=(-150, 112, -100, 144))] * 128
+        self.assertEqual(canvas._recipient(api, snap, outside, target, op, stop), actual)
         with self.assertRaises(DesktopError):
-            canvas._recipient(api, snap, [node], target, op, stop)
+            canvas._recipient(api, snap, [*outside, node], target, op, stop)
         pid.return_value = 1, 86
         with self.assertRaises(DesktopError):
             canvas._recipient(api, snap, [], target, op, stop)
+
+    def test_capture_checks_full_window_twice(self):
+        """原图前后都使用完整检查，焦点不一致时不放行。"""
+        snap, stop = SimpleNamespace(hwnd=42, rect=(0, 0, 480, 310)), Mock()
+        app = SimpleNamespace(snap=snap, stop=stop)
+        row = canvas.d.Control(50000, "按钮", "定位", (20, 25, 40, 45), (1,), True, False)
+        with (patch.object(canvas.controls, "guard"),
+              patch.object(canvas.d, "_client_pixels", return_value=_scene()),
+              patch.object(canvas.d, "_scan", side_effect=[(row,), (replace(row, focused=True),)]) as scan):
+            with self.assertRaises(Takeover):
+                canvas.Canvas._capture(app, Mock())
+            self.assertEqual(scan.call_count, 2)
+            self.assertTrue(all(c.kwargs == {"complete": True, "stop": stop} for c in scan.call_args_list))
 
 
 class DragReleaseTests(unittest.TestCase):

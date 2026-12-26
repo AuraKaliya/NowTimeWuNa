@@ -1,14 +1,13 @@
-"""仅在本帧工具列表内提名可见文字或向下滚动区，不发出任何输入。"""
+"""用同列文本、滑槽和滑块提名可见列表及可行方向。不根据标题推断操作许可。"""
 
 import re
 
 import numpy as np
 
-from nowtime.adapters.vision import visual_labels as labels, visual_regions as pixels
+from nowtime.adapters.vision import visual_text as labels, visual_regions as pixels
 from nowtime.core.observation import contained, intersects
 
 
-_HEADER = re.compile(r"(?:可用|全部|常用)?工具(?:列表|栏|箱|组|面板)?|(?:all )?tools|tool ?(?:list|box)", re.I)
 _TOOL = re.compile(r"(?:工具|\s+tool)$", re.I)
 
 
@@ -55,17 +54,18 @@ def _track(image, bounds, rows):
     handles = [(u, v) for u, v in _runs(signal > (low+high)/2) if v-u >= 2]
     if len(handles) != 1 or handles[0][1]-handles[0][0] < 2*width:
         return None
-    space = len(signal)-handles[0][1]
-    return (x, top+i, end, top+j), space >= max(width, 4)
+    remaining = {"scroll_down": len(signal)-handles[0][1], "scroll_up": handles[0][0]}
+    directions = {key for key, space in remaining.items() if space >= max(width, 4)}
+    return (x, top+i, end, top+j), directions
 
 
 def _rows(lines, track):
     """要求滑槽旁只有一个对齐的文本列，没有重叠、危险标签、数值调节或弱识别。"""
     x, top, _, bottom = track
-    if not 3 <= len(lines) < 96:
+    if len(lines) < 3:
         return False
     boxes = [box for _, box, _ in lines]
-    if any(not text or not .9 <= score <= 1 or labels._UNSAFE.search(text)
+    if any(not text or not .9 <= score <= 1 or labels.UNSAFE.search(text)
            or re.fullmatch(r"[+\d.,%°\- ]+", text) for text, _, score in lines):
         return False
     step = np.diff([pixels.center(box)[1] for box in boxes])
@@ -76,11 +76,22 @@ def _rows(lines, track):
             and bottom-boxes[-1][3] <= step.min())
 
 
+def has_track(image, target, lines) -> bool:
+    """发现有效滑槽时必须按滑块位置复核，不能退回只看文字的滚动规则。"""
+    if (target.role not in ("scroll_down", "scroll_up") or target.key != "list" or image.mode != "RGB"
+            or len(lines) < 3 or not contained(target.box, (0, 0, *image.size))):
+        return False
+    boxes = sorted((box for _, box, _ in lines), key=lambda box: box[1])
+    return bool(_track(image, target.box, boxes))
+
+
 def matches(image, target, lines) -> bool:
     """用独立的局部识字结果复核四边及滚动方向；不允许用整个面板代替列表。"""
-    if (target.role != "scroll_down" or target.key != "list" or image.mode != "RGB" or not 3 <= len(lines) < 96
+    if (target.role not in ("scroll_down", "scroll_up") or target.key != "list" or image.mode != "RGB"
+            or len(lines) < 3
             or not contained(target.box, (0, 0, *image.size))):
         return False
+    labels.require_coverage(lines, target)
     l, t, r, b = target.box
     if min(r-l, b-t) < 42 or (r-l)*(b-t) > image.width*image.height*.55:
         return False
@@ -89,7 +100,7 @@ def matches(image, target, lines) -> bool:
     if any(not contained(box, target.box) for box in boxes):
         return False
     found = _track(image, target.box, boxes)
-    if not found or not found[1] or not _rows(lines, found[0]):
+    if not found or target.role not in found[1] or not _rows(lines, found[0]):
         return False
     x, top, end, bottom = found[0]
     margin = max(6, boxes[0][3]-boxes[0][1])
@@ -97,47 +108,68 @@ def matches(image, target, lines) -> bool:
                 and boxes[0][0] < pixels.center(target.box)[0] < x)
 
 
-def proposal(image, goal, grant) -> pixels.Target | None:
-    """明确查找工具时只提议一个候选。无向下空间、不确定或同名均不反向试探。"""
-    if (goal.kind != "find" or not _TOOL.search(goal.target) or image.mode != "RGB"
+def _panels(image, lines):
+    """每个对齐文字列从第一条可见行定位，不要求预设标题或标题存在。"""
+    ordered = sorted((box for _, box, _ in lines), key=lambda b: (b[1], b[0]))
+    known = set()
+    for i, anchor in enumerate(ordered):
+        l, t, _, b = anchor
+        height = b-t
+        if not 6 <= height <= 120:
+            continue
+        rows = [box for box in ordered[i:] if abs(box[0]-l) <= 12 and box[1]-t <= 7*height]
+        if len(rows) < 3 or rows[1][1]-b > 2*height:
+            continue
+        bounds = l, max(0, t-2*height), min(image.width, l+26*height), image.height
+        found = _track(image, bounds, rows)
+        if not found or found[0] in known:
+            continue
+        track, directions = found
+        x, top, end, bottom = track
+        pad = max(3, (end-x)//2)
+        area = (max(0, min(row[0] for row in rows[:3])-height//2), top-pad,
+                min(image.width, end+pad), bottom+pad)
+        if not contained(area, (0, 0, *image.size)):
+            continue
+        visible = sorted((item for item in lines if intersects(item[1], area)), key=lambda item: item[1][1])
+        if any(not contained(box, area) for _, box, _ in visible) or not _rows(visible, track):
+            continue
+        known.add(track)
+        yield area, directions, visible
+
+
+def proposal(image, goal, grant, *, direction="auto") -> pixels.Target | None:
+    """只在唯一、可核实的列表中导航。已决定方向时触边即停，不反向试探。"""
+    if (goal.kind not in ("find", "item", "toggle") or image.mode != "RGB"
+            or direction not in ("auto", "up", "down")
             or not grant.options.visual_explore or not grant.options.source.vision):
         return None
-    name = _TOOL.sub("", goal.target).strip().casefold()
-    if not name or labels._UNSAFE.search(name):
+    name = goal.target.strip().casefold()
+    if not name or labels.UNSAFE.search(name) or all(hi-lo < 25 for lo, hi in image.getextrema()):
         return None
     grant.check(grant.frame)
-    lines = labels._read(image, (0, 0, *image.size), grant)
+    lines = labels.read(image, (0, 0, *image.size), grant)
     grant.check(grant.frame)
     if not grant.options.visual_explore or not grant.options.source.vision:
         return None
-    headers = [(box, score) for text, box, score in lines if _HEADER.fullmatch(text)]
-    if len(headers) != 1 or not .9 <= headers[0][1] <= 1:
+    panels = list(_panels(image, lines))
+    if len(panels) != 1:
         return None
-    l, t, _, b = headers[0][0]
-    height = b-t
-    rows = sorted((box for _, box, _ in lines if box[1] >= b and abs(box[0]-l) <= 12),
-                  key=lambda box: box[1])
-    if len(rows) < 3 or rows[0][1]-b > 2*height:
-        return None
-    found = _track(image, (l, b, min(image.width, l+24*height), image.height), rows)
-    if not found:
-        return None
-    track, down = found
-    x, top, end, bottom = track
-    pad = max(3, (end-x)//2)
-    area = (max(0, min(row[0] for row in rows[:3])-height//2), top-pad,
-            min(image.width, end+pad), bottom+pad)
-    if not contained(area, (0, 0, *image.size)):
-        return None
-    visible = sorted((item for item in lines if intersects(item[1], area)), key=lambda item: item[1][1])
-    if any(not contained(box, area) for _, box, _ in visible) or not _rows(visible, track):
-        return None
-    seen = [item for item in lines if _TOOL.sub("", item[0]).strip().casefold() == name]
+    area, directions, visible = panels[0]
+    def normalized(text):
+        """保留名字原义，只有只读查找允许省略通用的工具后缀。"""
+        text = text.strip().casefold()
+        return (_TOOL.sub("", text) or text) if goal.kind == "find" else text
+    seen = [item for item in lines if normalized(item[0]) == normalized(name)]
     if seen:
-        if len(seen) == 1 and seen[0] in visible:
-            return pixels.Target("find", "goal", seen[0][1])
+        if goal.kind == "find" and len(seen) == 1 and seen[0] in visible:
+            target = pixels.Target("find", "goal", seen[0][1])
+            labels.require_coverage(lines, target)
+            return target
         return None
-    target = pixels.Target("scroll_down", "list", area)
-    if down and matches(image, target, visible):
-        return target
+    for way in (("down", "up") if direction == "auto" else (direction,)):
+        target = pixels.Target("scroll_"+way, "list", area)
+        if target.role in directions and matches(image, target, visible):
+            labels.require_coverage(lines, target)
+            return target
     return None
