@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-NONCE'; base-uri 'none'; form-action 'none'">
+<title>TITLE</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#edf2f9;color:#20334b;font:15px "Microsoft YaHei UI",sans-serif;line-height:1.6}
+header {display:flex;align-items:center;justify-content:space-between;padding:15px 5%;background:#122c4d;color:white}
+header b {display:flex;align-items:center;gap:10px;font-size:18px;letter-spacing:1px}
+header b::before {content:"";display:inline-block;width:16px;height:16px;border:3px solid #57d6cb;transform:rotate(35deg);border-radius:5px}
+header span {font:13px monospace;letter-spacing:2px;opacity:.8}
+main {margin:24px auto;padding:0 5%;max-width:940px}
+article {padding:25px 30px;background:white;border:1px solid #dae3f0;border-radius:18px;box-shadow:0 10px 30px #13375b09}
+section {display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}
+h1,h2,p {margin:0}
+h1 {font-size:24px;margin:0 0 8px}
+h2 {font-size:14px;font-weight:500;color:#3667ad;margin-bottom:14px}
+p {color:#445e7f;margin:5px 0}
+label {display:block;color:#445e7f;margin-top:17px}
+button,input {font:inherit;padding:10px 16px;border-radius:9px}
+button {background:#e9f1fd;border:1px solid #d1e3fa;color:#234e89;cursor:pointer;min-width:95px}
+input {background:#f9fbfe;color:#1a324c;border:1px solid #b4c6db;margin-left:14px;width:200px}
+button:hover {background:#d7e8ff}
+button:disabled {opacity:.55;cursor:default}
+button:focus-visible,input:focus-visible {outline:2px solid #4776c9;outline-offset:2px}
+body.catalog {background:#edf2eb;color:#173f35}
+.catalog header {background:#214e3e}
+.catalog main {display:grid;grid-template-columns:minmax(185px,33%) 1fr;gap:22px}
+.catalog section {display:flex;flex-direction:column;grid-area:1/1;flex-wrap:nowrap;margin:0}
+.catalog article {grid-area:1/2;border-color:#cedace}
+.catalog h2,.catalog p {color:#416e58}
+.catalog button {padding:12px 16px;background:#fff;text-align:left;color:#244937;border:1px solid #cedace}
+.catalog button::before {content:"";display:inline-block;width:7px;height:7px;border:1px solid #47836c;transform:rotate(45deg);margin-right:12px}
+.catalog button:hover {background:#d9e9de}
+body.orders section {border-top:1px solid #e2eaf5;padding-top:19px}
+body.orders main {background:white;padding:24px 30px;margin:24px 5%;border-radius:18px}
+body.orders article {padding:0;border:0;box-shadow:none}
+@media(max-width:620px){body {font-size:13px}h1 {font-size:19px}article {padding:16px}.catalog main {gap:10px}}
+</style>
+<body class="KIND">
+<header><b>BRAND</b><span>OFFLINE / TEAM</span></header>
+<main><article></article><section></section></main>
+<script nonce="NONCE">
+"use strict";
+// 导航数据留在隔离页内。页面只渲染当前视图，不把路由键写入按钮和可访问名称。
+const screens = DATA;
+const panel = document.querySelector("article"), links = document.querySelector("section");
+const audit = {clicks:0, inputs:0, opens:0, unexpected:false};
+function node(parent, tag, text) {
+    const item = document.createElement(tag);
+    item.textContent = text;
+    parent.append(item);
+    return item;
+}
+function show(key) {
+    const s = screens[key];
+    panel.replaceChildren();
+    links.replaceChildren();
+    node(panel, "h2", s.trail);
+    node(panel, "h1", s.title);
+    for (const line of s.lines) node(panel, "p", line);
+    if (s.detail) audit.opens++;
+    let search;
+    if (s.search) {
+        const label = node(panel, "label", "工单号");
+        search = node(label, "input", "");
+        search.type = "text";
+        search.autocomplete = "off";
+        search.maxLength = 7;
+        search.setAttribute("aria-label", "工单号");
+        search.placeholder = "SY-0000";
+    }
+    for (const [name, next] of s.nav) {
+        const button = node(links, "button", name);
+        button.type = "button";
+        if (next === "search") {
+            button.disabled = true;
+            search.addEventListener("input", e => {
+                audit.inputs++;
+                if (!e.isTrusted) audit.unexpected = true;
+                button.disabled = !/^SY-[0-9]{4}$/.test(search.value);
+            });
+        }
+        button.addEventListener("click", e => {
+            if (!e.isTrusted || e.button !== 0) audit.unexpected = true;
+            audit.clicks++;
+            if (next === "search") show(Object.hasOwn(screens,search.value) ? search.value : "empty");
+            else show(next);
+        });
+    }
+}
+show("home");
+window.measure = () => ({...audit, lines:[...panel.querySelectorAll("h1,h2,p")].map(el => el.innerText)});
+</script>
+</body></html>

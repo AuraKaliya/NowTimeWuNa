@@ -28,12 +28,12 @@ from tests.desktop.flows.task_turn import observe
 from tests.support.offline import offline
 
 
-def plan(selected):
+def plan(selected, library=benchmark.TASKS):
     """只接收已登记的唯一编号，按库内顺序执行，拒绝未知或重复项。"""
     groups = [evidence.WINDOWS, evidence.WEB, evidence.FILES, set(evidence.BLENDER)]
-    tasks = benchmark.library()["tasks"]
+    tasks = benchmark.library(library)["tasks"]
     known = {t["id"] for t in tasks}
-    if known != set.union(*groups) or len(known) != sum(map(len, groups)):
+    if library == benchmark.TASKS and (known != set.union(*groups) or len(known) != sum(map(len, groups))):
         raise ValueError("任务库与实机入口不一致")
     if selected == ["all"]:
         return tasks
@@ -206,14 +206,21 @@ def record(data, folder):
     temp.replace(folder / "实测.json")
 
 
-def run(tasks, typing, software, provider=None):
+def run(tasks, typing, software, provider=None, library=benchmark.TASKS):
     """任一用户活动、证据缺失、进程退出异常或干扰都停止本批，保留未测行。"""
     idle = Idle()
-    data = benchmark.template()
+    measure_case = measure
+    if library == "TASK-002":
+        from tests.desktop.flows.live_workflows import measure as measure_case
+        if not provider:
+            raise ValueError("扩展任务需要显式在线授权")
+    data = benchmark.template(library)
     data["环境"] = {"构建": build_id(), "系统": platform.platform(),
                    "软件版本": json.dumps(software, ensure_ascii=False), "模型": (provider.model + " 在线规划与核验" if provider
                                                       else "本地规划，固定提议，禁止模型联网"),
                    "输入模式": "参照编辑框持续接收定向 WM_CHAR" if typing else "空闲参照编辑框"}
+    if library == "TASK-002" and typing:
+        data["环境"]["输入模式"] += " 与定向 WM_MOUSEMOVE"
     data["观察"] = {}
     folder = ROOT / "build" / "task-runs" / uuid4().hex
     folder.mkdir(parents=True, exist_ok=False)
@@ -231,8 +238,8 @@ def run(tasks, typing, software, provider=None):
 
             try:
                 idle.check()
-                row, audit = measure(task, typing, idle, checkpoint, provider)
-                trial = dict(data, 实测=[row])
+                row, audit = measure_case(task, typing, idle, checkpoint, provider)
+                trial = dict(data, 实测=[row], 观察={case: audit})
                 status = benchmark.score(trial)["逐项"][case]
             except Exception as exc:
                 frames = []
@@ -264,19 +271,26 @@ def main(argv=None):
     choice.add_argument("--run", nargs="+", metavar="ID")
     parser.add_argument("--typing", action="store_true")
     parser.add_argument("--online", action="store_true", help="官方 DeepSeek Flash 在线规划和核验，仅发送合成结构")
+    parser.add_argument("--library", choices=("TASK-001", "TASK-002"), default="TASK-001")
     args = parser.parse_args(argv)
+    if args.library == "TASK-002" and args.run and not args.online:
+        parser.error("TASK-002 实测需显式选择 --online")
     if args.online and not args.run:
         parser.error("--online 需要 --run")
     if args.typing and not args.run:
         parser.error("--typing 需要 --run")
-    tasks = plan(args.run or ["all"])
+    tasks = plan(args.run or ["all"], args.library)
     if not args.prepare and not args.run:
         for t in tasks:
-            print(t["id"], t["instruction"], evidence.scope(t["id"]))
+            print(t["id"], t["instruction"], t["setup"] if args.library == "TASK-002" else evidence.scope(t["id"]))
         return 0
     TMP.mkdir(parents=True, exist_ok=True)
     os.environ["TEMP"] = os.environ["TMP"] = os.environ["TMPDIR"] = str(TMP)
     software = versions()
+    if args.library == "TASK-002":
+        from importlib.metadata import version as distribution
+        software.update(WordPad=version(Path(os.environ["ProgramFiles"]) / "Windows NT/Accessories/wordpad.exe"),
+                        Playwright=distribution("playwright"))
     if args.prepare or any(t["id"] in evidence.WPF for t in tasks):
         compile_host()
     if args.prepare:
@@ -290,7 +304,7 @@ def main(argv=None):
         if provider != tool_calls.FLASH:
             parser.error("当前配置不符合在线任务许可范围")
         compatible.check_credentials(provider)
-    return run(tasks, args.typing, software, provider)
+    return run(tasks, args.typing, software, provider, args.library)
 
 
 if __name__ == "__main__":

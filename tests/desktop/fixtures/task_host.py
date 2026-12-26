@@ -177,6 +177,8 @@ class Sentinel:
         self.destination = set()
         self.error = None
         self.sent = self.samples = 0
+        self.motion = False
+        self.moves = 0
         self.times = []
         self.inactive = self.blurred = 0
         self.front = self.focus = self.lost = self.pointer = self.clip = self.global_input = False
@@ -220,6 +222,14 @@ class Sentinel:
             self.front |= bool(self.inactive)
             self.focus |= bool(self.blurred)
             self.cancel()
+        if self.motion and self.typing:
+            if not all(type(row.get(key)) is int and row[key] >= 0
+                       for row in (self.before, reply) for key in ("moves", "sent")):
+                raise Interrupted("参照移动消息缺少独立计数。")
+            self.moves = reply["moves"] - self.before["moves"]
+            if (self.before.get("path_ok") is not True or reply.get("path_ok") is not True
+                    or self.moves != self.sent or self.sent != reply["sent"] - self.before["sent"]):
+                raise Interrupted("参照移动轨迹、消息数量或字符数量不一致。")
 
     def watch(self):
         """约每十毫秒巡检路由，持续输入轮约每五十毫秒向参照窗发一个字符。"""
@@ -229,7 +239,7 @@ class Sentinel:
                 self.idle.check()
                 self.observe()
                 if self.typing and monotonic() >= at and not self.front and not self.focus:
-                    reply = self.ref.send("type")
+                    reply = self.ref.send("type-motion" if self.motion else "type")
                     if reply.get("lost"):
                         self.focus = True
                         self.cancel()

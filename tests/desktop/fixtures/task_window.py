@@ -11,9 +11,51 @@ import win32con as wc
 import win32gui as gui
 
 
+class Motion:
+    """仅在参照主窗的同步调用内接收定向移动。普通系统消息不参与计数。"""
+
+    # 低位鼠标键和修饰键全部为零。高位仅用作本进程合成消息的标记。
+    MARK = 0x4E540000
+
+    def __init__(self):
+        """发送序号和窗口过程实收次数独立累计，任何缺失永久保留。"""
+        self.sent = self.moves = 0
+        self.armed = False
+        self.valid = True
+
+    @staticmethod
+    def point(index):
+        """左侧留白中往返。子控件的横坐标均从 18 开始。"""
+        return 4 + index % 10, 12 + abs(index * 3 % 160 - 80)
+
+    def send(self, hwnd):
+        """不调用系统输入接口，不切换焦点，不改变捕获状态。"""
+        self.sent += 1
+        x, y = self.point(self.sent)
+        if gui.ChildWindowFromPoint(hwnd, (x, y)) != hwnd:
+            self.valid = False
+            return
+        self.armed = True
+        try:
+            gui.SendMessage(hwnd, wc.WM_MOUSEMOVE, self.MARK, (y << 16) | x)
+        finally:
+            self.armed = False
+            self.valid &= self.moves == self.sent
+
+    def receive(self, wp, lp):
+        """按实收序号重算下一落点。重复、乱序和未经请求的标记消息均判失败。"""
+        if wp != self.MARK:
+            return False
+        self.moves += 1
+        self.valid &= (self.armed and self.moves == self.sent
+                       and (lp & 65535, lp >> 16) == self.point(self.moves))
+        return True
+
+
 def run(kind):
     """编辑与勾选次数由窗口过程独立统计，不采集桌面或其他窗口的文字。"""
     reference = kind in ("reference", "COOP-02")
+    motion = Motion()
     state = dict(changes=0, writes=0, misses=0, sent=0, blurred=0, inactive=0, activated=0)
     pending = Queue()
     signal = wc.WM_APP + 50
@@ -24,21 +66,25 @@ def run(kind):
         value = gui.GetWindowText(edit)
         text = value if not reference and value in ("", "ABCD", "原稿", "待复核") else ""
         return dict(state, edit=edit, start=pair & 65535, end=(pair >> 16) & 65535, text=text,
+                    moves=motion.moves, path_ok=motion.valid,
                     intact=value == "x" * state["sent"] if reference else value == text,
                     checked=bool(gui.SendMessage(box, wc.BM_GETCHECK, 0, 0)))
 
     def command(word):
-        """参照输入为仅发送给自身指定编辑框的字符消息，不注入系统键盘。"""
+        """参照字符仅发给自身编辑框，可同时向主窗留白发送定向移动。"""
         if word == "focus" and reference:
             gui.ShowWindow(hwnd, wc.SW_SHOWNORMAL)
             gui.SetForegroundWindow(hwnd)
             gui.SetFocus(edit)
-        elif word == "type" and reference:
+        elif word in ("type", "type-motion") and reference:
             if gui.GetForegroundWindow() != hwnd or gui.GetFocus() != edit:
                 return {"lost": True}
             gui.SendMessage(edit, wc.WM_CHAR, ord("x"), 1)
             state["sent"] += 1
-            return {"sent": state["sent"], "blurred": state["blurred"], "inactive": state["inactive"]}
+            if word == "type-motion":
+                motion.send(hwnd)
+            return {"sent": state["sent"], "blurred": state["blurred"], "inactive": state["inactive"],
+                    "moves": motion.moves, "path_ok": motion.valid}
         elif word == "undo" and kind == "COOP-01":
             gui.SendMessage(box, wc.BM_SETCHECK, 0, 0)
         elif word == "placeholder" and kind == "WIN-09":
@@ -60,6 +106,8 @@ def run(kind):
             return 0
         if msg == wc.WM_DESTROY:
             gui.PostQuitMessage(0)
+            return 0
+        if reference and msg == wc.WM_MOUSEMOVE and motion.receive(wp, lp):
             return 0
         if msg == signal and not pending.empty():
             try:

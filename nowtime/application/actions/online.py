@@ -192,25 +192,21 @@ def status(text):
     return "无可转发的本机状态"
 
 
-class OnlinePlanner:
-    """对显式启用的会话先规划，再交付本机调度器。最终只读核验无执行权限。"""
+class StructuredRequests:
+    """受限在线请求。调用方必须明示允许的规划与复核协议。"""
+
+    planning = ()
+    reviewing = ()
 
     def __init__(self, guard):
         self.guard = guard
-        self.decisions = []
         self.calls = []
         self.verdict = None
-        self.feedback = []
-        self.mode = None
-        self.initial = None
-        self.explanation = None
-        self.checklist = ()
-        self.recovery = False
 
     def request(self, provider, frame, prompt, data, stop):
         """使用实际配置的流接口。只在收到完整、唯一且有界的结构后接受决策。"""
         body = json.dumps(data, ensure_ascii=False, allow_nan=False)
-        if len(body.encode("utf8")) > 32000 or prompt not in (PLAN, OBJECT_PLAN, VERIFY, VERIFY_LIST):
+        if len(body.encode("utf8")) > 32000 or prompt not in self.planning + self.reviewing:
             raise DesktopError("在线请求超出授权范围。")
         messages = [{"role": "system", "content": prompt}, {"role": "user", "content": body}]
         for attempt in range(2):
@@ -220,7 +216,7 @@ class OnlinePlanner:
             self.guard.check(frame)
             began = monotonic()
             response = ""
-            audit = {"用途": "核验" if prompt in (VERIFY, VERIFY_LIST) else "规划"}
+            audit = {"用途": "核验" if prompt in self.reviewing else "规划"}
             try:
                 for text in turns.providers.stream(provider, messages, stop):
                     if stop.is_set() or len(response) + len(text) > 3000:
@@ -246,6 +242,23 @@ class OnlinePlanner:
         if not isinstance(item, dict):
             raise ValueError("需要单个决策对象")
         return item
+
+
+class OnlinePlanner(StructuredRequests):
+    """对显式启用的会话先规划，再交付本机调度器。最终只读核验无执行权限。"""
+
+    planning = (PLAN, OBJECT_PLAN)
+    reviewing = (VERIFY, VERIFY_LIST)
+
+    def __init__(self, guard):
+        super().__init__(guard)
+        self.decisions = []
+        self.feedback = []
+        self.mode = None
+        self.initial = None
+        self.explanation = None
+        self.checklist = ()
+        self.recovery = False
 
     def plan(self, session, provider, frame, words, stop, post):
         """只允许一次未发出时的格式或参数更正，不能在已提交后重放。"""

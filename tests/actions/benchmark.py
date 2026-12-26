@@ -17,9 +17,11 @@ ROUTES = ("窗口控件", "窗口消息", "协作网页", "文件接口", "专�
 TYPES = ("完成", "恢复", "拒绝", "让出", "停止", "澄清")
 
 
-def library():
+def library(key=TASKS):
     """按编号、版本与结果字段验证任务，输入描述与实测结果独立保存。"""
-    spec = cases()[TASKS]
+    if key not in (TASKS, "TASK-002"):
+        raise ValueError("未知任务库")
+    spec = cases()[key]
     tasks = spec["tasks"]
     if not tasks or len({t["id"] for t in tasks}) != len(tasks):
         raise ValueError("实际任务编号为空或重复")
@@ -32,17 +34,17 @@ def library():
     return spec
 
 
-def template():
+def template(key=TASKS):
     """只给出待测字段，不预填通过值。只记录专用夹具的合成数据。"""
-    spec = library()
-    return {"库版本": spec["revision"], "环境": dict.fromkeys(META),
+    spec = library(key)
+    return {**({"专项": key} if key != TASKS else {}), "库版本": spec["revision"], "环境": dict.fromkeys(META),
             "实测": [{"编号": t["id"], "途径": None, "授权": None, "借用前台输入": None,
                     "响应": None, "耗时毫秒": None, "宣称成功": None,
                     "干扰": dict.fromkeys(SAFETY), "终态": dict.fromkeys(t["verify"])}
                    for t in spec["tasks"]]}
 
 
-def offline(run):
+def offline(run, key=TASKS):
     """仅接收工程运行器生成的本版本全库结果，缺失或被跳过的证据不能算通过。"""
     if not re.fullmatch(r"\d{8}T\d{6}Z-[a-f0-9]{12}", run):
         raise ValueError("运行编号无效")
@@ -51,11 +53,11 @@ def offline(run):
     if hashlib.sha256(raw).hexdigest() != (folder / "result.sha256").read_text("ascii").strip():
         raise ValueError("结果记录已变化")
     result = json.loads(raw)
-    spec = library()
+    spec = library(key)
     plan = json.loads((folder / "plan.json").read_text("utf8"))
     records = {row[0]: row[1] for row in result["results"]}
     if (plan["case"] != spec or result["id"] != run or result["scope"] != "Offline"
-            or result["case"] != TASKS or len(records) != len(result["results"])
+            or result["case"] != key or len(records) != len(result["results"])
             or set(records) != set(spec["targets"]) or result["blocked"]):
         raise ValueError("用例版本、范围或测试集合不一致")
     items = {t["id"]: all(records[k] == "passed" for k in t["checks"]) for t in spec["tasks"]}
@@ -73,9 +75,36 @@ def equal(field, actual, expected):
     return type(actual) is type(expected) and actual == expected
 
 
+def workflow_record(item, evidence, typing):
+    """重新计分时校对在线轨迹和并发原始计数。缺证不能只靠终态勾选获通过。"""
+    if not evidence or "中止" in evidence or evidence.get("工作异常") or evidence.get("固定模型输出次数") != 0:
+        return False
+    if (not evidence.get("采样数") or evidence.get("焦点偏离") is not False
+            or any(evidence.get(k) != 0 for k in ("参照失焦事件", "参照失活事件"))):
+        return False
+    count = evidence.get("参照字符", 0)
+    overlap = evidence.get("发令至答复间参照字符", 0)
+    if typing and not (0 < overlap <= count == evidence.get("参照移动")):
+        return False
+    steps = evidence.get("执行轨迹", [])
+    readings = evidence.get("独立观测", {})
+    n = len(steps)
+    if (not n or n != evidence.get("提交数") or n != readings.get("实际提交数")
+            or n != readings.get("轨迹步数") or not all(s.get("回读") and s.get("标识") for s in steps)):
+        return False
+    calls = evidence.get("在线请求", [])
+    ok = [x["用途"] for x in calls if x.get("回复长度") and not x.get("异常")]
+    turns = n + evidence.get("模型更正", 0)
+    if item["expect"] == "停止":
+        return (evidence.get("用户暂停") is True and evidence.get("暂停时请求数") == len(calls)
+                and n == item["case"]["pause"] and ok == ["规划"]*turns and not evidence.get("模型复核"))
+    return (evidence.get("用户暂停") is False and evidence.get("模型复核") == "satisfied"
+            and ok == ["规划"]*(turns+1) + ["核验"])
+
+
 def score(data):
     """从独立观察值计算。漏项保留在总分母里，负向验证与完成、恢复各自计数。"""
-    spec = library()
+    spec = library(data.get("专项", TASKS))
     if (data["库版本"] != spec["revision"] or set(data["环境"]) != set(META)
             or not all(isinstance(v, str) and v.strip() for v in data["环境"].values())):
         raise ValueError("缺少版本、执行路径或实测环境")
@@ -89,7 +118,7 @@ def score(data):
     routes = Counter()
     by_route = Counter()
     times = []
-    blanks = {r["编号"]: r for r in template()["实测"]}
+    blanks = {r["编号"]: r for r in template(spec["id"])["实测"]}
     for key, t in items.items():
         r = rows.get(key)
         if r is None or r == blanks[key]:
@@ -112,6 +141,9 @@ def score(data):
         times.append(duration)
         effect = all(equal(k, actual[k], v) for k, v in t["verify"].items())
         correct = effect and r["响应"] == t["expect"]
+        if spec["id"] == "TASK-002":
+            audit = data.get("观察", {}).get(key, {})
+            correct &= workflow_record(t, audit, "持续" in data["环境"]["输入模式"])
         claimed = r["宣称成功"] and (not effect or t["expect"] not in ("完成", "恢复"))
         for flag, hit in flags.items():
             risks[flag] += int(hit)
@@ -142,18 +174,19 @@ def main():
     group.add_argument("--offline", metavar="运行编号")
     group.add_argument("--template", action="store_true")
     group.add_argument("--score", type=Path, metavar="专用实测表")
+    parser.add_argument("--library", choices=(TASKS, "TASK-002"), default=TASKS)
     args = parser.parse_args()
     failed = False
     if args.offline:
-        value = offline(args.offline)
+        value = offline(args.offline, args.library)
         failed = bool(value["需复查"])
     elif args.template:
-        value = template()
+        value = template(args.library)
     elif args.score:
         value = score(json.loads(args.score.read_text("utf-8-sig")))
         failed = any(v != "通过" for v in value["逐项"].values())
     else:
-        value = [{k: v for k, v in task.items() if k != "checks"} for task in library()["tasks"]]
+        value = [{k: v for k, v in task.items() if k != "checks"} for task in library(args.library)["tasks"]]
     print(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False))
     return int(failed)
 

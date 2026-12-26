@@ -3,6 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import json
+from pathlib import Path
+import sys
+import traceback
 from queue import Queue, Empty
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -22,6 +25,13 @@ from nowtime.core.observation import DesktopError
 from tests.desktop.fixtures.task_host import Interrupted
 
 
+def location(exc):
+    """脱敏异常类别与相对代码位置，不记录异常原文。"""
+    cause = exc.__cause__ or exc.__context__ or exc
+    return [type(exc).__name__, type(cause).__name__, getattr(cause, "hresult", None),
+            *[(Path(x.filename).name, x.lineno) for x in traceback.extract_tb(cause.__traceback__)[-5:]]]
+
+
 class Turn:
     """分离采样、提交和主线程回调。所有干预都发生在约定的业务事件后。"""
 
@@ -35,6 +45,7 @@ class Turn:
         self.calls = 0
         self.review_error = self.worker_error = None
         self.paused = False
+        self.fault = self.sampling_fault = None
         self.changed_after = 0
         self.native_write = self.paused_object = self.last_error = False
         s = self.session = Session(Options(source, operate=True, autonomous=True), self.notify)
@@ -59,12 +70,15 @@ class Turn:
 
     def fail(self, *_):
         """采样故障单独记录，不能推断为业务拒绝。"""
+        self.sampling_fault = self.sampling_fault or ["控制器观察中断"]
         self.failed.set()
         self.cancel()
 
     def notify(self, session, kind, value):
         """只保留故障标志，避免记录原始帧与异常内容。"""
         if kind == "error":
+            exc = sys.exc_info()[1]
+            self.sampling_fault = location(exc) if exc else ["采样超时"]
             self.fail()
 
     def cancel(self):
@@ -102,9 +116,12 @@ class Turn:
                 if options.get("always_run") or not stop.is_set():
                     job(stop, post)
             except (DesktopError, ValueError) as exc:
+                # 仅保存代码位置和类型，不保存窗口、请求内容或错误原文。
+                self.fault = location(exc)
                 post("error", str(exc))
             except Exception as exc:
                 self.worker_error = type(exc).__name__
+                self.fault = location(exc)
                 post("error", "工作线程异常，未继续执行。")
 
         thread = Thread(target=worker, daemon=True)
@@ -143,6 +160,10 @@ class Turn:
             self.attempts.append(value)
         self.guard()
         if token != self.c.generation or self.c.stop.is_set() or self.aborted.is_set():
+            return
+        if kind == "workflow_pause":
+            coordination.direct(self.c, "暂停")
+            value.set()
             return
         if kind == "proposal" and hasattr(value, "action_id"):
             self.proposals.append(value)

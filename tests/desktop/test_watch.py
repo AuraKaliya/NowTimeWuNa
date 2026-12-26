@@ -203,6 +203,20 @@ class SamplingTests(unittest.TestCase):
             self.assertTrue(watch.wait_closed())
         self.assertEqual(events, [])
 
+    def test_expired_cached_control_discards_the_sample(self):
+        """浏览器重新渲染时节点可能在读缓存前失效。整帧重采，不沿用先前控件或拍照。"""
+        stale = d.comtypes.COMError(-2147220991, "过期", None)
+        other = d.comtypes.COMError(-2147024891, "拒绝访问", None)
+        with (patch.object(d, "_target", return_value=(WIN.pid, WIN.title)),
+              patch.object(d, "_rect", return_value=RECT),
+              patch.object(d, "_scan", side_effect=[stale, other]),
+              patch.object(d, "_capture") as capture):
+            with self.assertRaises(d.FrameMoved):
+                d._observe(None, WIN.hwnd, True, expected=WIN)
+            with self.assertRaises(d.comtypes.COMError):
+                d._observe(None, WIN.hwnd, True, expected=WIN)
+            capture.assert_not_called()
+
     def test_moved_frames_are_skipped(self):
         events = []
         with (

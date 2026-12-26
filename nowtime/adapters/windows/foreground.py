@@ -349,7 +349,14 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None):
         raise DesktopError("目标窗口已改变，请重新选择。")
     rect = _rect(hwnd)
     _checkpoint(stop)
-    nodes = _scan(api, hwnd, rect, vision)
+    try:
+        nodes = _scan(api, hwnd, rect, vision)
+    except comtypes.COMError as exc:
+        # UIA_E_ELEMENTNOTAVAILABLE。页面切换可能在读取缓存节点时令其失效。
+        # 只废弃本次只读采样，交给既有同源重采和超时逻辑，不能重发任何输入。
+        if exc.hresult & 0xffffffff == 0x80040201:
+            raise FrameMoved("控件树正在更新。") from exc
+        raise
     _checkpoint(stop)
     image = _capture(hwnd, rect) if vision else None
     current_pid, current_title = _target(hwnd)
