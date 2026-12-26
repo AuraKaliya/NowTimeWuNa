@@ -3,7 +3,7 @@ import json
 import os
 
 from PySide6.QtCore import QEvent, QPointF, Qt, qVersion
-from PySide6.QtGui import QInputDevice, QMouseEvent, QPointingDevice
+from PySide6.QtGui import QImage, QInputDevice, QMouseEvent, QPainter, QPointingDevice
 from PySide6.QtWidgets import (
     QApplication, QGraphicsItem, QGraphicsRectItem, QGraphicsScene,
     QGraphicsSceneMouseEvent, QGraphicsView,
@@ -20,7 +20,7 @@ _MODS = (Qt.ShiftModifier, Qt.AltModifier)
 _ORIGINS = ((50, 70), (230, 70))
 _STEP = ((20, 0), (0, 20))
 _CHECKS = ("delivery_ok", "anchor_ok", "buttons_ok", "scene_grab_ok",
-           "local_grab_ok", "grab_ok", "positions_ok")
+           "local_grab_ok", "grab_ok", "positions_ok", "pixels_ok")
 
 
 def _offscreen():
@@ -66,11 +66,12 @@ class DirectedScene:
         message.setLastPos(item.mapFromScene(previous))
         message.setLastScenePos(previous)
         message.setLastScreenPos(previous_screen)
-        view.scene().sendEvent(item, message)
+        accepted = view.scene().sendEvent(item, message)
         if phase == "up":
             del self.held[device]
         else:
             self.held[device] = (item, anchor, scene_pos, screen_pos)
+        return accepted
 
 
 def _schedule(first, release_first):
@@ -93,7 +94,20 @@ def _device(index):
                            1, 3, f"seat-{index}")
 
 
-def run(view_count=1, route="default", first=0, release_first=0, *, solo=None):
+def _render_matches(scene, expected, rect):
+    """把场景实际渲染结果与按输入计划独立绘制的整幅参照图比较，不读取桌面。"""
+    frame = QImage(scene.sceneRect().size().toSize(), QImage.Format_RGB32)
+    frame.fill(Qt.white)
+    reference = frame.copy()
+    with QPainter(frame) as painter:
+        scene.render(painter)
+    with QPainter(reference) as painter:
+        for position in expected:
+            painter.drawRect(rect.translated(*position))
+    return frame == reference
+
+
+def run(view_count=1, route="default", first=0, release_first=0, *, solo=None, adapter=None, order=None):
     """模拟两路输入。mixed 保持第一台设备使用视口，第二台设备旁路场景分发。"""
     if (view_count not in (1, 2) or route not in ("default", "direct", "mixed")
             or first not in (0, 1) or release_first not in (0, 1) or solo not in (0, 1, None)):
@@ -103,6 +117,7 @@ def run(view_count=1, route="default", first=0, release_first=0, *, solo=None):
     views = [QGraphicsView(scene) for _ in range(view_count)]
     devices = [_device(i) for i in range(2)]
     routed = DirectedScene()
+    extension = None
     received = []
     buttons = []
 
@@ -131,10 +146,16 @@ def run(view_count=1, route="default", first=0, release_first=0, *, solo=None):
                 view.scale(1.5, 1.5)
             view.show()
         app.processEvents()
+        if adapter is not None:
+            routed = extension = adapter(views, devices, route)
         expected = list(_ORIGINS)
         held = set()
         local = {"default": set(), "mixed": {1}, "direct": {0, 1}}[route]
-        for actor, phase, count in _schedule(first, release_first):
+        if extension is not None and route == "default":
+            # 两路仍进入同一视口，应用在视口处将第二设备分流给本地捕获。
+            local = {1}
+        schedule = _schedule(first, release_first) if order is None else order
+        for actor, phase, count in schedule:
             if solo is not None and actor != solo:
                 continue
             view = views[actor % view_count]
@@ -150,6 +171,8 @@ def run(view_count=1, route="default", first=0, release_first=0, *, solo=None):
                 routed.send(view, phase, event)
             else:
                 app.sendEvent(viewport, event)
+            if extension is not None:
+                extension.after_event()
             app.processEvents()
             grab = scene.mouseGrabberItem()
             actual = [item.pos().toTuple() for item in items]
@@ -182,11 +205,14 @@ def run(view_count=1, route="default", first=0, release_first=0, *, solo=None):
                           "scene_grab_ok": actual_scene == expected_scene,
                           "local_grab_ok": actual_local == expected_local,
                           "grab_ok": actual_scene == expected_scene and actual_local == expected_local,
-                          "positions_ok": actual == expected})
+                          "positions_ok": actual == expected,
+                          "pixels_ok": _render_matches(scene, expected, items[0].rect())})
         return {"views": view_count, "route": route, "first": first, "release_first": release_first,
                 "solo": solo, **{key: all(row[key] for row in trace) for key in _CHECKS},
                 "released": not routed.held and scene.mouseGrabberItem() is None, "trace": trace}
     finally:
+        if extension is not None:
+            extension.close()
         for view in views:
             view.close()
             view.setScene(None)

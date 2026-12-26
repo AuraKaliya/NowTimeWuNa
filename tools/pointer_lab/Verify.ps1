@@ -1,0 +1,62 @@
+# Opt-in comparison. Requires both development SDKs. Never load this code into the desktop client.
+[CmdletBinding()]
+param(
+    [string]$Qt5Root = $env:NOWTIME_QT5_ROOT,
+    [string]$Qt6Root = $env:NOWTIME_QT6_ROOT,
+    [switch]$PassThru
+)
+$ErrorActionPreference = 'Stop'
+if (-not $Qt5Root -or -not $Qt6Root) { throw 'Provide -Qt5Root and -Qt6Root for both native experiments.' }
+$root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
+$python = "$root\build\venv\Scripts\python.exe"
+$saved = @{}
+foreach ($name in 'TEMP','TMP','QT_QPA_PLATFORM','QT_OPENGL','QT_SCALE_FACTOR','QT_SCREEN_SCALE_FACTORS') {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+}
+
+# Separate processes for each scale and API. A missing or invalid control fails the whole run.
+function Invoke-CanvasProbe([string]$Module) {
+    $raw = & $python -B -E -s -X utf8 -m "tools.pointer_lab.$Module"
+    if ($LASTEXITCODE) { throw "$Module failed ($LASTEXITCODE)." }
+    return ($raw | ConvertFrom-Json)
+}
+
+Push-Location -LiteralPath $root
+try {
+    $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Path "$root\build\tmp" -Force).FullName
+    $env:QT_QPA_PLATFORM = 'offscreen'
+    $env:QT_OPENGL = 'software'
+    $env:QT_SCREEN_SCALE_FACTORS = $null
+    $null = & "$PSScriptRoot\native6\Build.ps1" -QtRoot $Qt6Root
+    foreach ($scale in '1','1.25','1.5','2') {
+        $env:QT_SCALE_FACTOR = $scale
+        $five = (& "$PSScriptRoot\native5\Probe.ps1" -QtRoot $Qt5Root) | ConvertFrom-Json
+        $six = Invoke-CanvasProbe 'native_probe'
+        $public = Invoke-CanvasProbe 'public_probe'
+        foreach ($row in $five,$six,$public) {
+            if ($row.platform -ne 'offscreen' -or $row.scale -ne [double]$scale) { throw "Scale mismatch $scale." }
+        }
+        $tools = $public.layouts.original.passed + $public.layouts.transform.passed + $public.layouts.cross.passed
+        if (-not $five.sdk_verified -or -not $five.verified -or $six.conflicts.Count -ne 13 -or $tools -ne 48) {
+            throw 'Incomplete canvas comparison.'
+        }
+        if ($PassThru) {
+            [pscustomobject]@{ Scale = $scale; Native5 = $five; Native6 = $six; Public = $public }
+        } else {
+            [pscustomobject]@{
+                Scale = $scale
+                Qt5Control = $five.groups[0].dual_passed
+                Qt5Isolated = $five.groups[1].dual_passed
+                Qt6Control = $six.routing_only.dual_passed
+                Qt6Isolated = $six.isolated.dual_passed
+                Qt6Orders = $six.orders.overlap
+                Qt6BothMoving = $six.orders.both_moving
+                Qt6Conflicts = $six.conflicts.Count
+                Qt6PublicTool = $tools
+            }
+        }
+    }
+} finally {
+    Pop-Location
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+}

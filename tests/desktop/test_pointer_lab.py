@@ -1,4 +1,4 @@
-"""输入虚拟化专项。四个进程分别验证设备、对象归属、控件接收与共享状态反例。"""
+"""输入虚拟化专项。各进程分别验证设备、对象归属、原生控件、共享状态反例与独立画布工具。"""
 
 import json
 import os
@@ -81,10 +81,31 @@ class PointerLab(TestCase):
             self.assertEqual((row["solo_passed"], row["solo_total"]), (2, 2))
             self.assertEqual((row["dual_passed"], row["dual_total"]), (0, 4))
             self.assertEqual(row["positions_passed"], 0)
+            self.assertEqual(row["pixels_passed"], 0)
             if row["route"] != "default":
                 for field in ("delivery", "anchor", "buttons", "grab"):
                     self.assertEqual(row[field + "_passed"], 4)
             self.assertTrue(any(frame["actual"] != frame["expected"] for frame in row["example"]["trace"]))
+
+    def test_public_canvas_tool(self):
+        """第二路使用应用接纳的工具，与两个原生处理器的对照分开。"""
+        data = self.probe("public_probe", "1.25")
+        self.assertEqual(data["scale"], 1.25)
+        self.assertEqual({key: row["passed"] for key, row in data["layouts"].items()},
+                         {"original": 16, "transform": 16, "cross": 16})
+        self.assertEqual(data["selection"], ["idle", "group"])
+        self.assertEqual(len(data["grid"]), 8)
+        self.assertEqual(set(data["priority"]), {"takeover", "queued", "cancel", "selection",
+                                                 "wrong_device", "camera", "hide", "external", "detached"})
+        self.assertEqual(data["faults"], {"reentry": "frozen", "parent": "changed",
+                                          "ancestor": "stale", "filter_removed": "frozen"})
+        self.assertEqual(data["reparent"], {"before": "rejected", "active": "changed"})
+        self.assertEqual(data["nested_takeover"], "frozen")
+        for mode in ("queued", "takeover"):
+            path = data["takeovers"][mode]
+            self.assertEqual([step["held"] for step in path], [True, True, True, False])
+            self.assertNotEqual(path[0]["pos"], path[1]["pos"])
+            self.assertEqual(path[0]["pos"], path[-1]["pos"])
 
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
