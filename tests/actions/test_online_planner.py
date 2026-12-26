@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from nowtime.application.actions import online
 from nowtime.application.session import Options, Session
 from nowtime.core.observation import DesktopError
+from nowtime.core.profiles import ProviderError, TransientProviderError
 from tests.actions.test_task_cycle import panel
 from tests.support.session_frames import SRC
 
@@ -107,6 +108,43 @@ class PlannerTests(TestCase):
             self.assertEqual(t.review_error, "ValueError")
             self.assertEqual(len(t.submitted), 1)
             t.c.execute.assert_not_called()
+
+    def test_retry_only_empty_transient_review(self):
+        """复核连接未收到内容即中断，仅重试只读调用，重新检查样本身份。"""
+        self.plan({"mode": "act", "steps": self.steps})
+        self.ask.side_effect = [TransientProviderError("服务中断"), ['{"verdict":"satisfied"}']]
+        self.p.review(Mock(), self.f, self.words, [], "已核实 3/3 项", self.stop)
+        self.assertEqual(self.p.verdict, "satisfied")
+        self.assertEqual([r["用途"] for r in self.p.calls], ["规划", "核验", "核验"])
+        self.assertEqual(self.p.calls[1]["异常"], "TransientProviderError")
+        self.assertEqual(self.guard.check.call_count, 3)
+        self.assertEqual(self.guard.check_words.call_count, 3)
+        self.post.assert_called_once()
+
+    def test_partial_error_and_cancellation_never_retry(self):
+        """部分回复、鉴权失败及等待期间停止不得重试。"""
+        def partial():
+            yield '{"mode":'
+            raise TransientProviderError("回复流中断")
+        self.ask.side_effect = [partial(), ProviderError("凭据缺失"), TransientProviderError("服务中断")]
+        for expected in (TransientProviderError, ProviderError):
+            with self.assertRaises(expected):
+                self.p.plan(self.s, Mock(), self.f, self.words, self.stop, self.post)
+        with patch.object(self.stop, "wait", return_value=True), self.assertRaises(DesktopError):
+            self.p.plan(self.s, Mock(), self.f, self.words, self.stop, self.post)
+        self.assertEqual(self.ask.call_count, 3)
+        self.post.assert_not_called()
+
+    def test_retry_limit_and_revalidation(self):
+        """第二次仍不可用则终止。重试时窗口失效不得出站。"""
+        self.ask.side_effect = TransientProviderError("不可用")
+        with self.assertRaises(TransientProviderError):
+            self.p.plan(self.s, Mock(), self.f, self.words, self.stop, self.post)
+        self.guard.check.side_effect = [None, DesktopError("来源已改变")]
+        with self.assertRaisesRegex(DesktopError, "来源已改变"):
+            self.p.plan(self.s, Mock(), self.f, self.words, self.stop, self.post)
+        self.assertEqual(self.ask.call_count, 3)
+        self.post.assert_not_called()
 
     def test_pause_never_starts_a_new_request(self):
         from tests.desktop.flows.task_turn import Turn

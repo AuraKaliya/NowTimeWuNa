@@ -3,6 +3,8 @@
 from tests.providers.fixtures.stream import DONE, Pieces, event, token
 import json
 import os
+import socket
+import ssl
 import time
 import unittest
 from dataclasses import replace
@@ -12,7 +14,7 @@ from unittest.mock import patch
 import httpx
 
 from nowtime.adapters.models.compatible import PRESETS, stream, validate
-from nowtime.core.profiles import Provider, ProviderError
+from nowtime.core.profiles import Provider, ProviderError, TransientProviderError
 
 
 class ProviderTests(unittest.TestCase):
@@ -23,6 +25,8 @@ class ProviderTests(unittest.TestCase):
 
         def handler(request):
             self.requests.append(request)
+            if isinstance(self.reply, Exception):
+                raise self.reply
             return self.reply
 
         cls = httpx.AsyncClient
@@ -118,20 +122,55 @@ class ProviderTests(unittest.TestCase):
         self.assertFalse(self.requests)
 
     def test_unauthorized_does_not_echo_or_redirect(self):
-        for index, code in enumerate([302, 401, 429, 500], start=1):
+        for index, code in enumerate([302, 400, 401, 402, 403, 404, 429, 500, 501, 502, 503, 504], start=1):
             self.reply = httpx.Response(
                 code, text="test-only", headers={"Location": "https://example.invalid/"}
             )
             with self.assertRaises(ProviderError) as failure:
                 self.read()
             self.assertIn(str(code), str(failure.exception))
+            expected = TransientProviderError if code in (500, 502, 503, 504) else ProviderError
+            self.assertIs(type(failure.exception), expected)
             self.assertNotIn("test-only", str(failure.exception))
+            self.assertEqual(len(self.requests), index)
+
+    def test_transport_error_classification(self):
+        """只有短暂故障可交上层判断重试，证书、端点及协议配置错误不可重试。"""
+        cert = httpx.ConnectError("test-only")
+        cert.__cause__ = ssl.SSLCertVerificationError("test-only")
+        bad_host = httpx.ConnectError("test-only")
+        bad_host.__cause__ = socket.gaierror(socket.EAI_NONAME, "test-only")
+        for failure, expected in (
+            (httpx.ReadTimeout("test-only"), TransientProviderError),
+            (httpx.ConnectError("test-only"), TransientProviderError),
+            (httpx.ReadError("test-only"), TransientProviderError),
+            (ConnectionResetError("test-only"), TransientProviderError),
+            (httpx.RemoteProtocolError("Server disconnected"), TransientProviderError),
+            (httpx.RemoteProtocolError("invalid response"), ProviderError),
+            (cert, ProviderError),
+            (bad_host, ProviderError),
+            (httpx.InvalidURL("test-only"), ProviderError),
+            (httpx.UnsupportedProtocol("test-only"), ProviderError),
+            (httpx.LocalProtocolError("test-only"), ProviderError),
+        ):
+            self.reply = failure
+            with self.subTest(failure=failure):
+                with self.assertRaises(ProviderError) as caught:
+                    self.read()
+                self.assertIs(type(caught.exception), expected)
+                self.assertNotIn("test-only", str(caught.exception))
+
+    def test_stream_missing_finish(self):
+        """没有收到完成标记的空流和已发出部分文字的流都必须中止，不能由传输层重放。"""
+        for index, body in enumerate((b"", token("partial")), start=1):
+            self.reply = httpx.Response(200, stream=Pieces(body))
+            with self.assertRaisesRegex(TransientProviderError, "未收到完成标记"):
+                self.read()
             self.assertEqual(len(self.requests), index)
 
     def test_malformed_truncated_or_empty_replies_cannot_complete_actions(self):
         for body in (
             b"data: {bad json}\n\n",
-            token("incomplete"),
             DONE,
             token("partial") + event({"choices": [{"finish_reason": "length"}]}),
             event({"error": {"message": "test-only"}}),
@@ -139,6 +178,7 @@ class ProviderTests(unittest.TestCase):
             self.reply = httpx.Response(200, stream=Pieces(body))
             with self.assertRaises(ProviderError) as failure:
                 self.read()
+            self.assertIs(type(failure.exception), ProviderError)
             self.assertNotIn("test-only", str(failure.exception))
 
     def test_omitted_done_with_explicit_stop(self):

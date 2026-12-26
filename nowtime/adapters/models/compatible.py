@@ -6,12 +6,14 @@ import asyncio
 import json
 import os
 import re
+import socket
+import ssl
 from collections.abc import AsyncIterator, Iterator
 from threading import Event
 
 import httpx
 
-from nowtime.core.profiles import Provider, ProviderError
+from nowtime.core.profiles import Provider, ProviderError, TransientProviderError
 
 
 from nowtime.core.profiles import LOCAL_VISION
@@ -140,7 +142,8 @@ async def _request(provider: Provider, messages: list[dict]) -> AsyncIterator[st
                     429: "请求过于频繁或额度不足。",
                 }
                 hint = hints.get(response.status_code, "请检查服务地址和可用性。")
-                raise ProviderError(f"服务返回 HTTP {response.status_code}。{hint}")
+                error = TransientProviderError if response.status_code in (500, 502, 503, 504) else ProviderError
+                raise error(f"服务返回 HTTP {response.status_code}。{hint}")
             if "application/json" in response.headers.get("content-type", ""):
                 # Some compatible servers ignore the streaming flag.
                 text, _ = _choice(json.loads(await response.aread()))
@@ -159,7 +162,7 @@ async def _request(provider: Provider, messages: list[dict]) -> AsyncIterator[st
                     received_text |= bool(text.strip())
                 complete |= stopped
             if not complete:
-                raise ProviderError("回复流意外中断，未收到完成标记。")
+                raise TransientProviderError("回复流意外中断，未收到完成标记。")
             if not received_text:
                 raise ProviderError("模型没有返回可显示的文字。")
 
@@ -174,6 +177,22 @@ async def _pull(source: AsyncIterator[str], cancel: Event) -> str | None:
     future.cancel()
     await asyncio.gather(future, return_exceptions=True)
     return None
+
+
+def _temporary_disconnect(exc):
+    """识别连接中断。HTTP 客户端可能将证书和域名错误也包装为连接失败。"""
+    if isinstance(exc, httpx.RemoteProtocolError):
+        return any(word in str(exc).lower() for word in ("disconnected", "closed connection", "incomplete"))
+    if not isinstance(exc, (httpx.NetworkError, ConnectionError, TimeoutError)):
+        return False
+    cause = exc
+    while cause is not None:
+        if isinstance(cause, ssl.SSLError):
+            return False
+        if isinstance(cause, socket.gaierror) and cause.errno != socket.EAI_AGAIN:
+            return False
+        cause = cause.__cause__
+    return True
 
 
 def stream(provider: Provider, messages: list[dict], cancel: Event) -> Iterator[str]:
@@ -192,8 +211,9 @@ def stream(provider: Provider, messages: list[dict], cancel: Event) -> Iterator[
             finally:
                 runner.run(source.aclose())
     except httpx.TimeoutException:
-        raise ProviderError("模型服务超时，请稍后重试。") from None
-    except (httpx.HTTPError, httpx.InvalidURL, OSError):
-        raise ProviderError("无法连接模型服务，请检查网络、证书和地址。") from None
+        raise TransientProviderError("模型服务超时，请稍后重试。") from None
+    except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
+        error = TransientProviderError if _temporary_disconnect(exc) else ProviderError
+        raise error("无法连接模型服务，请检查网络、证书和地址。") from None
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         raise ProviderError("响应格式异常，请确认服务支持 Chat Completions。") from None

@@ -1,4 +1,4 @@
-"""用真实会话、采样线程、执行器和原话运行一项。只有面板、定时器和模型输出由测试提供。"""
+"""用真实会话、采样线程、执行器和原话运行一项。面板与定时器由宿主提供，在线模式保留真实模型。"""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext

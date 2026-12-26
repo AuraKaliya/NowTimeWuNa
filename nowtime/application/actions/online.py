@@ -12,6 +12,7 @@ from nowtime.application.conversation import turns
 from nowtime.application.ports.registry import resolve
 from nowtime.application.task_memory import owner
 from nowtime.core.observation import DesktopError
+from nowtime.core.profiles import ProviderError, TransientProviderError
 
 ROLES = {50000: "按钮", 50002: "复选框", 50004: "编辑框", 50007: "列表项", 50008: "列表",
          50015: "滑块", 50019: "选项卡", 50020: "静态文本", 50024: "树节点", 50029: "数据项"}
@@ -200,24 +201,36 @@ class OnlinePlanner:
 
     def request(self, provider, frame, prompt, data, stop):
         """使用实际配置的流接口。只在收到完整、唯一且有界的结构后接受决策。"""
-        if stop.is_set():
-            raise DesktopError("本轮已停止。")
-        self.guard.check_words(data["用户原话"])
-        self.guard.check(frame)
         body = json.dumps(data, ensure_ascii=False, allow_nan=False)
         if len(body.encode("utf8")) > 32000 or prompt not in (PLAN, OBJECT_PLAN, VERIFY):
             raise DesktopError("在线请求超出授权范围。")
         messages = [{"role": "system", "content": prompt}, {"role": "user", "content": body}]
-        began = monotonic()
-        response = ""
-        for text in turns.providers.stream(provider, messages, stop):
-            if stop.is_set() or len(response) + len(text) > 3000:
-                raise DesktopError("在线请求取消或回复超限。")
-            response += text
-        if stop.is_set() or not response.strip():
-            raise DesktopError("未收到完整模型决策。")
-        self.calls.append({"用途": "核验" if prompt == VERIFY else "规划",
-                           "耗时毫秒": round(1000*(monotonic()-began)), "回复长度": len(response)})
+        for attempt in range(2):
+            if stop.is_set():
+                raise DesktopError("本轮已停止。")
+            self.guard.check_words(data["用户原话"])
+            self.guard.check(frame)
+            began = monotonic()
+            response = ""
+            audit = {"用途": "核验" if prompt == VERIFY else "规划"}
+            try:
+                for text in turns.providers.stream(provider, messages, stop):
+                    if stop.is_set() or len(response) + len(text) > 3000:
+                        raise DesktopError("在线请求取消或回复超限。")
+                    response += text
+                if stop.is_set() or not response.strip():
+                    raise DesktopError("未收到完整模型决策。")
+                break
+            except ProviderError as exc:
+                audit["异常"] = type(exc).__name__
+                if attempt or response or not isinstance(exc, TransientProviderError):
+                    raise
+            finally:
+                audit.update(耗时毫秒=round(1000*(monotonic()-began)), 回复长度=len(response))
+                self.calls.append(audit)
+            # 只补发本次没有返回内容的模型请求，绝不重新进入桌面调度。
+            if stop.wait(.25):
+                raise DesktopError("本轮已停止。")
         raw = response.strip()
         if raw.startswith('```') and raw.endswith('```'):
             raw = raw[3:-3].removeprefix("json").strip()
