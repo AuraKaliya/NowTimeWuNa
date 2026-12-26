@@ -309,6 +309,10 @@ def probe():
         scene.collection.objects.link(obj)
         objects.append(obj)
     bpy.context.view_layer.update()
+    directory = Path(__file__).resolve().parent
+    if sys.argv[-2:] == ["--", "cold-undo"]:
+        first_edit = run_path(str(directory / "history_cases.py"))["first_edit"]
+        return first_edit(bpy, choose, selection, context, check, objects)
     count = len(scene.view_layers)
     operator = test_operator(bpy, objects)
     matrix = [test_matrix(bpy, order) for order in (objects, list(reversed(objects)))]
@@ -324,11 +328,11 @@ def probe():
     conflicts = test_takeover(bpy, objects)
     history = test_history(bpy, objects)
     # 全局撤销会替换对象实例。后续实验从当前场景重新获取全部对象。
-    directory = Path(__file__).resolve().parent
     impact = run_path(str(directory / "impact_cases.py"))["verify"](bpy, choose, selection, context, check)
+    public_history = run_path(str(directory / "history_cases.py"))["verify"](bpy, choose, selection, context, check)
     return dict(version=bpy.app.version_string, build=bpy.app.build_hash.decode(), background=bpy.app.background,
                 routes=matrix, operator=operator, correct=correct, conflicts=conflicts, disjoint=True, history=history,
-                impact=impact)
+                impact=impact, public_history=public_history)
 
 
 if __name__ == "__main__":

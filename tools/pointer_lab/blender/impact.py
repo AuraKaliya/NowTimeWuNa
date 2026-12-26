@@ -77,6 +77,15 @@ def unsupported(ctx, target):
     return ""
 
 
+def can_move(item, vector):
+    """先用宿主向量精度试算，避免非零分量在当前坐标上被完全舍掉而产生空步骤。"""
+    from mathutils import Vector
+
+    before = item.matrix_world.translation
+    after = before + Vector(vector)
+    return all(isfinite(b) and (not delta or a != b) for a, b, delta in zip(before, after, vector))
+
+
 def translate_options():
     """该次工具调用使用世界坐标，显式关闭吸附与比例编辑。原点模式仍由上游复查。"""
     return dict(orient_type="GLOBAL", snap=False, use_proportional_edit=False, translate_origin=False)
@@ -89,7 +98,7 @@ class Translation:
         """记录一次请求。当下不可用的能力不能因等待时条件变好而自动恢复。"""
         self.api = bpy
         ctx = bpy.context
-        self.consumed = self.watching = self.interrupted = False
+        self.consumed = self.watching = self.interrupted = self.history_changed = False
         self.vector = tuple(vector)
         self.uid = target.session_uid
         self.scene = ctx.scene.session_uid
@@ -118,15 +127,23 @@ class Translation:
                 identities = {self.uid, self.baseline[0], self.scene}
                 self.interrupted |= any(item.id.original.session_uid in identities for item in graph.updates)
 
-        handlers = self.api.app.handlers.depsgraph_update_post
-        handlers.append(changed)
-        self.watching = True
+        def replay(*_):
+            """历史回放可能重建视图层，不能依靠恢复后的几何值判断授权仍有效。"""
+            self.history_changed = True
+
+        events = self.api.app.handlers
+        observers = ((events.depsgraph_update_post, changed), (events.undo_pre, replay), (events.redo_pre, replay))
         try:
+            for listeners, callback in observers:
+                listeners.append(callback)
+            self.watching = True
             yield self
         finally:
             self.consumed = True
             self.watching = False
-            handlers.remove(changed)
+            for listeners, callback in observers:
+                if callback in listeners:
+                    listeners.remove(callback)
 
     def _refusal(self, item):
         """只在已经核验的宿主范围内接受明确的平移，不允许改动当前用户对象。"""
@@ -134,11 +151,15 @@ class Translation:
         if (not self.api.app.background or self.api.app.version != (5, 2, 5)
                 or len(self.vector) != 3 or not all(isfinite(n) for n in self.vector) or not any(self.vector)):
             return "unsupported"
+        if self.api.ops.ed.redo.poll():
+            return "redo_pending"
         if any(self.uid == active or self.uid in chosen for active, chosen in self.selection.values()):
             return "owned"
         reason = unsupported(ctx, item)
         if reason:
             return reason
+        if not can_move(item, self.vector):
+            return "precision"
         if unknown_users(self.api, ctx.scene, item):
             return "dependent"
         return ""
@@ -154,6 +175,8 @@ class Translation:
             return self.invalid, None
         ctx = self.api.context
         ctx.view_layer.update()
+        if self.history_changed:
+            return "history_changed", None
         if ctx.scene.session_uid != self.scene or ctx.view_layer.as_pointer() != self.layer:
             return "context", None
         if physical_selection(ctx.scene) != self.selection:
@@ -173,15 +196,23 @@ class Translation:
 
 
 @contextmanager
-def operator(bpy):
+def operator(bpy, *, record=True, initialize=False):
     """在专用后台进程临时提供一次性操作入口。宿主调用只消费已经绑定的请求。"""
     pending = result = None
+    ed = bpy.ops.ed
+    if initialize:
+        # 仅允许受控的全新实验进程主动初始化一次，不能替用户决定增加历史步骤。
+        if (not bpy.app.background or bpy.data.filepath or not record or ed.undo.poll() or ed.redo.poll()
+                or not ed.undo_push.poll()):
+            raise RuntimeError("不能在当前宿主上建立首次撤销基点")
+        if ed.undo_push(message="Synthetic baseline") != {"FINISHED"}:
+            raise RuntimeError("初始化撤销历史失败")
 
     class NOWTIMELAB_OT_checked_translate(bpy.types.Operator):
         """只持有执行期间的绑定。空调用、重入和失败不自动重发。"""
         bl_idname = "nowtimelab.checked_translate"
         bl_label = "NowTime Isolated Translate"
-        bl_options = {"INTERNAL"}
+        bl_options = {"INTERNAL", "UNDO"}
 
         def execute(self, context):
             """进入操作器后重新查现场。返回值仅表示操作器调度结果。"""
@@ -200,10 +231,20 @@ def operator(bpy):
         nonlocal pending, result, running
         if running:
             return "busy", None
+        # 外层调用前检查重做分支，不能靠写入后撤销补救已经被截断的历史。
+        if request.consumed:
+            return "consumed", None
+        if ed.redo.poll():
+            request.consumed = True
+            return "redo_pending", None
+        if record and not initialize and not ed.undo.poll():
+            request.consumed = True
+            return "history_unverified", None
         running = True
         pending = (request, invoke)
         try:
-            bpy.ops.nowtimelab.checked_translate("EXEC_DEFAULT")
+            # 只给最外层操作器设置是否入栈，内部原生平移使用默认的不重复入栈方式。
+            bpy.ops.nowtimelab.checked_translate("EXEC_DEFAULT", record)
             return result or ("unknown", None)
         finally:
             pending = result = None

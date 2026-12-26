@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 
-def probe():
+def _run_host(cold):
     """只向新子进程传递固定参数。超时由 subprocess.run 回收本次子进程。"""
     if os.name != "nt":
         raise RuntimeError("本脚本只在 Windows 无窗口进程下验证")
@@ -28,6 +28,8 @@ def probe():
         env[key] = str(root)
     args = [blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
             "-noaudio", "--threads", "1", "--python-exit-code", "2", "--python", str(script)]
+    if cold:
+        args.extend(["--", "cold-undo"])
     result = subprocess.run(args, env=env, cwd=root, stdin=subprocess.DEVNULL, capture_output=True,
                             encoding="utf8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW,
                             timeout=45)
@@ -37,6 +39,13 @@ def probe():
         errors = [line for line in (result.stderr + result.stdout).splitlines() if line.startswith("RuntimeError:")]
         raise RuntimeError(f"后台 Blender 验证中止 {result.returncode} {errors[-1:]}")
     return json.loads(rows[0])
+
+
+def probe():
+    """分开检验已初始化的历史和新进程的首次编辑，避免前一组的基点掩盖缺失。"""
+    report = _run_host(False)
+    report["cold_history"] = _run_host(True)
+    return report
 
 
 if __name__ == "__main__":
