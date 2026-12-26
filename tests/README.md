@@ -15,6 +15,53 @@
 
 预览静态读取目标、用例说明、所需条件与阻塞项，不导入产品或执行用例。首次正式执行时核对环境和授权。运行器保存独立的 `build/test-runs/<运行编号>/plan.json`、`result.json` 与摘要，`-OutputDirectory` 可指定另一份工程结果根目录。审查使用相同输出根，校验原记录并返回原退出码。只有计划而无结果表示尚无可用结论。
 
+## 分层按需测试
+
+从仓库根目录使用 [Test.ps1](../Test.ps1)。开发时由[测试技能](../.agents/skills/nowtime-testing/SKILL.md)根据用户目标和风险选测。统一入口调用现有 unittest、专项流程及原始业务判据。旧的分类、独立流程和整库复核继续保留。
+
+```powershell
+.\Test.ps1 -List
+.\Test.ps1 -Changed -PlanOnly
+.\Test.ps1 -Feature CanvasDrag -Details
+.\Test.ps1 -Feature Interruption,VoiceCancel -Quick -PlanOnly
+.\Test.ps1 -Task PIX-04,RACE-04
+.\Test.ps1 -Feature WebTransfer -Repeat 3
+.\Test.ps1 -Case TASK-003 -Json
+.\Test.ps1 -Full -PlanOnly
+```
+
+| 目标 | 选择方式 | 核对结果 |
+| --- | --- | --- |
+| 工作区影响 | 默认或 `-Changed`。指定阶段起点用 `-Base <提交>` | 已提交到当前工作区的差异、暂存、未暂存、新增与改名两端。文档改动核对本地引用 |
+| 指定范围 | `-Feature`、`-Task`、`-Case`、`-Method` 可合并，数组支持逗号分隔。方法用 unittest 全名 | 功能、任务关联方法和调用方去重。拖动与中断互补离线判据，实测仅选指定任务 |
+| 选择层次 | `-Level N` 只取该层，`-MaxLevel N` 累加到该层，默认到 L2，`-Quick` 到 L1 | L0 始终核对静态清单。L1 规则、L2 受控集成、L3 实际适配、L4 在线面板。层外结果不计入通过。基线无改动时预览显示无计划，实际执行退出 2 |
+| 完整范围 | `-Full` 可配层级，默认仍只到 L2 | 可调度范围按层统计。独立交互方法见 `separate`，不会直接启用独占鼠标的旧入口 |
+| 预览 | `-PlanOnly` 不写记录，`-Details` 显示逐个命中理由，`-Json` 输出计划及结果 | `reasons` 对应离线方法，`outside` 表示层外候选，`missing` 表示层内未满足条件，`skills` 给出专项指引 |
+| 复核与复测 | `-Review <运行编号>`、`-RetryFailed <运行编号> -PlanOnly` | 复测只选原入口和输入条件下的离线失败或受阻项、实测启动前的条件缺失项，默认各一次。扩围、已启动或状态不明的实测须先检查现场，再按任务显式规划。另建编号，重新核对权限和状态，绝不自动重放未确认的写入 |
+
+### 功能与影响分析
+
+[功能索引](runner/功能索引.json)登记源码归属、技能、规则和集成测试模块或类、外部用例与任务。可用 `-List` 查看全部标识。明确功能会合并对应的关联检查。Git 改动还会查找[静态调用方](runner/impact.py)，包括函数内导入和夹具。案例有 `CanvasDrag`、`InputConflict`、`Interruption`、`VoiceCancel`、`WebTransfer` 和 `Blender`。支持 `-Feature InputConflict -Changed` 取并集。阶段收尾指定本次开发的起点，避免只检查最后一次提交之后的改动。
+
+动态导入、外部软件和运行时协议无法完全靠静态分析确认。公共契约和未知路径保守扩大选测。扩大后的真实实验须重新指定明确的功能、任务或完整范围。新模块未登记时不得自动运行，改动既有模块仍须审查新增方法的外部依赖。测试入口、判据和用例修订变化也要复查选择规则。修改测试体系时以 `-Feature TestSystem` 复测，定期用 `-Full` 对照定向结果，检查是否漏测。
+
+### 外部资源和验收
+
+以下全为预览。仅在授权与环境满足时去掉 `-PlanOnly`。L3 的 TASK-001 使用本机受控规划与真实专窗。L4 的 TASK-002 加[两项面板探索](session/fixtures/面板探索.json)、TASK-003 使用真实在线面板。原 TASK-001 和 TASK-002 的独立在线控制器仍按原[专项规范](actions/实际任务库与评测规范.md)执行。不要用这些入口互相代替。
+
+```powershell
+.\Test.ps1 -Case BLENDER-001 -Level 3 -Apps -PlanOnly
+.\Test.ps1 -Case LIVE-001 -Level 3 -Online -Budget 1 -PlanOnly
+.\Test.ps1 -Task PIX-04,RACE-04 -Level 4 -Pair -Desktop -Apps -Online -Budget 12 -PlanOnly
+.\Test.ps1 -Task DISC-01,READ-02,FLOW-05 -Level 4 -PlanOnly
+```
+
+- `-Desktop` 可见专窗，`-Apps` 真实程序，`-Device` 对应设备，`-Online` 对应联网服务。L4 要求干净工作树。在线须另给正整数 `-Budget`，按请求次数在同次运行中共享，含补发和复核。该值是请求数上限，不能直接推算费用。权限只使已选项具备执行条件。
+- 统一入口使用项目内的临时目录。跨卷移动和需独占输入的旧方法在 `separate` 中单列，均未覆盖。在系统临时目录与项目确实位于不同卷且两处均获准使用时，单独执行 `tests/run/RunApps.ps1 -Case MOVE-001`。同卷时保留受阻记录。
+- 未指定输入时采用空闲条件。支持的专窗任务使用 `-Typing` 单独验证定向持续输入，或 `-Pair` 先空闲后持续输入。两种条件独立计数，真人另列。运行实测前确认用户没有使用语音或鼠标，核对无用户实例、仅操作专用数据。工作树内的统一实测入口互斥，跨工作树和旧脚本不要并跑。
+- `-Repeat N` 在独立进程重建每批条件，稳定性评估建议至少三轮。首次通过和每轮均通过分别按入口、编号、输入方式计数。计划内缺项不得缩小分母。出现中止、意外干扰或未确认的资源状态，先核对真实终态再决定复测。真实任务失败后不自动连续重试。
+- `build/regression-runs/<编号>/` 保存计划、各批次记录、结果和摘要。执行时检测文件快照变化。单项通过、受阻、失败和证据异常分列。复核对照计划、尝试顺序和文件摘要，受测工程一致时还会重读关联实测原件。代码变化后只读历史摘要，不作为当前通过证据。不得把真实屏幕、对话或密钥写入测试记录。工程退出码沿用下文约定。预览成功不表示授权充分或实测通过。
+
 ## 桌面实际任务
 
 从[实际任务库与评测规范](actions/实际任务库与评测规范.md)查找初态、用户原话、独立终态判据与实机计分表。运行 `.\tests\run\RunActions.ps1 -Case TASK-001` 只验证关联的离线路径，未连接真实应用。负向用例和正向完成分开计分。[实机执行入口](desktop/flows/live_tasks.py)默认只列计划，启动专用窗口前请先阅读[输入条件和实测边界](actions/实际任务库与评测规范.md#专用窗口实测)。

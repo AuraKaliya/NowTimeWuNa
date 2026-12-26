@@ -34,7 +34,7 @@ description: 调整 NowTime 的 DeepSeek 应用层双工、端点检测和提前
 
 ## 复测
 
-先执行 `CheckDeepSeek.cmd --ci`。再按需运行 `build\venv\Scripts\python.exe -X utf8 -m tests.duplex.flows.deep_overlap --sweep`，用同一条“对”录音改变相对时刻。不要把不同偏移当作不同说话人。该入口清空外部凭据，使用模拟设备、公开预录样本、回环服务和自建窗口。专门检查空连接未发文本、旧响应被丢弃、预判期间不操作、改口只执行新要求和采样时间相等的边界。
+日常先运行 `Test.ps1 -Feature Interruption,VoiceCancel,Duplex`。`CheckDeepSeek.cmd --ci` 仍会打开专窗，只有需要该专项、已获桌面授权且确认空闲时才运行。再按需运行 `build\venv\Scripts\python.exe -X utf8 -m tests.duplex.flows.deep_overlap --sweep`，用同一条“对”录音改变相对时刻。不要把不同偏移当作不同说话人。该入口清空外部凭据，使用模拟设备、公开预录样本、回环服务和自建窗口。专门检查空连接未发文本、旧响应被丢弃、预判期间不操作、改口只执行新要求和采样时间相等的边界。
 
 仅在已获准的情况下运行验收记录中的联网脚本。保留固定测试数据和样本校验，禁止上传真实桌面、私人音频或在日志写入密钥。模型列表与 HTTP 成功均无法证明识别正确。用反转顺序的色块、真实工具参数以及模拟完成后的复核分别判断。区分语音终点、转写定稿、首个语音包、模拟播放和取消信号。真实外放延迟及回声需现场复核。
 

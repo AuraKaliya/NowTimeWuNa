@@ -26,9 +26,9 @@ description: 维护 NowTime 的对话模型预设、Chat Completions 适配、�
 
 ## 验证
 
-从项目根目录运行 `build\venv\Scripts\python.exe -m unittest discover -s tests -t . -p test_providers.py -v`。离线测试用独立 HTTP 传输替身，覆盖 UTF-8 跨包、停滞取消、视觉开关、无效密钥目标、错误脱敏和非流式回退。修改请求格式后检查传输层接收到的真实请求体。
+从项目根目录运行 `Test.ps1 -Feature Provider`，由运行器隔离继承的联网开关。离线测试用独立 HTTP 传输替身，覆盖 UTF-8 跨包、停滞取消、视觉开关、无效密钥目标、错误脱敏和非流式回退。修改请求格式后检查传输层接收到的真实请求体。
 
-经授权测试真实 DeepSeek 时，仅为本次测试进程设置 `NOWTIME_LIVE_DEEPSEEK=1` 后运行同一条命令。额外测试只发一次固定问候，失败时先检查环境变量是否存在、HTTP 状态和模型 ID。不要打印密钥、原始响应、对话或截图。根据实测问题补回归用例，并同步修订对应步骤。
+经授权测试真实 DeepSeek 时，使用 `Test.ps1 -Case LIVE-001 -Level 3 -Online -Budget 1`。额外测试只发一次固定问候，失败时先检查环境变量是否存在、HTTP 状态和模型 ID。不要打印密钥、原始响应、对话或截图。根据实测问题补回归用例，并同步修订对应步骤。
 - 复测受限在线规划与核验的短暂服务中断时，先运行 `tests.providers.test_providers` 和 `tests.actions.test_online_planner` 的离线用例。区分零回复、已返回片段、限流、鉴权失败、取消及目标替换。核对补发前重新验证原话和来源，仅当前零回复的短暂故障可重试一次。复核发生异常仍须保留已提交记录，禁止重放桌面动作。
 
 ## 千问原生音视频

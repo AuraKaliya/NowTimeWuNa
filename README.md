@@ -7,7 +7,7 @@
 1. 准备 Windows x64、Python 3.11 x64 和[安装所需环境](#安装和开发)。需要自定义位置时先设置[模型和三方库目录](#模型和三方库目录)。
 2. 在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1`。安装脚本检查主环境、准备语音模型并生成启动器。已有程序请先退出。
 3. 打开 `NowTime.exe`。也可用 `.\build\venv\Scripts\python.exe -B -X utf8 -m nowtime` 启动同一应用。需要本机识字或视觉时再安装[可选 GPU 组件](#可选-gpu-组件)。
-4. 使用 `.\tests\run\RunAll.ps1 -PlanOnly` 查看计划。去掉 `-PlanOnly` 运行默认离线回归。分类和独立复查见[工程测试](tests/README.md)。
+4. 开发时用 `.\Test.ps1 -List` 查看功能，`.\Test.ps1 -Changed -PlanOnly` 预览改动范围，`.\Test.ps1 -Feature CanvasDrag` 执行画布拖动的离线回归。完整目录及独立复查见[分层按需测试](tests/README.md#分层按需测试)。
 
 ## 从首页开始
 
