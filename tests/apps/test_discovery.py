@@ -54,6 +54,14 @@ class ProjectionTests(TestCase):
         cells = ("1.2s", "module-a.feature.js", "1.2s", "module-b.feature.js")
         self.assertEqual(project(text=cells).lines, cells)
 
+    def test_named_details_do_not_use_unlabelled_neighbors(self):
+        """上一条或下一条没有标明目标，不能据此推断所选记录的身份。"""
+        for name in ("« previous", "next »", "下一条", "上一项"):
+            item = candidate("fragment", name, 1, "#?detail=summary")
+            self.assertFalse(project(item, words="在报告里查找甲组和乙组两项明细").items)
+            self.assertTrue(project(item, words="查看上一条或下一条").items)
+        self.assertTrue(project(candidate("fragment", "乙组", 1, "#?detail=b")).items)
+
     def test_only_native_fragments(self):
         for href in ("#?q=s%3Afailed", "#?detail=abc-2", "#section-2"):
             self.assertEqual(len(project(candidate("fragment", "记录", 1, href)).items), 1)

@@ -19,7 +19,7 @@ from PySide6.QtGui import (
     QSurfaceFormat,
 )
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from nowtime.adapters.settings import DEFAULT_MODEL, validate_rig
 
@@ -37,7 +37,31 @@ def fit(widget, point):
     )
 
 
-class Pet(QOpenGLWidget):
+class _CubismBuffer(QOpenGLWidget):
+    """只在 Qt 主线程绘制离屏帧。这个控件不加入可见窗口树。"""
+
+    def __init__(self, owner):
+        """保留原来的 Cubism 上下文和多重采样，不向桌面提交 OpenGL 窗口。"""
+        super().__init__()
+        self.owner = owner
+        fmt = QSurfaceFormat()
+        fmt.setAlphaBufferSize(8)
+        fmt.setSamples(4)
+        self.setFormat(fmt)
+
+    def initializeGL(self):
+        self.owner.initializeGL()
+
+    def resizeGL(self, width, height):
+        self.owner.resizeGL(width, height)
+
+    def paintGL(self):
+        self.owner.paintGL()
+
+
+class Pet(QWidget):
+    """用普通的非激活透明窗口呈现真实 Cubism 帧，避免可见 GL 窗口导致延迟失焦。"""
+
     clicked = Signal()
     closing = Signal()
     context = Signal(QPoint)
@@ -53,10 +77,8 @@ class Pet(QOpenGLWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        fmt = QSurfaceFormat()
-        fmt.setAlphaBufferSize(8)
-        fmt.setSamples(4)
-        self.setFormat(fmt)
+        self._buffer = _CubismBuffer(self)
+        self._frame = QImage()
         self.setCursor(Qt.OpenHandCursor)
         self.model = None
         self.path = settings.path
@@ -67,7 +89,7 @@ class Pet(QOpenGLWidget):
         self.dragged = False
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
-        self.timer.timeout.connect(self.update)
+        self.timer.timeout.connect(self._render)
         self.hit_timer = QTimer(self)
         self.hit_timer.setInterval(205)
         self.hit_timer.timeout.connect(self.refresh_shape)
@@ -128,11 +150,11 @@ class Pet(QOpenGLWidget):
     def switch(self, path):
         if path == self.path:
             return
-        self.makeCurrent()
+        self._buffer.makeCurrent()
         try:
             self._install(path)
         finally:
-            self.doneCurrent()
+            self._buffer.doneCurrent()
 
     def resizeGL(self, w, h):
         if self.model:
@@ -187,17 +209,43 @@ class Pet(QOpenGLWidget):
         if self.face is not None and self.energy > 0.055:
             self.speak_wuna()
 
+    def isValid(self):
+        """与面板复用同一离屏上下文的可用状态。"""
+        return self._buffer.isValid()
+
+    def grabFramebuffer(self):
+        """返回上一张已呈现的帧，预览和轮廓检查不再单独推进动画。"""
+        return QImage(self._frame)
+
     def portrait(self):
-        """Return a compositing-safe copy for the small Qt welcome card."""
-        frame = self.grabFramebuffer()
+        """欢迎卡片与实际角色使用相同画面。"""
+        return self.grabFramebuffer()
+
+    def _render(self):
+        """按当前屏幕的物理像素绘制，仅在主线程把最新一帧交给透明窗口。"""
+        if not self.isVisible():
+            return
+        if self._buffer.screen() != self.screen():
+            self._buffer.setScreen(self.screen())
+        if self._buffer.size() != self.size():
+            self._buffer.setFixedSize(self.size())
+        frame = self._buffer.grabFramebuffer()
         if frame.isNull():
-            return frame
+            return
         # Cubism additive layers can be brighter than their coverage. Premultiplied
         # Qt raster blending otherwise wraps the excess into green/cyan blocks.
         image = frame.convertToFormat(QImage.Format_RGBA8888_Premultiplied)
         rgba = np.frombuffer(image.bits(), dtype=np.uint8).reshape(image.height(), image.width(), 4)
         rgba[:, :, 3] = rgba.max(axis=2)
-        return image
+        self._frame = image
+        self.update()
+
+    def paintEvent(self, event):
+        """只把已绘制的 RGBA 帧合成到桌面，不创建可见 GL 交换链。"""
+        painter = QPainter(self)
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.drawImage(self.rect(), self._frame)
+        painter.end()
 
     def refresh_shape(self):
         """Pass desktop clicks through empty areas. Sample just our own GL surface."""
@@ -249,7 +297,7 @@ class Pet(QOpenGLWidget):
         center = first + tangent * 0.37 + normal * 0.119
         scale = math.hypot(tangent.x(), tangent.y()) / 11.26
         opening = min(1.0, (self.energy - 0.055) * 1.12)
-        painter = QPainter(self)
+        painter = QPainter(self._buffer)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.translate(center)
         painter.rotate(math.degrees(math.atan2(tangent.y(), tangent.x())) + 8)
@@ -312,6 +360,7 @@ class Pet(QOpenGLWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.last_time = monotonic()
+        self._render()
         self.timer.start(33)
         self.hit_timer.start()
         QTimer.singleShot(55, self.refresh_shape)
@@ -325,9 +374,12 @@ class Pet(QOpenGLWidget):
         self.timer.stop()
         self.hit_timer.stop()
         if self.isValid():
-            self.makeCurrent()
+            self._buffer.makeCurrent()
             self.model = None
             gc.collect()
             live2d.glRelease()
-            self.doneCurrent()
+            self._buffer.doneCurrent()
+        self._frame = QImage()
+        self._buffer.owner = None
+        self._buffer.deleteLater()
         live2d.dispose()

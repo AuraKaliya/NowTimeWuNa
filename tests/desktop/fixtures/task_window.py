@@ -1,5 +1,6 @@
 """实机任务的隔离参照窗口与标准 Windows 控件。只在所属进程中处理固定命令。"""
 
+import ctypes
 import json
 import os
 import sys
@@ -63,7 +64,15 @@ def run(kind):
     def results():
         """反馈严格有界的测试结果，参照窗内容只作长度和一致性检查。"""
         pair = gui.SendMessage(edit, wc.EM_GETSEL, 0, 0)
-        value = gui.GetWindowText(edit)
+        # pywin32 的 GetWindowText 在本机只返回前 511 个字符。按真实长度读取专用控件。
+        length = gui.SendMessage(edit, wc.WM_GETTEXTLENGTH, 0, 0)
+        if not 0 <= length <= 32767:
+            raise RuntimeError("测试编辑框长度异常")
+        buf = ctypes.create_unicode_buffer(length + 1)
+        received = gui.SendMessage(edit, wc.WM_GETTEXT, length + 1, ctypes.addressof(buf))
+        if received != length:
+            raise RuntimeError("参照输入读取不完整")
+        value = buf.value
         text = value if not reference and value in ("", "ABCD", "原稿", "待复核") else ""
         return dict(state, edit=edit, start=pair & 65535, end=(pair >> 16) & 65535, text=text,
                     moves=motion.moves, path_ok=motion.valid,
@@ -157,6 +166,14 @@ def run(kind):
     if kind == "WIN-04":
         gui.SendMessage(edit, wc.EM_SETSEL, 2, 2)
     state["writes"] = 0
+    if reference:
+        def track_focus(child, msg, wp, lp):
+            """只在本进程记录参照编辑框的失焦去向，不检查任何外部窗口内容。"""
+            if msg == wc.WM_KILLFOCUS:
+                state["focus_to"] = int(wp or 0)
+            return gui.CallWindowProc(original, child, msg, wp, lp)
+
+        original = gui.SetWindowLong(edit, wc.GWL_WNDPROC, track_focus)
     gui.ShowWindow(hwnd, wc.SW_SHOWNOACTIVATE)
     gui.UpdateWindow(hwnd)
     print(json.dumps(dict(hwnd=hwnd, pid=os.getpid())), flush=True)

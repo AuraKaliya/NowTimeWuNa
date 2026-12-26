@@ -133,6 +133,11 @@ def audit(c, task, idle):
         state["engine"] = engine
         try:
             return begin(engine, *args, **kwargs)
+        except Exception as exc:
+            import traceback
+            state["error"] = [type(exc).__name__, [(Path(t.filename).name, t.lineno)
+                                                    for t in traceback.extract_tb(exc.__traceback__)[-6:]]]
+            raise
         finally:
             state["done"].set()
 
@@ -269,6 +274,8 @@ def execute(app, c, task, ports, ref, idle, typing, row):
             if c.question != task["instruction"] or not c.busy:
                 raise RuntimeError("面板未受理指令")
             pump(app, lambda: not c.busy or state["at"].is_set() or probe.error or c.stop.is_set(), 125, idle)
+            if c.busy and c.stop.is_set():
+                c.hold()
             if state["at"].is_set():
                 if not panel.go.isVisible() or not panel.go.isEnabled() or panel.go.objectName() != "stop":
                     raise RuntimeError("未显示停止按钮。")
@@ -279,6 +286,9 @@ def execute(app, c, task, ports, ref, idle, typing, row):
             engine = state["engine"]
             paused = bool(c.session is s and s.interrupted and state["at"].is_set() and c.stop.is_set()
                           and state["pause"] == state["net"])
+            if "error" in state:
+                row["执行异常"] = state["error"]
+                print("执行异常", row["执行异常"], flush=True)
             trace = engine.trace if engine else []
             reply = panel.last.toPlainText() if panel.last else ""
             if "窗口" in ports:
@@ -310,6 +320,18 @@ def execute(app, c, task, ports, ref, idle, typing, row):
                     and (not typing or overlap and probe.sent == probe.moves)
                     and len(calls) == state["net"] and not any(t.is_alive() for t in c.threads))
     finally:
+        if "probe" in locals() and "state" in locals():
+            row.update(采样=probe.samples, 字符=probe.sent, 移动=probe.moves, 失焦=probe.blurred,
+                       失活=probe.inactive, 干扰=probe.flags(), 全局输入=probe.global_input, 请求=state["net"])
+            if probe.error or probe.global_input or any(probe.flags().values()):
+                import win32gui
+                import win32process
+                focus = ref.send("read").get("focus_to", 0)
+                dest = ("无" if not focus else "参照窗" if focus == ref.hwnd else "目标" if focus in probe.targets
+                        else "已关闭" if not win32gui.IsWindow(focus)
+                        else "本程序" if win32process.GetWindowThreadProcessId(focus)[1] == os.getpid() else "其他")
+                row["焦点去向"] = dest
+                print("输入监测", probe.flags(), probe.global_input, sorted(probe.destination), dest, flush=True)
         s = s or c.session
         if c.session:
             panel.end_live.click()
@@ -368,8 +390,9 @@ def run(tasks, typing):
                 if interrupted.is_set():
                     raise Interrupted("准备期间输入变化")
                 c = Companion(cfg, prefs_path=folder/"测试偏好.json")
-                until = monotonic() + .8
-                pump(app, lambda: c.panel.isVisible() and monotonic() > until, 12, idle)
+                # 短暂检查遗漏过首次显示约六秒后的失焦，持续覆盖整个延迟窗口。
+                until = monotonic() + 7
+                pump(app, lambda: c.panel.isVisible() and monotonic() > until, 14, idle)
                 return c
 
             _, report["面板启动"] = startup(ref, idle, typing, launch)

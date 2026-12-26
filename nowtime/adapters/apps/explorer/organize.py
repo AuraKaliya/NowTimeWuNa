@@ -1,6 +1,8 @@
 """已授权的资源管理器文件视图。模型只能选择用户提出的操作和视图中实际存在的项目。"""
 
+from collections import Counter
 from dataclasses import replace
+import os
 from pathlib import Path
 import re
 import stat
@@ -8,7 +10,7 @@ from time import monotonic
 
 from nowtime.adapters.apps.explorer import controls, files, file_tasks
 from nowtime.adapters.windows import foreground, input_focus
-from nowtime.core.observation import DesktopError, Frame, Takeover
+from nowtime.core.observation import DesktopError, Frame, FrameMoved, Takeover
 
 
 def grants(words, names, folders):
@@ -63,7 +65,8 @@ class FileSurface:
         """枚举获准列表的可见行。路径、句柄及其它目录内容不进入模型。"""
         self.hwnd, self.snap, self.stop = snap.hwnd, snap, stop
         self.items, self.folders, self.received = {}, {}, {}
-        self.keys = {}
+        self.keys, self.initial, self.digests = {}, {}, {}
+        self.relocate = self.uncertain = False
         self.parent = None
         self.words = words
         with controls.apartment(snap), foreground._session() as api:
@@ -76,11 +79,13 @@ class FileSurface:
                 if self.parent is None:
                     self.parent = entry.folder
                     self.parent_id = identity(self.parent)
-                if entry.folder != self.parent or entry.path.name in self.keys:
+                    self.pane = entry.pane
+                if entry.folder != self.parent or entry.pane != self.pane or entry.path.name in self.keys:
                     raise DesktopError("文件视图不唯一。")
                 key = entry.path.name
                 obj = identity(entry.path)
-                self.keys[key] = (node.name, node.runtime_id)
+                self.keys[key] = (node.name, node.role, node.runtime_id)
+                self.initial[key] = obj
                 if len(obj) == 2:
                     self.folders[key] = obj
                 elif not files._dangerous(entry.path.suffix):
@@ -94,40 +99,76 @@ class FileSurface:
         self.conflicts = set()
         for verb, name, folder in self.requests:
             for src in ([name] if name else self.items):
-                if (self.parent / folder / src).exists():
+                if os.path.lexists(self.parent / folder / src):
                     self.conflicts.add((folder, src))
 
     def validate(self):
         """每轮重查绑定对象，拒绝同名替换和外部修改。"""
         foreground._checkpoint(self.stop)
+        if self.uncertain:
+            raise DesktopError("上一文件操作结果尚未核实，请先检查落点。")
         if identity(self.parent) != self.parent_id:
             raise Takeover("共享目录已改变。")
-        for key, stamp in {**self.items, **self.folders}.items():
+        for key, stamp in self.initial.items():
             path = self.parent / key
-            if (path.exists() if key in self.moved else identity(path) != stamp):
+            if (os.path.lexists(path) if key in self.moved else identity(path) != stamp):
                 raise Takeover("文件或文件夹已改变。")
         for (dest, name), stamp in self.received.items():
             if identity(self.parent / dest / name) != stamp:
                 raise Takeover("已交付的文件发生变化。")
 
+    def _rebind(self, api, snap, rows, expected):
+        """仅在本轮操作已核实时，用原活动 Shell 视图重新证明每一行的身份。"""
+        self.validate()
+        input_focus.require_background(foreground.foreground_root(self.hwnd))
+        current = {}
+        for node in rows:
+            entry = files._entry(api, snap, node, self.stop, ordinary=True)
+            key = entry.path.name
+            if (entry.pane != self.pane or entry.folder != self.parent or entry.path.parent != self.parent
+                    or key not in expected or key in current or (node.name, node.role) != expected[key][:2]
+                    or identity(entry.path) != self.initial[key]):
+                raise Takeover("文件行与原授权不一致，已停止。")
+            current[key] = (node.name, node.role, node.runtime_id)
+        if current.keys() != expected.keys() or len({x[2] for x in current.values()}) != len(current):
+            raise Takeover("无法唯一重绑文件列表。")
+        self.validate()
+        for (folder, name), stamp in self.received.items():
+            path = self.parent / folder / name
+            if files._digest(path, self.stop) != self.digests[name] or identity(path) != stamp:
+                raise Takeover("文件交付内容已改变。")
+        input_focus.require_background(foreground.foreground_root(self.hwnd))
+        self.keys = current
+        self.relocate = False
+
     def _refresh(self):
-        """移动后等待同一视图刷新，不沿用旧行号。"""
+        """等待旧行消失。仅重取数据，不重发文件动作。"""
         until = monotonic() + 3
-        names = set(self.items).union(self.folders).difference(self.moved)
+        expected = {k: v for k, v in self.keys.items() if k not in self.moved}
+        labels = Counter(v[:2] for v in expected.values())
         while monotonic() < until:
-            with foreground._session() as api:
-                snap = foreground._observe(api, self.hwnd, False, expected=self.snap, stop=self.stop)
-            rows = {(n.name, n.runtime_id) for n in snap.controls if n.enabled and not n.blocked}
-            if all(self.keys[k] in rows for k in names) and all(self.keys[k] not in rows for k in self.moved):
-                return replace(snap, activity=input_focus.activity(snap))
+            try:
+                with controls.apartment(self.snap), foreground._session() as api:
+                    snap = foreground._observe(api, self.hwnd, False, expected=self.snap, stop=self.stop)
+                    rows = [n for n in snap.controls if n.role in (50007, 50029)
+                            and n.enabled and not n.blocked and n.runtime_id]
+                    if Counter((n.name, n.role) for n in rows) == labels:
+                        if self.relocate:
+                            self._rebind(api, snap, rows, expected)
+                        elif Counter((n.name, n.role, n.runtime_id) for n in rows) != Counter(expected.values()):
+                            raise Takeover("文件列表身份已变化，已停止。")
+                        return replace(snap, activity=input_focus.activity(snap))
+            except FrameMoved:
+                pass
             if self.stop.wait(.09):
                 break
         raise DesktopError("文件列表已变化或尚未刷新，已停止。")
 
     def observe(self):
         """只展示受授权的组合，不向模型公开未授权的路径。"""
-        self.current = self._refresh()
         self.options = {}
+        self.validate()
+        self.current = self._refresh()
         actions = []
         for i, (verb, name, folder) in enumerate(self.requests):
             if i in self.done:
@@ -165,7 +206,10 @@ class FileSurface:
 
     def perform(self, key, value, stop):
         """重新绑定已展示的源和目标，交由现有文件接口按真实身份执行和核对。"""
+        if key not in self.options:
+            raise DesktopError("文件操作已失效。")
         index, verb, name, folder = self.options[key]
+        self.options = {}
         self.validate()
         route = input_focus.require_background(foreground.foreground_root(self.hwnd))
         snap = self.current
@@ -173,21 +217,31 @@ class FileSurface:
         plan = file_tasks.direct_plan(frame, f"把{name}{verb}到{folder}")
         if (value or not isinstance(plan, file_tasks.NamedFile) or "to_id" not in plan.action
                 or plan.action["type"] != {"复制": "copy", "移动": "move"}[verb]
-                or Path(plan.identity.path) != self.parent / name
+                or plan.identity.pane != self.pane or Path(plan.identity.path) != self.parent / name
                 or (plan.identity.device, plan.identity.inode, plan.identity.size, plan.identity.modified)
                 != self.items[name]):
             raise DesktopError("文件与原授权不符。")
+        target = self.parent / folder / name
+        if os.path.lexists(target):
+            raise Takeover("目标中已有同名项目，未覆盖。")
+        digest = files._digest(self.parent / name, stop)
+        if self.digests.setdefault(name, digest) != digest:
+            raise Takeover("源文件内容已改变。")
         plan = file_tasks.rebind(plan, self._refresh())
         self.validate()
+        self.uncertain = True
         try:
             _, ok = files.execute(plan, stop, with_evidence=True)
         finally:
             input_focus.verify(route, input_focus.current(), self.hwnd)
-        stamp = identity(self.parent / folder / name)
-        if not ok or (stamp[:2] == self.items[name][:2]) != (verb == "移动"):
+        stamp = identity(target)
+        if (not ok or (stamp[:2] == self.items[name][:2]) != (verb == "移动")
+                or files._digest(target, stop) != digest or identity(target) != stamp):
             raise DesktopError("未核实文件落点，请检查。")
         self.received[folder, name] = stamp
         if verb == "移动":
             self.moved.add(name)
         self.done.add(index)
+        self.uncertain = False
         self.validate()
+        self.relocate = True
