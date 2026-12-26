@@ -32,6 +32,7 @@ class ActionResult:
     effect: str
     message: str = ""
     error: str = ""
+    recovery: str = ""
 
 
 class ActionHandler(Protocol):

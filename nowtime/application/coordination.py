@@ -214,6 +214,14 @@ def on_message(self, token, kind, value):
                 self.steps.append(item.summary)
             worklist.after_step(self, submitted=result.submission != "未发出")
             return
+        if (result.recovery and result.submission == "未发出" and operations.autonomous(self)
+                and not item.direct and not self.native.call and (not self.deep or self.deep.channel is not None)
+                and self.session.collaboration.miss(item, result.recovery)):
+            self.panel.virtual_cursor(None, "")
+            self.panel.show_pointer(None)
+            self.panel.add("点击目标不明确，正在重新检查用户操作和可用控件。", "hint")
+            self.on_message(token, "check_activity", None)
+            return
         if result.error:
             kind, value = "error", result.error
             self.restore_windows()
@@ -224,7 +232,7 @@ def on_message(self, token, kind, value):
             if result.effect == "已满足":
                 outcome = "已核实本步结果。"
             elif result.submission == "已受理":
-                outcome = operations.receipt(value) + "，正在核对结果。"
+                outcome = "已提交这一步，正在核对实际结果。"
     if kind == "file_result":
         item, outcome = value
         remember_outcome = True

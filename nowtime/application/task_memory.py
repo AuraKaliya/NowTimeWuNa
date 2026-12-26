@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 import re
 
-from nowtime.core.observation import DesktopError, Group, Screen
+from nowtime.core.observation import DesktopError, Group, Screen, _point, inside
 
 _SENSITIVE = re.compile(r"密码|密钥|验证码|口令|令牌|银行卡|https?://|password|api[ _-]?key|token|bearer|sk-", re.I)
 _PROTECTED = re.compile(r"不要|不得|不许|禁止|不能|别|保留|只用|仅限|务必|必须|改成|改为|改到|毫米|厘米|\d")
@@ -12,6 +12,7 @@ _QUERY = re.compile(r"(?:查看)?任务进度|回查第([1-9][0-9]{0,6})步|已�
 _NAMES = {"click": "点击", "type": "填写", "drag": "拖动", "copy": "复制", "move": "移动",
           "open": "打开", "rename": "更名", "scroll": "滚动", "hover": "悬停",
           "expand": "展开", "collapse": "折叠", "set_range": "调整数值", "hscroll": "水平滚动",
+          "set_checked": "调整勾选", "select": "选中", "key": "调整选区",
           "add_selection": "追加选择", "remove_selection": "取消选择"}
 
 
@@ -49,10 +50,17 @@ def resource(plan):
             if kind in cap.writes:
                 return (cap.provider, cap.identity, kind)
     if kind in ("move", "copy", "rename", "open", "type", "set_range", "add_selection",
-                "remove_selection", "expand", "collapse", "click") and "id" in plan.action:
+                "remove_selection", "expand", "collapse", "key", "select", "set_checked", "click") and "id" in plan.action:
         win, node = owner(snap, plan.action["id"])
         if win and node.runtime_id:
-            return (win.hwnd, win.pid, node.runtime_id, kind)
+            return (win.hwnd, win.pid, node.runtime_id, "控件")
+    if kind == "click" and "x" in plan.action:
+        point = _point(snap, plan.action)
+        hits = [i for i, node in enumerate(snap.controls, 1)
+                if node.runtime_id and inside(point, node.hit_box)]
+        if len(hits) == 1:
+            win, node = owner(snap, hits[0])
+            return (win.hwnd, win.pid, node.runtime_id, "控件")
     if kind in ("click", "drag") and "x" in plan.action:
         return (snap.hwnd, snap.pid, kind, plan.action["x"], plan.action["y"])
     return None
@@ -142,10 +150,22 @@ class TaskBook:
         step.receipt = receipt
         if receipt.effect == "已满足":
             self.pending.pop(step.index, None)
-        elif receipt.submission == "可能已发出" and step.resource is not None:
+        elif step.resource is not None and (receipt.submission == "可能已发出" or
+                (receipt.submission == "已受理" and receipt.kind in (
+                    "click", "drag", "type", "select", "set_checked", "set_range", "key", "expand", "collapse",
+                    "add_selection", "remove_selection"))):
             self.pending[step.index] = step.resource
         elif receipt.exited and receipt.submission == "已受理" and not receipt.kind.startswith("app_"):
             self.pending.pop(step.index, None)
+
+    def outcomes(self):
+        """只汇总本轮有执行依据的步骤。未提交的定位失败不算已做一步。"""
+        results = [s.receipt for s in self.steps.values() if s.revision == self.revision
+                   and s.receipt.exited and (s.receipt.effect == "已满足" or s.receipt.submission != "未发出")]
+        if not results:
+            return {}
+        verified = sum(item.effect == "已满足" for item in results)
+        return {"已满足": verified, "待核实": len(results) - verified}
 
     def view(self):
         """上下文固定目标与条件，附最近四步、未决编号和更早的分类累计。"""

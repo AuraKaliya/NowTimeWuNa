@@ -23,6 +23,11 @@ class Objects:
                     raise ValueError("专用命令名称冲突。")
                 self.commands[key] = plugin
 
+    def callable_commands(self, cap, activity):
+        """只列出可由普通模型独立提出的命令。参数化写入由正式原话重建。"""
+        return tuple(key for key in cap.available(activity) if (plugin := self.commands.get(key))
+                     and plugin.name == cap.provider and key not in getattr(plugin, "local_commands", ()))
+
     def observe(self, snap):
         """由观察线程只读调用。专业插件不扩大授权到整屏、组合或其它实例。"""
         if isinstance(snap, (Screen, Group)):

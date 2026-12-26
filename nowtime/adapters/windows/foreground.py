@@ -41,6 +41,7 @@ from nowtime.adapters.windows.window import (
 from nowtime.core.observation import (
     DesktopError,
     FrameMoved,
+    Reobserve,
     ActionParameterError as ActionParameterError,
     Control,
     Snapshot,
@@ -49,7 +50,7 @@ from nowtime.core.observation import (
     _control,
 )
 from nowtime.core.observation import _EDIT, _DOCUMENT, _EDITABLE
-from nowtime.core.operations import CONTROLS, FILES, REVIEWED, TEXT_KEYS
+from nowtime.core.operations import CONTROLS, DIRECTED_KEYS, FILES, REVIEWED, TEXT_KEYS
 
 
 _KEYS = {
@@ -374,9 +375,17 @@ def describe(snapshot: Snapshot, action: dict) -> str:
         label = f"点击 #{a['id']} {node.kind}「{node.name}」{node.center}"
     elif kind in CONTROLS + REVIEWED + ("hover",):
         node = _control(s, a)
-        if (not node.runtime_id or not node.name or
-                fields != ({"type", "id", "value"} if kind == "set_range" else {"type", "id"})):
+        expected = {"type", "id"}
+        if kind in ("set_range", "set_checked"):
+            expected.add("value" if kind == "set_range" else "checked")
+        if not node.runtime_id or not node.name or fields != expected:
             raise DesktopError("请使用当前可用的具名控件和对应参数。")
+        if kind == "set_checked" and (node.role != 50002 or type(node.checked) is not bool
+                                      or type(a["checked"]) is not bool):
+            raise DesktopError("请指定状态可读的复选框和明确的勾选状态。")
+        if kind == "select" and (node.role not in (50007, 50013, 50019, 50024, 50029)
+                                  or type(node.selected) is not bool):
+            raise DesktopError("请指定可核对选择状态的项目。")
         if kind == "set_range" and (node.role not in (50015, 50016) or node.range_value is None
                                     or type(a["value"]) not in (int, float) or not -1e12 <= a["value"] <= 1e12):
             raise DesktopError("数值控件或参数无效。")
@@ -386,7 +395,8 @@ def describe(snapshot: Snapshot, action: dict) -> str:
                 node.selected is None or node.role not in (50007, 50024, 50029)):
             raise DesktopError("无法核对原选择。")
         verb = {"expand": "展开", "collapse": "折叠", "add_selection": "追加选择", "remove_selection": "取消选择",
-                "set_range": "设置数值", "double_click": "双击", "right_click": "右键单击",
+                "set_range": "设置数值", "select": "选中", "set_checked": "勾选" if a.get("checked") else "取消勾选",
+                 "double_click": "双击", "right_click": "右键单击",
                 "middle_click": "中键单击", "hover": "悬停"}[kind]
         label = f"{verb} #{a['id']}「{node.name}」" + (f" 为 {a['value']}" if "value" in a else "")
     elif kind in FILES:
@@ -407,8 +417,19 @@ def describe(snapshot: Snapshot, action: dict) -> str:
         ):
             raise DesktopError("只能在普通编辑框中输入最多 200 字的单行非敏感文字。")
         label = f"点击 #{a['id']} {node.kind}「{node.name}」并输入\n{val}"
+    elif kind == "key" and fields == {"type", "key", "id"}:
+        node = _control(s, a)
+        if node.role != 50004 or not node.runtime_id or a["key"] not in DIRECTED_KEYS:
+            raise DesktopError("后台仅支持指定普通编辑框内的光标移动与选择。")
+        label = f"调整编辑框 #{a['id']}「{node.name}」的选区 {a['key'].upper()}"
     elif kind == "key" and fields == {"type", "key"} and type(a["key"]) is str and a["key"] in _KEYS:
         label = f"向当前焦点发送按键 {a['key'].upper()}"
+    elif kind in ("scroll", "hscroll") and fields == {"type", "id", "steps"}:
+        node = _control(s, a)
+        if not node.runtime_id or not _integer(a, "steps", -6, 6):
+            raise DesktopError("请指定能核实身份的滚动控件及非零格数。")
+        directions = "右左" if kind == "hscroll" else "上下"
+        label = f"在 #{a['id']} 向{directions[a['steps'] < 0]}滚动 {abs(a['steps'])} 格"
     elif kind in ("click", "drag", "scroll", "hscroll"):
         if not s.image:
             raise DesktopError("坐标操作需要开启视觉并重新观察窗口。")
@@ -474,9 +495,9 @@ def auto_allowed(snapshot: Snapshot, action: dict) -> bool:
     except DesktopError:
         return False
     if action["type"] == "scroll":
-        return True
+        return "id" not in action
     if action["type"] == "key":
-        return action["key"] not in TEXT_KEYS
+        return "id" not in action and action["key"] not in TEXT_KEYS
     if action["type"] == "click" and "id" in action:
         node = _control(snapshot, action)
         if node.role == 50002 and node.checked is None:
@@ -581,7 +602,7 @@ def _compare_points(s, points):
         diff = ImageChops.difference(before.crop(box), after.crop(box)).convert("L")
         # Allow minor anti-aliasing, focus rings and blinking carets.
         if sum(diff.histogram()[32:]) > diff.width * diff.height * 0.12:
-            raise DesktopError("目标附近的画面已变化，请重新观察。")
+            raise Reobserve("目标附近的画面已变化，请重新观察。", reason="changed_control")
 
 
 def _check_hit(api, point, expected, *, exact=False):
@@ -712,7 +733,7 @@ def execute(
             raise DesktopError("无效操作。")
         s, a = snapshot, action.copy()
         describe(s, a)
-        if a["type"] in CONTROLS:
+        if a["type"] in CONTROLS or (a["type"] in ("key", "scroll", "hscroll") and "id" in a):
             raise DesktopError("控件状态操作仅支持后台协作。")
         if a["type"] in FILES:
             raise DesktopError("文件任务需要通过资源管理器核对来源和结果。")

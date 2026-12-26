@@ -9,6 +9,8 @@ from threading import Lock
 from time import monotonic
 
 from nowtime.application.ports.registry import resolve
+from nowtime.application.actions.evidence import Expected
+from nowtime.application.actions.targets import observed
 from nowtime.application.task_memory import TaskBook, resource, owner
 from nowtime.core.observation import DesktopError, _control, _point, inside
 from nowtime.core.operations import FILES
@@ -24,7 +26,7 @@ def _focus_key(snap, index):
 
 def _toggle(snap, action):
     """将勾选动作绑定到原窗口和稳定控件，不保存输入内容或屏幕。"""
-    if action.get("type") != "click":
+    if action.get("type") not in ("click", "set_checked"):
         return None
     window, local = resolve("displays").bind(snap, action)
     if "id" in local:
@@ -36,7 +38,8 @@ def _toggle(snap, action):
             return None
         node = hits[0]
     if node.role == 50002 and type(node.checked) is bool and node.runtime_id:
-        return (window.hwnd, window.pid, window.title, node.runtime_id, node.name), node.checked
+        # 点击要求翻转，显式勾选要求达到目标值。
+        return (window.hwnd, window.pid, window.title, node.runtime_id, node.name), action.get("checked", not node.checked)
     return None
 
 
@@ -79,6 +82,7 @@ class Collaboration:
         self._message = ""
         self._expected = None
         self._retired = set()
+        self._missed = set()
         self._yielded = set()
         self.book = TaskBook()
         self._query = ""
@@ -91,6 +95,7 @@ class Collaboration:
             if self._closed:
                 return
             self.book.begin(text)
+            self._missed.clear()
             self._query = (text or "")[:500]
             self._checks = 0
             self._message = ""
@@ -128,6 +133,21 @@ class Collaboration:
             self._expected = None
             self._retired.clear()
             self._yielded.clear()
+            self._missed.clear()
+
+    def miss(self, plan, reason):
+        """同一轮点位定位失败后只允许重新观察和可靠定位，不在该窗口继续猜点。"""
+        descriptions = {"missing_control": "未找到可验证控件", "changed_control": "原控件已变化",
+                        "ambiguous_control": "位置对应多个控件"}
+        if reason not in descriptions or plan.action["type"] != "click" or "x" not in plan.action:
+            return False
+        targets = _write_targets(plan)
+        with self.lock:
+            if self._closed or self._checks >= 2 or not self._missed.isdisjoint(targets):
+                return False
+            self._missed.update(targets)
+            self._message = descriptions[reason] + "，未点击。先复查用户活动，只用新帧明确控件或已授权接口。"
+            return True
 
     def yield_window(self, plan, windows=()):
         """用户可能接管后，本轮不因窗口失去焦点而自动续写该窗口。"""
@@ -144,6 +164,9 @@ class Collaboration:
         target = _toggle(plan.snapshot, plan.action)
         targets = _write_targets(plan)
         with self.lock:
+            if ("x" in plan.action and plan.action["type"] in ("click", "drag")
+                    and self._missed.intersection(targets)):
+                raise DesktopError("无法确认这个窗口中的点击目标，本轮已停止坐标尝试。请指定控件或软件对象。")
             if self._yielded.intersection(targets):
                 raise DesktopError("已让出该窗口。请说“交还操作”后重新指定。")
             if targets:
@@ -170,24 +193,16 @@ class Collaboration:
         with self.lock:
             target, last, after = self._expected, self._last, self._after
         if (not target or not last or not last.exited or snap.created <= after
-                or last.submission == "未发出" or (snap.activity and
-                (not snap.activity.known or any(h == target[0][0] for h, _ in snap.activity.occupied)))):
+                or last.submission == "未发出"):
             return
-        hits = []
-        for i, node in enumerate(snap.controls, 1):
-            if node.role == 50002 and node.runtime_id == target[0][3]:
-                try:
-                    observed = _toggle(snap, {"type": "click", "id": i})
-                except DesktopError:
-                    continue
-                if observed and observed[0] == target[0]:
-                    hits.append(observed)
-        if len(hits) == 1:
-            effect = "已满足" if hits[0][1] != target[1] else "未核实"
-            with self.lock:
-                if self._last is last:
-                    self._last = replace(last, effect=effect)
-                    self.book.record(self._last)
+        satisfied = target.read(snap)
+        if satisfied is None:
+            return
+        effect = "已满足" if satisfied else "未核实"
+        with self.lock:
+            if self._last is last:
+                self._last = replace(last, effect=effect)
+                self.book.record(self._last)
 
     def check(self):
         """允许模型申请更新现场，不把查询当成任何业务写入。"""
@@ -205,7 +220,7 @@ class Collaboration:
                                    if "id" in plan.action and not plan.object_action else None)
                 self._last = Receipt(plan.action_id, plan.action["type"])
                 self.book.prepare(plan, self._last)
-                self._expected = target
+                self._expected = Expected.from_plan(plan, target)
 
     def submitted(self, action_id):
         """在提交边界登记可能已发出，不能因等待超时再发一次。"""
@@ -214,8 +229,9 @@ class Collaboration:
                 self._focus = self._candidate
                 self._last = Receipt(action_id, self._last.kind, "可能已发出")
                 self.book.record(self._last)
-                if self._expected:
-                    self._retired.add(self._expected[0])
+                if self._expected and self._expected.field == "checked":
+                    h, pid, title, runtime, _, name = self._expected.identity
+                    self._retired.add((h, pid, title, runtime, name))
 
     def finished(self, result):
         """只回填同一动作的事实，停止后也不恢复计划。"""
@@ -246,6 +262,7 @@ class Collaboration:
             yielded = self._yielded.copy()
             focus = self._focus
             memory = self.book.view()
+            counts = self.book.outcomes()
             query = self._query
         activity = snap.activity
         known = activity is not None and activity.known
@@ -258,6 +275,10 @@ class Collaboration:
                                  if known and node.focused and i in activity.controls],
             "复查次数": count,
         }
+        if candidates := observed(snap):
+            info["可核对状态的候选控件"] = {key: ids[:24] for key, ids in candidates.items()}
+        if counts:
+            info["本轮核验"] = counts
         if memory:
             info["任务记录"] = memory
         if focus and known and not any(h == focus[0] for h, _ in activity.occupied):
@@ -285,7 +306,7 @@ class Collaboration:
         if snap.capabilities:
             info["专业软件"] = [
                 {"软件": cap.provider, "当前状态": cap.state,
-                 "可用操作": list(cap.available(activity)),
+                 "可用操作": list(resolve("actions").objects.callable_commands(cap, activity)),
                  **resolve("actions").objects.guidance(cap, query)}
                 for cap in self.scoped(snap).capabilities
             ]
@@ -293,10 +314,15 @@ class Collaboration:
 
     def help(self, snap):
         """仅展示当前有效的命令，流程知识与执行按钮分开说明。"""
-        if not snap or not snap.capabilities:
-            return "当前没有连接专业插件。可按可见控件操作，或先在专业软件中开启对应协作。"
+        if not snap:
+            return "正在等待窗口画面。"
+        labels = {"set_range": "调值", "select": "选中", "set_checked": "勾选",
+                  "key": "调整选区", "expand": "展开", "collapse": "折叠"}
+        counts = "、".join(f"{labels[k]} {len(ids)} 项" for k, ids in observed(snap).items())
+        lines = ["当前可尝试  " + counts] if counts else []
+        if not snap.capabilities:
+            return "\n".join(lines + ["未连接专业插件。后台操作以实际可核实的控件为准。"])
         objects = resolve("actions").objects
-        lines = []
         for cap in self.scoped(snap).capabilities:
             commands = [objects.commands[key].commands[key] for key in cap.available(snap.activity)
                         if key in objects.commands]

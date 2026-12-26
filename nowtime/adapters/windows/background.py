@@ -18,6 +18,7 @@ import win32process
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.apps.explorer import controls as explorer_controls
 from nowtime.adapters.windows import input_focus
+from nowtime.core.observation import Takeover
 from nowtime.core.operations import CONTROLS, FILES, REVIEWED
 
 _SURFACE = d._CONTAINERS
@@ -94,6 +95,7 @@ def _button(s, node, h, control, stop):
 
 
 def _fill(s, node, h, cls, text, stop):
+    """对原来的空框只写一次，用原提供者本机回读内容。"""
     value = uia.pattern(node, "Value")
     if not value or value.CurrentIsReadOnly:
         raise d.DesktopError("此编辑框未开放后台填写。")
@@ -107,51 +109,119 @@ def _fill(s, node, h, cls, text, stop):
         if _message(h, wc.WM_GETTEXTLENGTH, 0, 0) != 0:
             raise d.DesktopError(uia.CHANGED)
         data = ctypes.create_unicode_buffer(text)
-        d._checkpoint(stop)
+        uia.guard(s, stop, h)
         d.begin_input(stop)
         if not _message(h, wc.WM_SETTEXT, 0, ctypes.addressof(data)):
             raise d.DesktopError("编辑框拒绝后台填写。")
     else:
         if value.CurrentValue != "":
             raise d.DesktopError(uia.CHANGED)
-        d._checkpoint(stop)
+        uia.guard(s, stop, h)
         d.begin_input(stop)
         value.SetValue(text)
+    return value
 
 
-def _apply(s, node, control, a, stop):
+def _edit_selection(s, node, h, control, key, stop):
+    """只读长度和选区，直接操作同一个标准单行编辑框，不发送按键或设置焦点。"""
+    if not h or control.role != d._EDIT or key not in ("home", "end", "ctrl+a", "shift+home", "shift+end"):
+        raise d.DesktopError("后台只能按编号在标准单行框内全选、定位或扩选到首尾。")
+
+    def read():
+        """EM_GETSEL 的两个返回分量各 16 位，保留全 1 的错误值。"""
+        uia.guard(s, stop, h)
+        uia.safe(node)
+        if (uia.native(node) != h or tuple(node.GetRuntimeId()) != control.runtime_id
+                or node.CurrentControlType != control.role or d._clean(node.CurrentName) != control.name
+                or gui.GetClassName(h).casefold() != "edit"
+                or gui.GetWindowLong(h, wc.GWL_STYLE) & (wc.ES_PASSWORD | wc.ES_MULTILINE | wc.ES_READONLY)):
+            raise d.DesktopError("无法核实普通单行编辑框，已停止。")
+        size = _message(h, wc.WM_GETTEXTLENGTH, 0, 0)
+        pair = _message(h, wc.EM_GETSEL, 0, 0)
+        start, end = pair & 0xFFFF, (pair >> 16) & 0xFFFF
+        if not 0 <= start <= end <= size < 65535:
+            raise d.DesktopError("无法核实编辑框的选区。")
+        return size, (start, end)
+
+    length, before = read()
+    if key.startswith("shift+") and before[0] != before[1]:
+        raise d.DesktopError("已有选区，无法确定从哪一端扩展选择。")
+    # 首参数保留锚点。回读只能得到有序区间，不能据此还原先前选择的方向。
+    args = {"home": (0, 0), "end": (length, length), "ctrl+a": (0, length),
+            "shift+home": (before[0], 0), "shift+end": (before[0], length)}[key]
+    wanted = tuple(sorted(args))
+    if before != wanted:
+        if read() != (length, before):
+            raise d.DesktopError("编辑框内容长度或选区已改变，已保留现状。")
+        uia.guard(s, stop, h)
+        d.begin_input(stop)
+        _message(h, wc.EM_SETSEL, *args)
+    return True if read() == (length, wanted) else None
+
+
+def _hover(s, h, control, stop, api):
+    """仅在原控件的物理宿主内发送移动提示，不改变系统光标。"""
+    target = uia.recipient(s, control.center, stop)
+    if not h:
+        # 无独立 HWND 的 UIA 节点必须在实际接收子树内，且前后两帧都没有叠放其它目标。
+        current = d._scan(api, s.hwnd, s.rect, True)
+        for controls in (s.controls, current):
+            hits = [item for item in controls if uia.inside(item.box, control.center)]
+            if (len(controls) >= 128 or any(item.blocked or not item.enabled or uia.HIGH_IMPACT.search(item.name)
+                                            for item in hits)
+                    or [item for item in hits if item.role not in _SURFACE or item == control] != [control]):
+                raise d.DesktopError("悬停位置有遮挡或目标已改变。")
+        host = api.ElementFromHandle(target)
+        uia.safe(host)
+        child = uia.find(host, api, s, control, stop, scope_error=scope_error)
+        if uia.native(child):
+            raise d.DesktopError(uia.CHANGED)
+    elif h != target:
+        raise d.DesktopError("无法核对悬停控件的接收窗口。")
+    local = _packed(*gui.ScreenToClient(target, control.center))
+    if uia.recipient(s, control.center, stop) != target:
+        raise d.DesktopError(uia.CHANGED)
+    d.begin_input(stop)
+    _message(target, wc.WM_MOUSEMOVE, 0, local)
+
+
+def _apply(s, node, control, a, stop, *, api=None):
+    """优先使用目标应用接口，其次使用控件语义。调用失败后不补发点击。"""
     from nowtime.adapters.apps.browser import controls as browser_controls
 
-    if browser_controls.dispatch(s, node, control, a, stop):
-        return
+    if browser_controls.is_browser(s):
+        if a["type"] in ("scroll", "hscroll"):
+            raise d.DesktopError("协作网页滚动需开启视觉并指定网页内位置。")
+        return browser_controls.dispatch(s, node, control, a, stop)
     if explorer_controls.explorer(s):
         if a["type"] != "click":
             raise d.DesktopError("资源管理器后台操作仅支持选中项目。")
         explorer_controls.select(s, node, control, stop)
-        return
-    if a["type"] in CONTROLS:
+        return True
+    if a["type"] in CONTROLS and a["type"] not in ("set_checked", "select"):
         return uia.set_state(s, node, control, a, stop)
     h = uia.native(node)
+    if a["type"] == "key":
+        return _edit_selection(s, node, h, control, a["key"], stop)
+    if a["type"] in ("scroll", "hscroll"):
+        # 纯控件路径的授权只涵盖该对象，不向其父级或其他 HWND 转发。
+        return _scroll(s, h, uia.pattern(node, "Scroll"), a, stop)
     if a["type"] == "hover":
-        target = uia.recipient(s, control.center, stop)
-        if not h or h != target:
-            raise d.DesktopError("无法核对悬停控件的接收窗口。")
-        local = _packed(*gui.ScreenToClient(h, control.center))
-        uia.guard(s, stop, h)
-        d.begin_input(stop)
-        _message(h, wc.WM_MOUSEMOVE, 0, local)
+        _hover(s, h, control, stop, api)
         return
     cls = gui.GetClassName(h).casefold() if h else ""
     if a["type"] == "type":
-        _fill(s, node, h, cls, a["text"], stop)
-        return
+        provider = _fill(s, node, h, cls, a["text"], stop)
+        return uia.read_after(node, control, provider, a["text"])
     if control.role not in uia.CLICKABLE or not control.name:
         raise d.DesktopError(uia.UNSUPPORTED)
     if control.role == uia.TOGGLE:
         uia.verify_toggle(node, control)
+        if a["type"] == "set_checked" and control.checked == a["checked"]:
+            return True
     if cls == "button":
         _button(s, node, h, control, stop)
-        return
+        return uia.read_after(node, control) if control.role == uia.TOGGLE else None
     pattern, method = (
         ("Toggle", "Toggle")
         if control.role == uia.TOGGLE
@@ -169,10 +239,14 @@ def _apply(s, node, control, a, stop):
         if bool(provider.CurrentIsSelected) != control.selected:
             raise d.DesktopError("选中状态已经改变，请重新观察。")
         if control.selected:
+            if a["type"] == "select":
+                return True
             raise d.DesktopError("该项目已选中，不需要再次点击。")
     uia.guard(s, stop, h)
     d.begin_input(stop)
     getattr(provider, method)()
+    if control.role == uia.TOGGLE or control.role in uia.SELECTION:
+        return uia.read_after(node, control, provider)
 
 
 def _packed(x, y):
@@ -244,10 +318,42 @@ def _scroll_provider(api, root, s, hit, targets, stop, *, horizontal=False):
     return None
 
 
+def _scroll(s, h, provider, action, stop):
+    """每次只滚动一个增量。只有原滚动容器逐步向指定方向移动才确认整步。"""
+    horizontal = action["type"] == "hscroll"
+    axis = "Horizontal" if horizontal else "Vertical"
+    if not provider or not getattr(provider, "Current" + axis + "lyScrollable"):
+        raise d.DesktopError("该控件没有开放这个方向的后台滚动。")
+    steps = action["steps"]
+    decreasing = (steps > 0) != horizontal
+    amount = d._UI.ScrollAmount_SmallDecrement if decreasing else d._UI.ScrollAmount_SmallIncrement
+    args = (amount, d._UI.ScrollAmount_NoAmount)
+    position = "Current" + axis + "ScrollPercent"
+    old = getattr(provider, position)
+    for index in range(abs(steps)):
+        uia.guard(s, stop, h)
+        if not 0 <= old <= 100 or old == (0 if decreasing else 100):
+            if index:
+                return None
+            raise d.DesktopError("本方向已到边界或无法读取滚动位置。")
+        if getattr(provider, position) != old:
+            raise d.DesktopError("滚动位置已经改变，已暂停。")
+        d.begin_input(stop)
+        provider.Scroll(*(args if horizontal else args[::-1]))
+        new = getattr(provider, position)
+        if not 0 <= new <= 100 or not (new < old if decreasing else new > old):
+            return None
+        old = new
+    return True
+
+
 def _coordinates(s, a, api, root, stop):
+    """将坐标约束在当前授权的客户区内，命中控件后与按编号使用相同的执行和回读。"""
     from nowtime.adapters.apps.browser import controls as browser_controls
 
-    if a["type"] != "click" and (browser_controls.is_browser(s) or explorer_controls.explorer(s)):
+    if a["type"] != "click" and browser_controls.is_browser(s):
+        return browser_controls.surface(s, a, api, root, stop)
+    if a["type"] != "click" and explorer_controls.explorer(s):
         raise d.DesktopError("此应用的后台滚动或拖动可能改变焦点，已暂停。")
     start = d._point(s, a)
     drag = a["type"] == "drag"
@@ -263,18 +369,12 @@ def _coordinates(s, a, api, root, stop):
         raise d.DesktopError("目标位置含受限或不可用的控件。")
     targets.sort(key=lambda c: (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]))
     if a["type"] == "click":
-        # Verify a coordinate as a real, named control. Do not blindly click
-        # a custom-drawn surface or select a different control after repaint.
-        candidates = [n for n in targets if n.role in uia.CLICKABLE]
-        if len(candidates) != 1 or candidates[0] not in s.controls:
-            raise d.DesktopError("无法核实坐标下的控件，请按控件编号操作或切换逐步确认。")
-        control = candidates[0]
+        control = uia.click_target(s, targets, start)
         # Also constrain virtual UIA controls to the actual client child at this point.
         node = uia.find(hit, api, s, control, stop, scope_error=scope_error)
         if uia.native(node) not in (0, h):
             raise d.DesktopError(uia.CHANGED)
-        _apply(s, node, control, a, stop)
-        return
+        return _apply(s, node, control, a, stop)
     if drag:
         if hit.CurrentControlType not in _SURFACE or len(controls) >= 128:
             raise d.DesktopError(uia.UNSUPPORTED)
@@ -284,26 +384,18 @@ def _coordinates(s, a, api, root, stop):
     horizontal = a["type"] == "hscroll"
     scroller = _scroll_provider(api, root, s, hit, targets, stop, horizontal=horizontal)
     if scroller:
-        amount = d._UI.ScrollAmount_SmallDecrement if (steps > 0) != horizontal else d._UI.ScrollAmount_SmallIncrement
-        for _ in range(abs(steps)):
-            uia.guard(s, stop, h)
-            d.begin_input(stop)
-            if horizontal:
-                scroller.Scroll(amount, d._UI.ScrollAmount_NoAmount)
-            else:
-                scroller.Scroll(d._UI.ScrollAmount_NoAmount, amount)
-    else:
-        # DefWindowProc may forward wheel events to the native parent.
-        if d.foreground_root(s.hwnd) != s.hwnd:
-            raise d.DesktopError("此子窗口不支持独立后台滚动。")
-        if uia.recipient(s, start, stop) != h:
-            raise d.DesktopError(uia.CHANGED)
-        d.begin_input(stop)
-        _message(h, 0x020E if horizontal else wc.WM_MOUSEWHEEL, ((steps * wc.WHEEL_DELTA) & 65535) << 16, _packed(*start))
+        return _scroll(s, h, scroller, a, stop)
+    # DefWindowProc 可能把滚动转发给父窗口，仅允许已核实的顶层授权。
+    if d.foreground_root(s.hwnd) != s.hwnd:
+        raise d.DesktopError("此子窗口不支持独立后台滚动。")
+    if uia.recipient(s, start, stop) != h:
+        raise d.DesktopError(uia.CHANGED)
+    d.begin_input(stop)
+    _message(h, 0x020E if horizontal else wc.WM_MOUSEWHEEL, ((steps * wc.WHEEL_DELTA) & 65535) << 16, _packed(*start))
 
 
 def execute(snapshot: d.Snapshot, action: dict, stop=None) -> bool | None:
-    """Perform one local step on a worker and leave result verification to the next frame."""
+    """对当前授权执行一步。仅在可直接回读时返回 True，其余交由新观察核实。"""
     d._checkpoint(stop)
     if not isinstance(action, (dict, MappingProxyType)):
         raise d.DesktopError("无效操作。")
@@ -314,7 +406,7 @@ def execute(snapshot: d.Snapshot, action: dict, stop=None) -> bool | None:
         raise d.DesktopError("请通过资源管理器任务执行文件操作。")
     if a["type"] in REVIEWED:
         raise d.DesktopError("此手势需切换到逐步确认。")
-    if a["type"] == "key":
+    if a["type"] == "key" and "id" not in a:
         raise d.DesktopError("后台操作不发送全局按键。请使用控件编号或滚动。")
     if not d._actions.acquire(blocking=False):
         raise d.DesktopError("上一动作尚未结束。")
@@ -325,15 +417,18 @@ def execute(snapshot: d.Snapshot, action: dict, stop=None) -> bool | None:
             if not explorer_controls.safe_view(s, root):
                 uia.safe(root)
             root_window = d.foreground_root(s.hwnd)
-            before = input_focus.current()
-            if "id" in a:
-                control = d._control(s, a)
-                node = uia.find(root, api, s, control, stop, scope_error=scope_error)
-                verified = _apply(s, node, control, a, stop)
-            else:
-                verified = _coordinates(s, a, api, root, stop)
-            input_focus.verify(before, input_focus.current(), root_window)
-            return verified
+            before = input_focus.require_background(root_window)
+            if a["type"] == "key" and not before.keyboard:
+                raise Takeover("键盘焦点暂时无法确认，未调整选区。")
+            try:
+                if "id" in a:
+                    control = d._control(s, a)
+                    node = uia.find(root, api, s, control, stop, scope_error=scope_error)
+                    return _apply(s, node, control, a, stop, api=api)
+                return _coordinates(s, a, api, root, stop)
+            finally:
+                # 命中失败或提供者报错也可能伴随用户接管。接管优先于重新定位。
+                input_focus.verify(before, input_focus.current(), root_window)
     finally:
         # 所属网页线程若仍在执行，不能提前释放整个进程的输入许可。
         try:

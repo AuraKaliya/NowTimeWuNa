@@ -32,6 +32,15 @@ class DesktopError(RuntimeError):
     pass
 
 
+class Reobserve(DesktopError):
+    """目标定位失效，仅在未发出任何输入时允许请求新观察。"""
+
+    def __init__(self, message, *, reason):
+        """原因码仅供调度，不将外部窗口文字带入重规划。"""
+        super().__init__(message)
+        self.reason = reason
+
+
 class Takeover(DesktopError):
     """目标的输入权限有冲突，不能作普通定位失败重新尝试。"""
 
@@ -305,7 +314,7 @@ class Screen(Snapshot):
 
     def resolve(self, action):
         """将共享画面中的动作换算为所属窗口的局部动作。"""
-        if action["type"] == "key":
+        if action["type"] == "key" and "id" not in action:
             raise DesktopError("整屏操作无法确定键盘焦点。请选具体窗口或改用控件。")
         if "id" in action:
             node = _control(self, action)
@@ -385,7 +394,7 @@ class Group(Snapshot):
 
     def resolve(self, a):
         """将共享画面中的动作换算为所属窗口的局部动作。"""
-        if a["type"] == "key":
+        if a["type"] == "key" and "id" not in a:
             raise DesktopError("多窗口后台操作不发送全局按键。")
         if "id" in a:
             _control(self, a)

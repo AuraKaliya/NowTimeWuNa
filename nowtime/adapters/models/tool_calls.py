@@ -45,10 +45,11 @@ def _tool(vision, files=False, commands=()):
         )
     else:
         props["type"]["enum"] = [kind for kind in props["type"]["enum"]
-                                 if kind not in ("scroll", "hscroll", "drag")]
-        for name in ("x", "y", "to_x", "to_y", "steps"):
+                                 if kind != "drag" and (files or kind not in ("scroll", "hscroll"))]
+        for name in ("x", "y", "to_x", "to_y") + (() if files else ("steps",)):
             del props[name]
     if files:
+        declaration["description"] += "后台选择文字必须给出编辑框 id。控件滚动用 id、steps。目标可用唯一的完整名称 target 代替 id。"
         props["type"]["enum"].append("check_activity")
         declaration["description"] += "只读复查用户活动只传 type=check_activity。"
         declaration["description"] += "资源管理器打开用 open 和 id，移动或复制用 move 或 copy、id 和目标文件夹 to_id。"
@@ -100,7 +101,10 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
             messages[-1]["content"].append({"type": "text", "text": "用户问题：" + question})
     if operate:
         active = frame.snapshot.activity
-        commands = tuple(key for cap in frame.snapshot.capabilities for key in cap.available(active))
+        from nowtime.application.ports.registry import resolve
+
+        objects = resolve("actions").objects
+        commands = tuple(key for cap in frame.snapshot.capabilities for key in objects.callable_commands(cap, active))
         body.update(tools=[_tool(bool(frame.image), frame.autonomous, commands)], tool_choice="auto")
     return body
 
@@ -447,8 +451,11 @@ def run(
     def cancelled():
         return stop.is_set() or (channel is not None and channel.closed.is_set())
 
+    # 自主操作先汇总模型文字，再依据本轮回执生成可显示、可朗读的回答。
+    audit = bool(operate and frame and frame.autonomous)
+
     def deliver(kind, value):
-        if not cancelled():
+        if not cancelled() and not (audit and kind == "chunk"):
             post(kind, value)
 
     if cancelled():
@@ -497,4 +504,12 @@ def run(
         raise ProviderError("连接模型失败，请检查网络和证书。") from None
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
         raise ProviderError("模型响应格式异常，已停止操作。") from None
+    if audit and not cancelled():
+        from nowtime.application.actions.evidence import advice_only, model_answer
+
+        if kind == "proposal" and advice_only(question):
+            raise ProviderError("本轮仅作说明，未执行操作。")
+        if kind == "finish":
+            result = model_answer(result, frame, steps)
+            post("chunk", result)
     deliver(kind, result)

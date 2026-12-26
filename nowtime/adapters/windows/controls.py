@@ -7,6 +7,7 @@ import win32con as wc
 import win32gui as gui
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import input_focus
+from nowtime.core.observation import Reobserve
 
 
 BUTTON = 50000
@@ -29,6 +30,51 @@ def inside(rect, pos):
     """检查客户区是否包含指定位置。"""
     x, y = pos
     return rect[0] <= x < rect[2] and rect[1] <= y < rect[3]
+
+
+def click_target(snapshot, targets, point):
+    """在授权画面和提交前的扫描中核对同一个可点击对象，拒绝按面积猜测。"""
+    initial = [c for c in snapshot.controls if inside(c.box, point) and c.role in CLICKABLE]
+    current = [c for c in targets if c.role in CLICKABLE]
+    if len(current) > 1 or len(initial) > 1:
+        raise Reobserve("这个位置有多个重叠控件。请按最新画面的控件编号重新定位。",
+                        reason="ambiguous_control")
+    if not current:
+        if any(c.role in d._EDITABLE for c in targets):
+            detail = "这里是编辑区。填写空白输入框时请指定控件和文字。"
+        elif any(c.range_value is not None for c in targets):
+            detail = "这里是数值控件。请指定控件和目标值。"
+        else:
+            detail = "这里没有可核实的后台点击目标。请检查软件的可用操作或选择可识别的控件。"
+        raise Reobserve(detail, reason="missing_control")
+    if current != initial:
+        raise Reobserve("这个位置的控件已经改变，原点击未发出。请根据新画面核对目标。",
+                        reason="changed_control")
+    return current[0]
+
+
+def read_after(node, control, provider=None, text=None):
+    """只在原对象上核对勾选、选择或填写效果。提供者已失效时保留未核实状态。"""
+    try:
+        if node.CurrentControlType != control.role or tuple(node.GetRuntimeId() or ()) != control.runtime_id:
+            return None
+        safe(node)
+        if text is not None:
+            # 仅对本次填写的空白框做本机等值比较，不将内容放入回执。
+            return True if provider.CurrentValue == text else None
+        if d._clean(node.CurrentName) != control.name:
+            return None
+        if control.role == TOGGLE:
+            value = node.GetCurrentPropertyValueEx(d._UI.UIA_ToggleToggleStatePropertyId, True)
+            if type(value) is int and value == 1 - int(control.checked):
+                return True
+        if control.role in SELECTION and provider:
+            selected = provider.CurrentIsSelected
+            if type(selected) in (int, bool) and selected in (1, -1):
+                return True
+    except (OSError, ValueError, d.comtypes.COMError, d.DesktopError):
+        pass
+    return None
 
 
 def native(node):

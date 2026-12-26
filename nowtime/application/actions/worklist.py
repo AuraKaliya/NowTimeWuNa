@@ -70,6 +70,73 @@ class Checkbox:
         return Assessment(plan=Plan(snap, action, resolve("actions").describe(snap, action)))
 
 
+@dataclass(frozen=True)
+class StateGoal:
+    """可从授权观察独立回读的目标。窗口可移动，身份和原始值不能偷偷改变。"""
+
+    label: str
+    identity: tuple
+    kind: str
+    field: str
+    original: object
+    wanted: object
+    since: float
+
+    @staticmethod
+    def locate(snapshot, label):
+        """每次用新帧重新定位，组合窗口始终核对局部身份。"""
+        from nowtime.application.actions.targets import locate
+
+        index = locate(snapshot, label)
+        win, local = resolve("displays").bind(snapshot, {"type": "click", "id": index})
+        node = _control(win, local)
+        return index, (win.hwnd, win.pid, win.title, node.role, node.runtime_id), node
+
+    @classmethod
+    def create(cls, frame, intent):
+        """先对整组核实可观察属性，拒绝把点击、提交、输入当作可回读状态。"""
+        label, kind = intent["target"], intent["type"]
+        spec = {"expand": ("expanded", True), "collapse": ("expanded", False),
+                "select": ("selected", True), "add_selection": ("selected", True),
+                "remove_selection": ("selected", False), "set_range": ("range_value", intent.get("value")),
+                "set_checked": ("checked", intent.get("checked"))}
+        if kind not in spec:
+            raise DesktopError("组合操作只支持可以读回结果的状态设置。")
+        field, wanted = spec[kind]
+        index, identity, node = cls.locate(frame.snapshot, label)
+        if kind == "set_checked":
+            Checkbox.locate(frame.snapshot, label)
+        goal = cls(label, identity, kind, field, getattr(node, field), wanted, frame.created)
+        goal.plan(frame.snapshot, index)
+        return goal
+
+    def plan(self, snap, index):
+        """只按当前编号构造同一语义动作。"""
+        action = {"type": self.kind, "id": index}
+        if self.kind == "set_range":
+            action["value"] = self.wanted
+        elif self.kind == "set_checked":
+            action["checked"] = self.wanted
+        return Plan(snap, action, resolve("actions").describe(snap, action))
+
+    def inspect(self, frame):
+        """检测到用户接管后仅核实目标是否满足，不再改回用户编辑的值。"""
+        index, identity, node = self.locate(frame.snapshot, self.label)
+        if identity != self.identity:
+            return Assessment(reason="控件身份改变")
+        activity = frame.snapshot.activity
+        if not activity or not activity.known:
+            return Assessment(reason="等待输入状态稳定", waiting=True)
+        if any(hwnd == identity[0] for hwnd, _ in activity.occupied):
+            return Assessment(reason="让出窗口")
+        value = getattr(node, self.field)
+        if value == self.wanted:
+            return Assessment(satisfied=True)
+        if value != self.original or activity.blocks(identity[0], self.since):
+            return Assessment(reason="已让出，保留当前状态")
+        return Assessment(plan=self.plan(frame.snapshot, index))
+
+
 @dataclass
 class Step:
     """一次任务中的单个目标，已让出、已提交与已满足都不能再次提交。"""
@@ -186,8 +253,10 @@ def checklist(frame, text):
     if not frame or not frame.autonomous or not frame.snapshot or len(text) > 320:
         return None
     hit = re.fullmatch(r"(?:请)?(?:帮我)?(分别|依次)(取消勾选|勾选)([^？?。！!，,\n]+)[。！!]?", text.strip())
-    if not hit or "、" not in hit[3]:
-        return None
+    if not hit or "、" not in hit[3] or any(
+            re.match(r"(?:展开|折叠|选中|追加选择|取消选择|勾选|取消勾选|把|将)", part.strip())
+            for part in hit[3].split("、")[1:]):
+        return mixed(frame, text)
     labels = [name.strip() for name in hit[3].split("、")]
     if not all(labels) or len(set(labels)) != len(labels) or len(labels) > 12:
         raise DesktopError("请列出不重复的显示选项，一轮最多十二项。")
@@ -197,6 +266,25 @@ def checklist(frame, text):
         goal = Checkbox(name, identity, hit[2] == "勾选", frame.created)
         steps.append(Step(goal, tuple(range(i)) if hit[1] == "依次" else ()))
     return Worklist(steps)
+
+
+def mixed(frame, text):
+    """只有明确列出各项目标及关系的请求才形成多步计划。"""
+    from nowtime.application.actions.targets import instruction
+
+    match = re.fullmatch(r"(?:请)?(?:帮我)?(依次|分别)(.+?)[。！!]?", text.strip())
+    if not match or re.search(r"不要|别|如何|怎么|是否|[?？]|吗[。！!]?$", match[2]):
+        return None
+    parts = re.split(r"、|，|,|然后", match[2])
+    if len(parts) < 2:
+        return None
+    items = [instruction(part) for part in parts]
+    if not any(items):
+        return None
+    if not all(items) or len(parts) > 12 or len({item["target"] for item in items}) != len(parts):
+        raise DesktopError("请为每个不同控件单独列出目标状态，最多十二项。")
+    goals = [StateGoal.create(frame, item) for item in items]
+    return Worklist(Step(goal, tuple(range(i)) if match[1] == "依次" else ()) for i, goal in enumerate(goals))
 
 
 def advance(owner, frame, now):

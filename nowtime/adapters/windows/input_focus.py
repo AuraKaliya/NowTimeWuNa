@@ -104,7 +104,7 @@ def activity(snapshot, previous=None):
 
 
 def require_background(root):
-    """接管发生在资源线程也要按冲突处理，防止下一轮静默重试。"""
+    """返回已核对的路由快照，后续比较不再以抢焦点后的样本为基准。"""
     state = current()
     if not state.known:
         raise Takeover("输入焦点尚未稳定，已暂停本步。")
@@ -113,6 +113,7 @@ def require_background(root):
         for handle, _ in state.owners()
     ):
         raise Takeover("请先切到其他窗口，再继续后台操作。")
+    return state
 
 
 def verify(before, after, root):

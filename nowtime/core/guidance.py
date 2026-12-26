@@ -27,7 +27,9 @@ class Knowledge:
         if cap.provider != self.provider or cap.version[0] not in self.majors:
             return ()
         query = query.casefold()
-        ranked = sorted(self.workflows, key=lambda flow: -sum(
+        matches = tuple(flow for flow in self.workflows if not query or any(
+            token.casefold() in query for token in flow.keywords))
+        ranked = sorted(matches, key=lambda flow: -sum(
             token.casefold() in query for token in flow.keywords))
         return tuple({"流程": flow.name, "做法": flow.procedure, "核验": flow.evidence}
                      for flow in ranked[:2])

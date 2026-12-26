@@ -1,7 +1,6 @@
 """窗口操作适配。目标归属与真实写入分两次核对。"""
 
 from dataclasses import replace
-import re
 
 import win32gui
 
@@ -62,30 +61,18 @@ class WindowHandler:
         """按唯一具名控件处理肯定式单步指令。对歧义、否定或复合要求不猜目标。"""
         if not frame or not frame.autonomous or not frame.snapshot:
             return None
-        text = text.strip().rstrip("。！!")
-        if re.search(r"取消操作|不要|别|如何|怎么|能否|能不能|是否|[?？,，；;\n]|然后|并且|吗$", text):
+        from nowtime.application.actions.targets import bind_target, instruction
+        from nowtime.core.observation import ActionParameterError
+
+        action = instruction(text)
+        if not action:
             return None
-        plain = re.fullmatch(r"(?:请)?(?:帮我)?(展开|折叠|追加选择|取消选择|悬停在)(.{1,80})", text)
-        number = re.fullmatch(r"(?:请)?(?:帮我)?(?:把|将)(.{1,80}?)(?:设为|调到|调整为)(-?\d{1,9}(?:\.\d{1,6})?)", text)
-        if not (plain or number):
+        try:
+            bound = bind_target(frame.snapshot, action)
+        except ActionParameterError:
+            # 名称不在这一帧可能需要先导航或视觉定位，留给授权内的规划。
             return None
-        name = (plain[2] if plain else number[1]).strip().strip("「」“”")
-        nodes = [(i, node) for i, node in enumerate(frame.snapshot.controls, 1)
-                 if node.name == name and node.enabled and not node.blocked and node.runtime_id]
-        if not nodes:
-            return None
-        if len(nodes) != 1:
-            raise DesktopError("有多个同名控件，请缩小共享范围。")
-        index, node = nodes[0]
-        if number:
-            if node.role not in (50015, 50016):
-                return None
-            action = {"type": "set_range", "id": index, "value": float(number[2])}
-        else:
-            kind = {"展开": "expand", "折叠": "collapse", "追加选择": "add_selection",
-                    "取消选择": "remove_selection", "悬停在": "hover"}[plain[1]]
-            action = {"type": kind, "id": index}
-        return Plan(frame.snapshot, action, desktop.describe(frame.snapshot, action), direct=True)
+        return Plan(frame.snapshot, bound, desktop.describe(frame.snapshot, bound), direct=True)
 
     def capabilities(self):
         """声明普通窗口可执行的动作。"""
@@ -95,6 +82,10 @@ class WindowHandler:
         """通用处理器仅在专用处理器均未认领后使用。"""
         kind = request.plan.action["type"]
         if (request.autonomous and kind in REVIEWED) or (not request.autonomous and kind in CONTROLS):
+            return Match.BLOCKED
+        if kind in ("scroll", "hscroll") and "id" in request.plan.action and not request.autonomous:
+            return Match.BLOCKED
+        if kind == "key" and ("id" in request.plan.action) != request.autonomous:
             return Match.BLOCKED
         return Match.OWNED
 
@@ -118,8 +109,8 @@ class WindowHandler:
         desktop._checkpoint(context)
         if request.autonomous:
             verified = background.execute(snap, action, stop=context)
-            if plan.direct and action["type"] in CONTROLS + ("hover",):
-                message = "已核对控件状态。" if verified is True else "已请求悬停，尚未核实提示内容。"
+            if plan.direct:
+                message = "已核实目标状态。" if verified is True else "已提交这一步，尚未核实实际效果。"
                 return context.accepted(message, verified=verified is True)
             return context.accepted(verified=verified is True)
         else:

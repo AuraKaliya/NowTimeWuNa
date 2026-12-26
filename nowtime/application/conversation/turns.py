@@ -14,14 +14,23 @@ from nowtime.application.conversation.awareness import context as context
 from nowtime.core.profiles import Provider
 
 from nowtime.core.actions import Target, Plan
+from nowtime.application.actions.evidence import advice_only, model_answer
 from nowtime.core.operations import FILES, REVIEWED, CONTROLS
 
 
 def proposal(snap, action, *, autonomous=False):
     """在三种会话中共享同一动作契约，区分文件拖放与画布拖动。"""
+    from nowtime.application.actions.targets import bind_target
+
+    if autonomous:
+        action = bind_target(snap, action)
     kind = action.get("type")
     if (autonomous and kind in REVIEWED) or (not autonomous and kind in CONTROLS):
         raise desktop.DesktopError("当前授权模式不支持该操作。")
+    if kind in ("scroll", "hscroll") and "id" in action and not autonomous:
+        raise desktop.DesktopError("按控件滚动仅适用于后台操作。")
+    if kind == "key" and ("id" in action) != autonomous:
+        raise desktop.ActionParameterError("后台选择文字须指定编辑框 id，逐步确认按键仅作用于当前焦点。")
     if kind == "rename":
         raise desktop.ActionParameterError("重命名需要用户直接指定新文件名。")
     if kind in FILES and not autonomous:
@@ -155,7 +164,7 @@ def plan(
     _proposal(provider, messages, snap, steps, stop, post)
 
 
-def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, repair=True):
+def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, repair=True, frame=None, question=""):
     answer = ""
     for s in providers.stream(provider, messages, stop):
         if stop.is_set():
@@ -170,8 +179,10 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
         post("check_activity", None)
         return
     if action["type"] == "done":
-        post("result", action["text"].strip()[:600])
+        post("result", model_answer(action["text"].strip()[:600], frame, steps))
         return
+    if advice_only(question):
+        raise desktop.DesktopError("本轮仅作说明，未执行操作。")
     try:
         item = proposal(snap, action, autonomous=autonomous)
     except desktop.ActionParameterError as exc:
@@ -179,7 +190,7 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
             raise
         correction = {"role": "user", "content": f"上一步未发出。请只纠正动作字段。{exc}"}
         return _proposal(provider, [*messages, correction], snap, steps, stop, post,
-                         autonomous=True, repair=False)
+                         autonomous=True, repair=False, frame=frame, question=question)
     if steps and item.summary == steps[-1] and item.action["type"] in {"type", "click", "drag", "move", "copy", "open"}:
         raise ValueError("刚执行过相同动作，已停止重复操作。请检查窗口。")
     if not stop.is_set():
@@ -224,7 +235,8 @@ def live(
         chat(provider, messages, stop, post)
     elif mode == "act":
         post("status", "正在分析窗口…")
-        _proposal(provider, messages, frame.snapshot, steps, stop, post, autonomous=frame.autonomous)
+        _proposal(provider, messages, frame.snapshot, steps, stop, post, autonomous=frame.autonomous,
+                  frame=frame, question=question)
     elif mode == "alert":
         result = ""
         if messages is not None:

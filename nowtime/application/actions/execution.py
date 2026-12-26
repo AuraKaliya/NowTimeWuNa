@@ -5,7 +5,7 @@ from threading import Event, Lock
 from time import monotonic
 
 from nowtime.application.ports.actions import ActionResult, Match
-from nowtime.core.observation import DesktopError
+from nowtime.core.observation import DesktopError, Reobserve
 
 
 class ActionFence:
@@ -106,7 +106,8 @@ class ExecutionContext:
         detail = str(error) if isinstance(error, DesktopError) else "操作未完成，请核对当前状态。"
         if self.submission != "未发出":
             detail += " 本步已尝试提交，未重复操作。"
-        return ActionResult(self.action_id, self.submission, "未核实", error=detail)
+        recovery = error.reason if self.submission == "未发出" and isinstance(error, Reobserve) else ""
+        return ActionResult(self.action_id, self.submission, "未核实", error=detail, recovery=recovery)
 
 
 class ActionDispatcher:
@@ -133,6 +134,10 @@ class ActionDispatcher:
     def resolve_local(self, frame, text):
         """只解析已定稿的本机指令，有歧义时让业务端直接报告。"""
         from nowtime.application.actions.worklist import checklist
+        from nowtime.application.actions.evidence import advice_only
+
+        if advice_only(text):
+            return None
 
         if batch := checklist(frame, text):
             return batch
