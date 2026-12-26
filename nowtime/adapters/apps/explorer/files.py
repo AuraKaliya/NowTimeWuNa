@@ -64,7 +64,7 @@ class Entry:
         d._checkpoint(stop)
 
 
-def _entry(api, win, control, stop):
+def _entry(api, win, control, stop, *, ordinary=False):
     """由已授权的文件列表反查活动标签，不接受外部路径、窗口句柄或命令。"""
     import pythoncom
     from win32com.client import dynamic
@@ -112,10 +112,28 @@ def _entry(api, win, control, stop):
         path = Path(item.Path)
         if not item.IsFileSystem or path.parent != parent or not path.is_absolute():
             raise d.DesktopError(_CHANGED)
-        entry = Entry(window, browser, pane, parent, path, control, win, path.stat())
+        entry = Entry(window, browser, pane, parent, path, control, win, path.lstat() if ordinary else path.stat())
         entry.check(api, stop)
         return entry
     raise d.DesktopError("无法核对当前标签，请在资源管理器文件列表中指定项目。")
+
+
+def _source_id(entry, info):
+    """只传递文件或实际目录的稳定标识，不保留 Shell 对象或文件内容。"""
+    if (not info.st_ino or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
+            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise d.DesktopError("无法确认文件身份，请核对完整文件名。")
+    return file_tasks.SourceIdentity(entry.pane, str(entry.path), info.st_dev, info.st_ino,
+                                     info.st_size, info.st_mtime_ns)
+
+
+def confirm_source(win, control, requested):
+    """只读核对用户原话中的源名称。请求文字只用于比对，不能用来拼接或打开路径。"""
+    with explorer_controls.apartment(win), d._session() as api:
+        entry = _entry(api, win, control, None, ordinary=True)
+        if entry.path.name != requested or (control.name != requested and not stat.S_ISREG(entry.identity.st_mode)):
+            raise d.DesktopError("显示名称对应的实际文件名与要求不符，请核对完整文件名。")
+        return _source_id(entry, entry.identity)
 
 
 def _digest(path, stop):
@@ -338,7 +356,12 @@ def execute(plan, stop, *, with_evidence=False):
         raise d.DesktopError("上一动作尚未结束。")
     try:
         with explorer_controls.apartment(pairs[0][0]), d._session() as api:
-            entries = [_entry(api, win, control, stop) for win, control in pairs]
+            pinned = isinstance(plan, file_tasks.NamedFile)
+            entries = [_entry(api, win, control, stop, ordinary=pinned and index == 0)
+                       for index, (win, control) in enumerate(pairs)]
+            source = entries[0]
+            if pinned and _source_id(source, source.identity) != plan.identity:
+                raise d.DesktopError(_CHANGED)
 
             def check():
                 """两个窗口各自复查授权与实际控件，防止目标窗口中途变化。"""
@@ -351,6 +374,8 @@ def execute(plan, stop, *, with_evidence=False):
                         ):
                             raise d.DesktopError("文件项目被遮挡或显示器已改变。")
                     entry.check(api, stop)
+                if pinned and _source_id(source, source.path.lstat()) != plan.identity:
+                    raise d.DesktopError(_CHANGED)
                 if snap.activity:
                     for entry in entries:
                         try:
@@ -358,7 +383,6 @@ def execute(plan, stop, *, with_evidence=False):
                         except Takeover as exc:
                             raise Takeover(str(exc), windows=((entry.snap.hwnd, entry.snap.pid),)) from exc
 
-            source = entries[0]
             if action["type"] == "open":
                 check()
                 directory = source.path.is_dir()

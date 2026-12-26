@@ -1,13 +1,16 @@
 """在内存视图与专用临时目录内验证文件定位、实际移动和取消。"""
 
 from tests.support.paths import PROJECT_ROOT
+from contextlib import nullcontext
 import os
+import stat
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from nowtime.adapters.windows import foreground as d
@@ -40,10 +43,13 @@ class FilePlanTests(unittest.TestCase):
     """验证本地意图与模型使用的同一份控件契约。"""
 
     def setUp(self):
-        """只把本测试的合成窗口标记为资源管理器。"""
+        """仅为解析测试提供合成窗口与 Shell 身份，真实身份核验另见 HiddenExtensionTests。"""
         self.frame = frame()
         self.s = self.frame.snapshot
         self.enterContext(patch.object(explorer_controls, "explorer", return_value=True))
+        self.enterContext(patch.object(explorer_files, "confirm_source",
+                                       side_effect=lambda win, item, name: file_tasks.SourceIdentity(
+                                           9, str(Path("测试目录") / name), 1, 23, 7, 3)))
 
     def test_local(self):
         """普通指令只请求移动，明确演示时才选择拖放。"""
@@ -180,6 +186,148 @@ class FilePlanTests(unittest.TestCase):
                 turns._proposal(None, [], self.s, [], Event(), post, autonomous=True)
         self.assertEqual(stream.call_count, 2)
         post.assert_not_called()
+
+
+class HiddenExtensionTests(unittest.TestCase):
+    """只用合成的 Shell 返回值与文件标识，不访问系统窗口或文件。"""
+
+    def setUp(self):
+        """将同一测试视图改成隐藏扩展名，所有系统入口由内存对象代替。"""
+        f = frame()
+        self.source = replace(f.snapshot.controls[0], name="样本")
+        self.dest = f.snapshot.controls[1]
+        self.view = replace(f, snapshot=replace(f.snapshot, controls=(self.source, self.dest)))
+        self.enterContext(patch.object(explorer_controls, "explorer", return_value=True))
+        self.enterContext(patch.object(explorer_controls, "apartment", return_value=nullcontext()))
+        self.enterContext(patch.object(d, "_session", return_value=nullcontext(Mock())))
+        self.entry = self.enterContext(patch.object(explorer_files, "_entry"))
+        self.sample = Mock(path=Path("测试目录/样本.txt"), pane=9)
+        self.sample.identity = SimpleNamespace(st_dev=1, st_ino=23, st_mode=stat.S_IFREG, st_size=7,
+                                               st_mtime_ns=3, st_file_attributes=0)
+        self.entry.return_value = self.sample
+        self.copy = self.enterContext(patch.object(explorer_files, "duplicate_or_rename"))
+        self.move = self.enterContext(patch.object(explorer_files, "move"))
+
+    def test_confirm_and_rebind(self):
+        """只读规划与执行各自通过 Shell 确认文件，控件重排后仍定位原文件。"""
+        for verb, kind in (("复制", "copy"), ("拖", "move")):
+            with self.subTest(verb=verb):
+                self.entry.reset_mock(side_effect=True)
+                self.entry.return_value = self.sample
+                plan = file_tasks.direct_plan(self.view, f"把样本.txt{verb}到示例")
+                self.assertIsNotNone(plan)
+                self.entry.assert_called_once()
+                self.assertEqual(dict(plan.action), {"type": kind, "id": 1, "to_id": 2})
+                self.assertNotIn(repr(str(self.sample.path)), repr(plan))
+                fresh = replace(self.view.snapshot, controls=(self.dest, self.source))
+                bound = file_tasks.rebind(plan, fresh)
+                self.assertEqual(bound.action["id"], 2)
+                self.entry.side_effect = [self.sample, Mock(path=Path("测试目录/示例"))]
+                explorer_files.execute(bound, Event())
+        self.assertEqual(self.copy.call_args.args[:2], (self.sample.path, Path("测试目录/示例/样本.txt")))
+        self.assertEqual(self.move.call_args.args[:2], (self.sample.path, Path("测试目录/示例")))
+
+    def test_no_prefix_or_wrong_extension(self):
+        """短前缀不产生候选，Shell 返回别的扩展名、双扩展名或文件夹也不能提交。"""
+        self.assertIsNone(file_tasks.direct_plan(self.view, "把样本一.txt复制到示例"))
+        self.entry.assert_not_called()
+        for name in ("样本", "样本.doc", "样本.txt.exe"):
+            self.sample.path = Path("测试目录") / name
+            with self.subTest(name=name), self.assertRaises(d.DesktopError):
+                file_tasks.direct_plan(self.view, "把样本.txt复制到示例")
+        self.sample.path = Path("测试目录/样本.txt")
+        self.sample.identity.st_mode = stat.S_IFDIR
+        with self.assertRaises(d.DesktopError):
+            file_tasks.direct_plan(self.view, "把样本.txt复制到示例")
+
+    def test_ambiguous_before_or_after_preview(self):
+        """多个显示候选同名时不尝试按顺序操作。"""
+        other = replace(self.source, runtime_id=(3,))
+        snap = replace(self.view.snapshot, controls=(self.source, self.dest, other))
+        with self.assertRaises(d.DesktopError):
+            file_tasks.direct_plan(replace(self.view, snapshot=snap), "把样本.txt拖到示例")
+        self.entry.assert_not_called()
+        plan = file_tasks.direct_plan(self.view, "把样本.txt拖到示例")
+        with self.assertRaises(d.DesktopError):
+            file_tasks.rebind(plan, snap)
+
+    def test_displayed_suffix_is_not_a_second_hidden_extension(self):
+        """即使界面显示完整名称，实际多出一个隐藏后缀也不得写入。"""
+        plan = file_tasks.direct_plan(frame(), "把样本.txt复制到示例")
+        self.sample.path = Path("测试目录/样本.txt.exe")
+        self.entry.side_effect = [self.sample, Mock(path=Path("测试目录/示例"))]
+        with self.assertRaises(d.DesktopError):
+            explorer_files.execute(plan, Event())
+        self.copy.assert_not_called()
+
+    def test_prefer_complete_filename_over_stem(self):
+        """文件和去掉扩展名后同名的目标目录可共存，重排后保持正确两端。"""
+        f = frame()
+        snap = replace(f.snapshot, controls=(f.snapshot.controls[0], replace(self.dest, name="样本")))
+        plan = file_tasks.direct_plan(replace(f, snapshot=snap), "把样本.txt复制到样本")
+        self.entry.assert_called_once()
+        self.assertEqual(plan.action, {"type": "copy", "id": 1, "to_id": 2})
+        new = replace(snap, controls=snap.controls[::-1])
+        bound = file_tasks.rebind(plan, new)
+        self.assertEqual(bound.action, {"type": "copy", "id": 2, "to_id": 1})
+        self.entry.side_effect = [self.sample, Mock(path=Path("测试目录/样本"))]
+        explorer_files.execute(bound, Event())
+        self.assertEqual(self.copy.call_args.args[1], Path("测试目录/样本/样本.txt"))
+
+    def test_exact_filename_duplicate_windows(self):
+        """不同窗口显示同一完整文件名时，不能任意挑选，并拒绝预告后新增的歧义。"""
+        f = frame()
+        left = replace(f.snapshot, image=None)
+        right = replace(left, hwnd=2, controls=(left.controls[0],))
+        source = watch.Source(1, left.title, left.pid, False, peers=(watch.Source(2, right.title, right.pid, False),))
+        group = workspace.combine(source, [left, right], monotonic())
+        with self.assertRaises(d.DesktopError):
+            file_tasks.direct_plan(replace(f, snapshot=group), "把样本.txt复制到示例")
+        self.entry.assert_not_called()
+        other = replace(right, controls=(replace(right.controls[0], name="其他.txt"),))
+        prior = workspace.combine(source, [left, other], monotonic())
+        plan = file_tasks.direct_plan(replace(f, snapshot=prior), "把样本.txt复制到示例")
+        with self.assertRaises(d.DesktopError):
+            file_tasks.rebind(plan, group)
+
+    def test_exact_filename_replaced_at_same_path(self):
+        """预告后目录及原文件名不变，新的文件身份依然不能继承提交许可。"""
+        plan = file_tasks.direct_plan(frame(), "把样本.txt复制到示例")
+        self.sample.identity.st_ino += 1
+        self.entry.side_effect = [self.sample, Mock(path=Path("测试目录/示例"))]
+        with self.assertRaises(d.DesktopError):
+            explorer_files.execute(plan, Event())
+        self.copy.assert_not_called()
+
+    def test_exact_filename_casefold_collision(self):
+        """候选名字折叠后相同也要对照用户原话逐字复核 Shell 实名。"""
+        f = frame()
+        snap = replace(f.snapshot, controls=(replace(f.snapshot.controls[0], name="Strasse.txt"), self.dest))
+        self.sample.path = Path("测试目录/Strasse.txt")
+        with self.assertRaises(d.DesktopError):
+            file_tasks.direct_plan(replace(f, snapshot=snap), "把Straße.txt复制到示例")
+        self.copy.assert_not_called()
+
+    def test_changed_before_dispatch(self):
+        """同一控件在预告后被替换，变更目录或改成其他文件时不得复制。"""
+        plan = file_tasks.direct_plan(self.view, "把样本.txt复制到示例")
+        for path, number in (("测试目录/样本.txt", 24), ("新目录/样本.txt", 23), ("测试目录/样本.doc", 23)):
+            self.sample.path = Path(path)
+            self.sample.identity.st_ino = number
+            with self.subTest(path=path), self.assertRaises(d.DesktopError):
+                explorer_files.execute(plan, Event())
+        self.copy.assert_not_called()
+
+    def test_last_check_rejects_late_change(self):
+        """执行线程定位成功后到真正写入前，文件内容或属性的变化仍须阻止提交。"""
+        plan = file_tasks.direct_plan(self.view, "把样本.txt复制到示例")
+        self.entry.side_effect = [self.sample, Mock(path=Path("测试目录/示例"))]
+        self.copy.side_effect = lambda source, dest, stop, check: check()
+        current = SimpleNamespace(**vars(self.sample.identity))
+        current.st_mtime_ns += 1
+        with patch.object(Path, "lstat", return_value=current), self.assertRaises(d.DesktopError):
+            explorer_files.execute(plan, Event())
+        self.copy.assert_called_once()
 
 
 class MoveTests(unittest.TestCase):
