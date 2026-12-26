@@ -179,7 +179,7 @@ class CanvasSurface(unittest.TestCase):
         self.click.assert_not_called()
         self.drag.assert_not_called()
         blue, moved = _scene(marked="蓝"), _scene(x=210, marked="红")
-        self.capture.side_effect = [(img, []) for img in (self.image, self.image, blue, blue, moved)]
+        self.capture.side_effect = [(img, []) for img in (self.image, self.image, self.image, blue, blue, blue, moved)]
         port.perform("0", "", self.stop)
         self.assertEqual(port.observe()["选中"], ["蓝色正方形"])
         with self.assertRaises(ValueError):
@@ -203,6 +203,15 @@ class CanvasSurface(unittest.TestCase):
         self.click.assert_not_called()
         self.assertEqual(port.done, 0)
 
+    def test_old_compositor_frame(self):
+        """第一次返回旧画面，下一帧才出现用户平移时不提交。"""
+        port = self.surface()
+        port.observe()
+        self.capture.side_effect = [(self.image, []), (_scene(x=110), [])]
+        with self.assertRaises(Takeover):
+            port.perform("0", "", self.stop)
+        self.click.assert_not_called()
+
     def test_no_repeated_click(self):
         """原图已有选框时再点击可能反选，必须保持原有状态。"""
         self.capture.return_value = (_scene(marked="红"), [])
@@ -221,7 +230,7 @@ class CanvasSurface(unittest.TestCase):
                 port.observe()
                 self.click.reset_mock()
                 reply = after if isinstance(after, Exception) else (after, [])
-                self.capture.side_effect = [(self.image, [])] + [reply]*8
+                self.capture.side_effect = [(self.image, [])]*2 + [reply]*8
                 with self.assertRaises(DesktopError):
                     port.perform("0", "", self.stop)
                 self.click.assert_called_once()

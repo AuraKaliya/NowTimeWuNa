@@ -142,13 +142,14 @@ class Grant:
             self.ctx.follow(future)
 
     @contextmanager
-    def execution(self, uid, choice):
+    def execution(self, uid, choice, submitted):
         """记录真实的首个写入与回读，未核实的操作保留待查。"""
         session = self.session
         target = next(t for t in self.targets if t[0] == self.ports[choice.app].hwnd)
         session.collaboration.exploring(uid, target, "逐步操作 · " + choice.app)
         ctx = self.ctx = ExecutionContext(uid, self.stop, None, collaboration=session.collaboration,
                                          validate=lambda: self.check(self.frame))
+        ctx.on_commit = submitted
         try:
             yield self
             if ctx.submission == "未发出":

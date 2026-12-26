@@ -212,6 +212,10 @@ class Canvas:
         try:
             before = input_focus.require_background(d.foreground_root(self.hwnd))
             with d._session() as api:
+                # 合成器可能暂时仍返回上一帧。隔开两次采样，任一变化都阻止写入。
+                if not _same(self.image, self._capture(api)[0]):
+                    raise Takeover("画布已改变，未发出操作。")
+                d._checkpoint(stop, .04)
                 image, nodes = self._capture(api)
                 if not _same(image, self.image):
                     raise Takeover("画布已改变，未发出操作。")

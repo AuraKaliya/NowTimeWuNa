@@ -97,6 +97,18 @@ class DailyTests(TestCase):
         self.assertTrue(self.fence.released.is_set())
         self.assertEqual(self.model.call_count, 1)
 
+    def test_ownership_change_in_port(self):
+        """进入执行器后、首次实际按下前检测到接管，既不计为写入也不能留未决回执。"""
+        grant = daily.Grant(self.session, self.frame, self.words, self.stop)
+        grant.ports = {"窗口": self.port}
+        engine = daily.Workflow(grant, grant.ports, self.fence, execution=grant.execution)
+        self.port.perform.side_effect = Takeover("选区已变化")
+        with self.assertRaises(Takeover):
+            engine.plan(self.session, self.provider, self.frame, self.words, self.stop, self.post)
+        self.assertEqual(engine.submissions, 0)
+        self.assertEqual(self.fence.last.submission, "未发出")
+        self.assertFalse(self.session.collaboration.book.pending)
+
     def test_review_loses_ownership(self):
         """复核请求期间接管后离开，不能再报告成功。"""
         def stream(*_):
