@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import sys
 
 
@@ -322,8 +323,12 @@ def probe():
             check(observed == names, "原生路由行为改变，须逐项复核")
     conflicts = test_takeover(bpy, objects)
     history = test_history(bpy, objects)
+    # 全局撤销会替换对象实例。后续实验从当前场景重新获取全部对象。
+    directory = Path(__file__).resolve().parent
+    impact = run_path(str(directory / "impact_cases.py"))["verify"](bpy, choose, selection, context, check)
     return dict(version=bpy.app.version_string, build=bpy.app.build_hash.decode(), background=bpy.app.background,
-                routes=matrix, operator=operator, correct=correct, conflicts=conflicts, disjoint=True, history=history)
+                routes=matrix, operator=operator, correct=correct, conflicts=conflicts, disjoint=True, history=history,
+                impact=impact)
 
 
 if __name__ == "__main__":
