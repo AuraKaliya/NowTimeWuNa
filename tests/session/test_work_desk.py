@@ -54,9 +54,19 @@ def _offline():
     with patch.object(ui, "Channel", side_effect=channel):
         desk = ui.Workspace()
         assert desk.viewer is None
+        receive = desk._receive
+        desk.launch.click()
+        first = desk.viewer
+        receive(first, "disconnected 516")
+        assert desk.viewer is None and not desk.failed and not desk.send.isEnabled()
+        assert "516" in desk.result.toPlainText() and "未建立" in desk.result.toPlainText()
+        desk.launch.click()
+        receive(desk.viewer, "disconnected 516 extra")
+        assert "516" not in desk.result.toPlainText() and desk.viewer is None
         desk.launch.click()
         viewer = desk.viewer
-        receive = desk._receive
+        receive(first, "disconnected 516")
+        assert viewer is desk.viewer and not desk.result.toPlainText()
         receive(viewer, "ready 3")
         assert desk.mode == "hidden" and not desk.send.isEnabled()
         desk.setup.click()
@@ -125,6 +135,9 @@ def _offline():
         assert desk.failed and desk.launch.isHidden()
         desk.resume.click()
         assert desk.recovering and not desk.state
+        receive(desk.viewer, "disconnected 260")
+        assert desk.failed and desk.launch.isHidden() and "260" in desk.result.toPlainText()
+        desk.resume.click()
         receive(desk.viewer, "ready 3")
         assert not desk.failed and desk.mode == "hidden" and not desk.state
         desk.setup.click()

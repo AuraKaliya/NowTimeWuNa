@@ -14,6 +14,26 @@ from nowtime.adapters.windows import workspace_pipe as ip
 from nowtime.core.observation import DesktopError
 
 
+class Queries(TestCase):
+    """部分系统未创建下级会话时，WTS 用错误和空编号共同表示未找到。"""
+
+    def test_not_found_needs_both_signals(self):
+        """只有 1168 和明确写回的空编号组合，才能让工作端继续复核远程协议。"""
+        def query(output):
+            """模拟系统写回值，不修改 Windows 会话。"""
+            if number is not None:
+                output._obj.value = number
+            ip.c.set_last_error(error)
+            return False
+
+        with patch.object(ip, "_api", return_value=query):
+            for error, number in ((5, 0xFFFFFFFF), (1168, None), (1168, 0), (1168, 2), (0, 0xFFFFFFFF)):
+                with self.subTest(error=error, number=number), self.assertRaises(DesktopError):
+                    ip._system_child()
+            error, number = 1168, 0xFFFFFFFF
+            self.assertEqual(ip._system_child(), number)
+
+
 class Sessions(TestCase):
     """模拟切换用户、断开子会话及冒用启动参数。"""
 

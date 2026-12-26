@@ -50,6 +50,13 @@ def _command(commands):
         return None
 
 
+def disconnect_reason(state):
+    """仅接收查看器的规范十进制断开码。异常文字和其他字段不得进入界面。"""
+    match = re.fullmatch(r"disconnected ([1-9][0-9]{0,4})", state)
+    if match and (reason := int(match[1])) <= 65535:
+        return reason
+
+
 def _control(process, commands, stop, emit):
     """界面复核心跳、命令回执和半条状态各自限时，三者不能互相续期。"""
     from ctypes import WinDLL, c_ulonglong
@@ -105,10 +112,11 @@ def _control(process, commands, stop, emit):
             partial = None
             line, _, buffer = buffer.partition(b"\n")
             state = line.removesuffix(b"\r").decode("ascii")
-            if state == "disabled" and hello is None and not closing:
-                if buffer or process.wait(timeout=2) != 1 or _read(process) != b"":
+            if (hello is None and not closing
+                    and (state == "disabled" or disconnect_reason(state) is not None)):
+                if buffer or process.wait(timeout=2) != 1 or _read(process) != b"" or stop.is_set():
                     raise DesktopError(_VIEWER_ERROR)
-                return "disabled"
+                return state
             if state == "closed":
                 # 控件确认断开、进程退出成功和管道排空缺一不可。
                 if not closing or buffer or process.wait(timeout=2) != 0 or _read(process) != b"":

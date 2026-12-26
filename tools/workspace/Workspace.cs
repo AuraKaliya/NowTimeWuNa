@@ -13,6 +13,15 @@ interface ExtendedSettings
     [return: MarshalAs(UnmanagedType.Struct)] object Get([MarshalAs(UnmanagedType.BStr)] string name);
 }
 
+// 只有尚未就绪的本机连接允许报告 ActiveX 的断开码，其他异常沿用失联保护。
+sealed class ConnectionFailed : InvalidOperationException
+{
+    internal readonly int Reason;
+
+    internal ConnectionFailed(int reason)
+        : base("未建立 Windows 本机子会话连接，断开码 " + reason + "。") { Reason = reason; }
+}
+
 // WTS 编号出现和 ActiveX 已连接均不能单独证明登录成功。断开、改号均使原绑定永久失效。
 sealed class ViewerLink : IDisposable
 {
@@ -46,8 +55,12 @@ sealed class ViewerLink : IDisposable
 
     // 只在首次同时取得全部依据时报告就绪。超时后到达的登录事件无效。
     internal bool Observe(uint console, uint session, uint child, int connected, bool loggedIn,
-                          bool failed, long elapsedMs)
+                          bool failed, long elapsedMs, int disconnectReason = 0)
     {
+        if (!Ended && !Ready && failed && disconnectReason > 0 && disconnectReason <= UInt16.MaxValue) {
+            Ended = true;
+            throw new ConnectionFailed(disconnectReason);
+        }
         if (Ended || failed || console == 0 || console == None || console != session
             || child == 0 || child == console || (Child != None && child != Child)
             || connected < 0 || connected > 2 || (Ready && (connected != 1 || !loggedIn))
@@ -75,9 +88,20 @@ sealed class ViewerLink : IDisposable
         return "pulse " + checked(++pulse) + " " + sampled;
     }
 
+    // 远端程序移动指针不得影响本机。禁用触摸转发，最后启用子会话并复核三项。
+    internal static void LocalOnly(Action<string> enable, Func<string, object> read)
+    {
+        string[] keys = { "IgnoreServerGeneratedMouseMoves", "DisableTouchRemoting", "ConnectToChildSession" };
+        foreach (string key in keys) enable(key);
+        foreach (string key in keys)
+            if (!true.Equals(read(key))) throw new InvalidOperationException("未能核对本机子会话与输入隔离。");
+    }
+
     // 设置均在连接前回读。设备重定向和音频均关闭，按键钩子留在本机。
     internal static void Isolate(dynamic options, dynamic secure)
     {
+        // 本机子会话使用当前 Windows 登录身份，不设置用户、密码或地址参数。
+        options.EnableCredSspSupport = true;
         options.allowBackgroundInput = 0;
         options.GrabFocusOnConnect = false;
         options.EnableAutoReconnect = false;
@@ -93,7 +117,7 @@ sealed class ViewerLink : IDisposable
         options.PublicMode = true;
         options.SmartSizing = true;
         secure.KeyboardHookMode = 0;
-        if (options.allowBackgroundInput != 0 || options.GrabFocusOnConnect || options.EnableAutoReconnect
+        if (!options.EnableCredSspSupport || options.allowBackgroundInput != 0 || options.GrabFocusOnConnect || options.EnableAutoReconnect
             || options.RedirectClipboard || options.RedirectDrives || options.RedirectPorts
             || options.RedirectPrinters || options.RedirectSmartCards || options.RedirectDevices
             || options.RedirectPOSDevices || options.AudioCaptureRedirectionMode
@@ -158,6 +182,16 @@ sealed class ViewerLink : IDisposable
     public void Dispose() { Ended = true; LeaveSetup(); }
 }
 
+// IMsRdpClientNonScriptable5 在 IUnknown 后继承 60 个方法，最后一对属性禁止弹出凭据窗口。
+// 由 mstscax 类型库的 AllowPromptingForCredentials 定义，VARIANT_BOOL 按 COM 类型编组。
+[ComImport, Guid("4F6996D5-D7B1-412C-B0FF-063718566907"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface NoCredentialPrompt
+{
+    void _VtblGap1_60();
+    void Set([MarshalAs(UnmanagedType.VariantBool)] bool enabled);
+    [return: MarshalAs(UnmanagedType.VariantBool)] bool Get();
+}
+
 // 本机 RDP 9 控件。脱离连接时不自动重连；连接信息不能从外部输入。
 sealed class LocalClient : AxHost
 {
@@ -165,6 +199,7 @@ sealed class LocalClient : AxHost
     static readonly Guid ClientEvents = new Guid("336D5562-EFA8-482E-8CB3-C5C0FC7A7DB6");
     internal bool LoggedIn { get; private set; }
     internal bool Lost { get; private set; }
+    internal int DisconnectReason { get; private set; }
     internal int Connected { get { return (int)((dynamic)GetOcx()).Connected; } }
 
     // 设置完成前控件被禁用的宿主包围，禁止通过 Tab 取得焦点。
@@ -174,20 +209,28 @@ sealed class LocalClient : AxHost
     internal void StartLocal(uint original)
     {
         object client = GetOcx();
+        var prompts = (NoCredentialPrompt)client;
+        prompts.Set(false);
+        if (prompts.Get()) throw new InvalidOperationException("无法禁止凭据提示，未连接。");
         var settings = (ExtendedSettings)client;
-        object enabled = true;
-        settings.Set("ConnectToChildSession", ref enabled);
         dynamic rdp = client;
         rdp.Server = "localhost";
         rdp.DesktopWidth = 1440;
         rdp.DesktopHeight = 900;
         ViewerLink.Isolate(rdp.AdvancedSettings8, rdp.SecuredSettings2);
-        if (!true.Equals(settings.Get("ConnectToChildSession")) || rdp.Server != "localhost")
+        ViewerLink.LocalOnly(delegate(string key) {
+            object enabled = true;
+            settings.Set(key, ref enabled);
+        }, settings.Get);
+        if (rdp.Server != "localhost" || prompts.Get())
             throw new InvalidOperationException("无法确认本机子会话设置。");
         ComEventsHelper.Combine(client, ClientEvents, 3, new Action(delegate { LoggedIn = true; }));
-        var lost = new Action<int>(delegate(int reason) { Lost = true; });
-        ComEventsHelper.Combine(client, ClientEvents, 4, lost);
-        ComEventsHelper.Combine(client, ClientEvents, 10, lost);
+        // 分开处理 OnDisconnected 和 OnFatalError，保留首次失效事件的含义。
+        ComEventsHelper.Combine(client, ClientEvents, 4, new Action<int>(delegate(int reason) {
+            if (!Lost) DisconnectReason = reason;
+            Lost = true;
+        }));
+        ComEventsHelper.Combine(client, ClientEvents, 10, new Action<int>(delegate(int reason) { Lost = true; }));
         Workspace.RequireReady(original != ViewerLink.None, original);
         rdp.Connect();
     }
@@ -368,7 +411,8 @@ sealed class Viewer : Form
             CheckGate();
             uint child = Workspace.ReadChild();
             if (link.Observe(Workspace.WTSGetActiveConsoleSessionId(), Workspace.Current, child, client.Connected,
-                             client.LoggedIn, client.Lost, clock.ElapsedMilliseconds)) {
+                             client.LoggedIn, client.Lost, clock.ElapsedMilliseconds,
+                             closing || broken ? 0 : client.DisconnectReason)) {
                 if (managed) {
                     accepting = true;
                     Publish("ready " + child);
@@ -435,7 +479,54 @@ static class Workspace
         if (!localAndUnused() || !write(requested) || read() != requested)
             throw new InvalidOperationException("未能核实设置变更，请检查权限和当前状态。");
     }
-    [DllImport("wtsapi32.dll")] static extern bool WTSGetChildSessionId(out uint id);
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSGetChildSessionId(out uint id);
+    [DllImport("wtsapi32.dll", ExactSpelling = true)] static extern bool WTSEnumerateSessionsW(
+        IntPtr server, uint reserved, uint version, out IntPtr buffer, out uint count);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Entry
+    {
+        internal uint Id;
+        internal IntPtr Station;
+        internal int State;
+    }
+
+    // 服务尚未运行时查询可能返回 ERROR_NOT_FOUND。只在另有枚举证据时接纳空状态。
+    internal static bool Alone(uint console, Entry[] sessions)
+    {
+        bool found = false;
+        foreach (var item in sessions) {
+            if (item.Id == 0 || item.State == 6) continue;
+            if (item.Id != console || item.State != 0 || found) return false;
+            found = true;
+        }
+        return found && console != 0 && console != ViewerLink.None;
+    }
+
+    static bool ConsoleOnly()
+    {
+        IntPtr buffer = IntPtr.Zero;
+        uint count;
+        try {
+            if (Current != WTSGetActiveConsoleSessionId()
+                    || !WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out buffer, out count)
+                    || count == 0 || count > 4096 || buffer == IntPtr.Zero) return false;
+            var rows = new Entry[count];
+            int size = Marshal.SizeOf(typeof(Entry));
+            for (int i = 0; i < rows.Length; ++i)
+                rows[i] = (Entry)Marshal.PtrToStructure(IntPtr.Add(buffer, size*i), typeof(Entry));
+            return Alone(Current, rows) && Current == WTSGetActiveConsoleSessionId();
+        } finally {
+            if (buffer != IntPtr.Zero) WTSFreeMemory(buffer);
+        }
+    }
+
+    internal static uint ChildResult(bool ok, uint id, int error, Func<bool> empty)
+    {
+        if (ok) return id;
+        if (error == 1168 && id == ViewerLink.None && empty()) return ViewerLink.None;
+        throw new InvalidOperationException("无法核对当前子会话，系统错误 " + error + "。");
+    }
     [DllImport("wtsapi32.dll", ExactSpelling = true)]
     static extern bool WTSQuerySessionInformationW(IntPtr server, uint id, int info, out IntPtr buffer, out uint size);
     [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
@@ -446,8 +537,8 @@ static class Workspace
     internal static uint ReadChild()
     {
         uint id;
-        if (!WTSGetChildSessionId(out id)) throw new InvalidOperationException("无法核对当前子会话。");
-        return id;
+        bool ok = WTSGetChildSessionId(out id);
+        return ChildResult(ok, id, Marshal.GetLastWin32Error(), ConsoleOnly);
     }
 
     // 只读取当前父会话已关联子会话的连接状态。未知或返回长度不匹配时不尝试恢复。
@@ -546,7 +637,17 @@ static class Workspace
             return 0;
         } catch (Exception ex) {
             if (managed) {
-                try { Console.WriteLine("error"); Console.Out.Flush(); } catch (IOException) { }
+                // 仅提供故障类型和平台状态码。禁止输出异常正文、控制台内容和连接数据。
+                try {
+                    var error = ex.GetBaseException();
+                    Console.Error.WriteLine(error.GetType().Name + " " + error.HResult.ToString("X8"));
+                } catch (IOException) { }
+                var failure = ex as ConnectionFailed;
+                try {
+                    Console.WriteLine(failure == null ? "error" :
+                        "disconnected " + failure.Reason.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    Console.Out.Flush();
+                } catch (IOException) { }
             } else {
                 Console.Error.WriteLine(ex is InvalidOperationException ? ex.Message : "无法核对工作桌面，已停止。");
             }

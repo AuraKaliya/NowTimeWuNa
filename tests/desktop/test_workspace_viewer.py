@@ -31,6 +31,7 @@ _PROBE = r"""
 using System;
 using System.Collections.Generic;
 using System.Dynamic;
+using System.Runtime.InteropServices;
 using System.IO;
 
 sealed class Settings : DynamicObject
@@ -145,8 +146,39 @@ public static class Offline
 
     public static void Run()
     {
+        Check(Marshal.GetComSlotForMethodInfo(typeof(NoCredentialPrompt).GetMethod("Set")) == 63);
+        Check(Marshal.GetComSlotForMethodInfo(typeof(NoCredentialPrompt).GetMethod("Get")) == 64);
         Recovery();
         SetupGuard();
+        foreach (int reason in new[] {516, 1, 65535, 0, -1, 65536}) {
+            var stopped = new ViewerLink();
+            stopped.Mode("close");
+            foreach (var v in new[] { new ViewerLink(), Connected(), stopped }) {
+                bool report = !v.Ready && !v.Ended && reason > 0 && reason <= 65535;
+                try {
+                    v.Observe(7, 7, 18, 0, false, true, 100, reason);
+                    Check(false);
+                } catch (ConnectionFailed failure) {
+                    Check(report && failure.Reason == reason);
+                } catch (InvalidOperationException) {
+                    Check(!report);
+                }
+                Check(v.Ended);
+            }
+        }
+        var main = new Workspace.Entry { Id = 1, State = 0 };
+        var system = new Workspace.Entry { Id = 0, State = 4 };
+        Check(Workspace.Alone(1, new[] { system, main }));
+        Check(!Workspace.Alone(1, new[] { system }));
+        Check(!Workspace.Alone(1, new[] { main, main }));
+        foreach (int state in new int[] {0,1,2,3,4,5,7,8,9}) {
+            var extra = new Workspace.Entry { Id = 2, State = state };
+            Check(!Workspace.Alone(1, new[] { system, main, extra }));
+        }
+        Check(Workspace.ChildResult(false, uint.MaxValue, 1168, () => true) == uint.MaxValue);
+        Deny(() => Workspace.ChildResult(false, uint.MaxValue, 5, () => true));
+        Deny(() => Workspace.ChildResult(false, 2, 1168, () => true));
+        Deny(() => Workspace.ChildResult(false, uint.MaxValue, 1168, () => false));
         bool enabled = false;
         int changed = 0;
         Func<bool, bool> write = value => { ++changed; enabled = value; return true; };
@@ -198,6 +230,13 @@ public static class Offline
         Deny(() => Connected().Observe(7, 7, 18, 1, true, true, 50));
         Deny(() => Connected().Observe(7, 7, 18, 1, false, false, 50));
         var settings = new Settings();
+        var keys = new List<string>();
+        ViewerLink.LocalOnly(keys.Add, k => keys.Contains(k));
+        Check(String.Join(",", keys) == "IgnoreServerGeneratedMouseMoves,DisableTouchRemoting,ConnectToChildSession");
+        foreach (string refused in keys) {
+            Deny(() => ViewerLink.LocalOnly(k => {}, k => k != refused));
+            Deny(() => ViewerLink.LocalOnly(k => {}, k => k == refused ? (object)1 : true));
+        }
         ViewerLink.Isolate(settings, settings);
         foreach (string key in new[] {"GrabFocusOnConnect", "RedirectClipboard", "RedirectDrives", "RedirectPorts",
                  "RedirectPrinters", "RedirectSmartCards", "RedirectDevices", "RedirectPOSDevices",
@@ -206,6 +245,7 @@ public static class Offline
             var wrong = new Settings { Refuse = key };
             Deny(() => ViewerLink.Isolate(wrong, wrong));
         }
+        Check(true.Equals(settings.Flags["EnableCredSspSupport"]));
         Check(true.Equals(settings.Flags["PublicMode"]));
         Check((int)settings.Flags["allowBackgroundInput"] == 0);
         Check((uint)settings.Flags["AudioRedirectionMode"] == 2);

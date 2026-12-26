@@ -310,6 +310,10 @@ class Workspace(QWidget):
             require(self.child and self.pending == "setup")
             self.pending = ""
             self.result.setPlainText("旧操作仍在退出，当前只能只读查看。请稍后再进入设置。")
+        elif (reason := host.disconnect_reason(data)) is not None:
+            require(not self.child and not self.peer and not self.viewer.stop.is_set())
+            self.viewer = None
+            self.result.setPlainText(f"未建立 Windows 本机子会话连接（断开码 {reason}）。请核对本机子会话服务和连接条件。未向主桌面派发任务。")
         elif data == "disabled":
             require(not self.child and not self.peer)
             self.viewer = None

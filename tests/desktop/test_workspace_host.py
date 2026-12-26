@@ -243,6 +243,46 @@ class Viewer(Clock):
         self.assertEqual(self.events, ["disabled"])
         self.process.stdin.write.assert_not_called()
 
+    def test_disconnect_before_login(self):
+        """未收到就绪且异常退出已核实，才传递单一断开码。"""
+        self.process.wait.side_effect = None
+        self.process.wait.return_value = 1
+        self.process.poll.return_value = 1
+        self.launch([b"disconnec", b"ted 516\r\n", b""])
+        self.assertEqual(self.events, ["disconnected 516"])
+        self.process.stdin.write.assert_not_called()
+
+    def test_stop_during_disconnect(self):
+        """查看器退出确认期间的用户停止仍然优先。"""
+        def finish(timeout):
+            self.stop.set()
+            self.process.poll.return_value = 1
+            return 1
+
+        self.process.wait.side_effect = finish
+        with self.assertRaises(DesktopError):
+            self.launch([b"disconnected 516\n", b""])
+        self.assertEqual(self.events, [])
+
+    def test_disconnect_rejects_invalid_exit_or_line(self):
+        """拒绝超界、非规范、尾随、已就绪或主动关闭后的错误码。"""
+        code = b"disconnected 516\n"
+        with self.assertRaises(DesktopError):
+            self.launch([code, b""])
+        self.process.wait.side_effect = None
+        self.process.wait.return_value = 1
+        self.process.poll.return_value = 1
+        packets = [([code, b""], ("close",)), ([code, b"x"], ()), ([code + code], ()),
+                   ([b"ready 4\n" + code], ()), ([b"ready 4\npulse 1 0\n" + code], ())]
+        packets.extend(([b"disconnected " + n + b"\n", b""], ())
+                       for n in (b"", b"0", b"-1", b"65536", b"0516", b"516 ", b"516 info"))
+        for replies, commands in packets:
+            with self.subTest(replies=replies, commands=commands), self.assertRaises(DesktopError):
+                self.stop = Event()
+                self.launch(replies, *commands)
+            self.assertTrue(self.stop.is_set())
+        self.assertEqual(self.events, ["ready 4"])
+
     def test_busy_never_enters_setup(self):
         """恢复时旧进程仍持有锁，只读显示不能被视为交互许可。"""
         def emit(data):

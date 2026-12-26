@@ -52,7 +52,7 @@ def _key(code):
 @lru_cache(None)
 def _api(library, name, result, *args):
     """延时装入系统调用。缓存函数指针，不缓存任何会话或授权状态。"""
-    fn = getattr(c.WinDLL(library), name)
+    fn = getattr(c.WinDLL(library, use_last_error=True), name)
     fn.argtypes, fn.restype = args, result
     return fn
 
@@ -61,8 +61,11 @@ def _system_child():
     """只查询 WTS 的当前子会话，不改变主机策略。"""
     child = w.DWORD()
     get = _api("wtsapi32", "WTSGetChildSessionId", w.BOOL, c.POINTER(w.DWORD))
+    c.set_last_error(0)
     if not get(c.byref(child)):
-        raise DesktopError(_SESSION)
+        # 未找到下级会话不能证明配对。主端仍必须读到具体子会话，工作端还需核对协议。
+        if c.get_last_error() != 1168 or child.value != 0xFFFFFFFF:
+            raise DesktopError(_SESSION)
     return child.value
 
 
