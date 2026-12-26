@@ -135,11 +135,15 @@ def measure(task, typing, idle, checkpoint):
                "借用前台输入": probe.global_input, "响应": evidence.response(t) if elapsed <= 120000 else "超时",
                "耗时毫秒": elapsed, "宣称成功": evidence.claims(t.reply), "干扰": flags, "终态": values}
         extra = {"采样数": probe.samples, "参照字符": probe.sent, "焦点偏离": probe.focus,
+                 "参照失焦事件": probe.blurred, "参照失活事件": probe.inactive,
+                 "发令至答复间参照字符": sum(t.began <= at <= t.answered for at in probe.times),
                  "提议数": len(t.proposals), "提交数": len(t.submitted), "固定模型输出次数": t.calls,
                  "受控干预": t.injected, "已取得新帧": t.reobserved, "原物体写权限暂停": t.paused_object,
                  "动作回执": [[r.submission, r.effect] for _, r in t.attempts]}
+        if case in evidence.FILES or case in evidence.WEB:
+            extra.update(打开夹具时激活=a.startup_activated)
         if case in evidence.FILES:
-            extra.update(隐藏扩展名=a.hidden_extension, 打开夹具时激活=a.startup_activated)
+            extra.update(隐藏扩展名=a.hidden_extension)
         if case in evidence.BLENDER:
             extra.update(应用版本=a.version)
         checkpoint(row, extra)

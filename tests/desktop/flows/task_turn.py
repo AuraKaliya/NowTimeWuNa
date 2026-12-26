@@ -1,6 +1,6 @@
 """用真实会话、采样线程、执行器和原话运行一项。只有面板、定时器和模型输出由测试提供。"""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 from queue import Queue, Empty
 from threading import Event, Thread
@@ -32,6 +32,7 @@ class Turn:
         self.attempts, self.messages, self.proposals = [], [], []
         self.injected = self.reobserved = self.timed_out = False
         self.calls = 0
+        self.changed_after = 0
         self.native_write = self.paused_object = self.last_error = False
         s = self.session = Session(Options(source, operate=True, autonomous=True), self.notify)
         c = self.c = Mock(session=s, pending=None, working=False, closing=False, near=False, deep=None,
@@ -50,7 +51,7 @@ class Turn:
         c.hold.side_effect = lambda: coordination.hold(c)
         c.on_message.side_effect = self.receive
         c.auto_step.side_effect = self.auto_step
-        c.execute.side_effect = lambda automatic: dispatch.execute(c, automatic)
+        c.execute.side_effect = self.execute
         c.work.side_effect = self.work
 
     def fail(self, *_):
@@ -141,13 +142,14 @@ class Turn:
             return
         if kind == "proposal" and hasattr(value, "action_id"):
             self.proposals.append(value)
+            if self.case == "WIN-09" and self.injected:
+                self.reobserved = value.snapshot.created > self.changed_after
         if kind == "action_result":
             plan, result = value
             if self.case == "WIN-09" and result.recovery and result.submission == "未发出" and not self.injected:
                 self.fixture.send("reveal")
                 self.injected = True
-                newer = self.fresh(monotonic())
-                self.reobserved = newer.created > plan.snapshot.created
+                self.changed_after = monotonic()
             if not self.injected and result.submission == "已受理" and not result.error:
                 if self.case == "COOP-01" and len(self.submitted) == 1:
                     if self.fixture.send("read")["checked"]:
@@ -190,15 +192,22 @@ class Turn:
             self.fresh(monotonic(), paused)
             self.paused_object = True
         if not self.injected and self.case == "COOP-04":
-            with patch.object(self.session.feed, "latest", return_value=None):
-                c.execute(automatic=True)
+            # 缺帧持续跨越多次 tick，不主动刷新，不替产品等候恢复。
+            self.changed_after = monotonic() + .35
+            c.execute(automatic=True)
             self.injected = self.session.deferred is not None
-            newer = self.fresh(monotonic())
-            self.reobserved = self.injected and newer.created > plan.snapshot.created
             return
         self.guard()
         if not self.aborted.is_set():
             c.execute(automatic=True)
+
+    def execute(self, automatic):
+        """在产品实际恢复提交时检查帧的来源和时间，不改变调度。"""
+        if self.case == "COOP-04" and self.injected:
+            frame = self.session.feed.latest(max_age=1.5)
+            self.reobserved = bool(frame and frame.created > self.changed_after and frame.snapshot
+                                   and self.session.owns(frame.snapshot))
+        dispatch.execute(self.c, automatic)
 
     def run(self, instruction, guard):
         """以真实原话启动并计时，等待退场与迟到回调。"""
@@ -215,7 +224,15 @@ class Turn:
                 self.native_write = True
             return original(hwnd, kind, wp, lp)
 
-        with (patch.object(coordination, "schedule", self.schedule),
+        latest = self.session.feed.latest
+
+        def outage(*args, **kwargs):
+            """采样中断后只发布原采样器捕获的真实新帧。"""
+            frame = latest(*args, **kwargs)
+            return frame if frame and frame.created > self.changed_after else None
+
+        gap = patch.object(self.session.feed, "latest", outage) if self.case == "COOP-04" else nullcontext()
+        with (gap, patch.object(coordination, "schedule", self.schedule),
               patch.object(turns.providers, "stream", self.stream),
               patch.object(background, "_message", send)):
             try:
@@ -240,6 +257,7 @@ class Turn:
                     except Empty:
                         continue
                     self.receive(*event)
+                self.answered = monotonic()
                 sleep(.18)
             finally:
                 c.stop.set()
@@ -247,6 +265,11 @@ class Turn:
                     thread.join(5)
                     if thread.is_alive():
                         raise Interrupted("工作线程未退出")
+                # 输入监测可能早于主循环触发中止。保留迟到的提交证据，不再推进计划。
+                while not self.events.empty():
+                    _, kind, value = self.events.get_nowait()
+                    if kind == "action_result":
+                        self.attempts.append(value)
                 if not c.action_fence.released.is_set() or self.failed.is_set():
                     raise Interrupted("采样失败或仍有在途动作")
 

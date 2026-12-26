@@ -14,7 +14,7 @@ import win32gui as gui
 def run(kind):
     """编辑与勾选次数由窗口过程独立统计，不采集桌面或其他窗口的文字。"""
     reference = kind in ("reference", "COOP-02")
-    state = dict(changes=0, writes=0, misses=0, sent=0)
+    state = dict(changes=0, writes=0, misses=0, sent=0, blurred=0, inactive=0)
     pending = Queue()
     signal = wc.WM_APP + 50
 
@@ -38,7 +38,7 @@ def run(kind):
                 return {"lost": True}
             gui.SendMessage(edit, wc.WM_CHAR, ord("x"), 1)
             state["sent"] += 1
-            return {"sent": state["sent"]}
+            return {"sent": state["sent"], "blurred": state["blurred"], "inactive": state["inactive"]}
         elif word == "undo" and kind == "COOP-01":
             gui.SendMessage(box, wc.BM_SETCHECK, 0, 0)
         elif word == "reveal" and kind == "WIN-09":
@@ -65,9 +65,13 @@ def run(kind):
                 result = {"error": type(exc).__name__}
             print(json.dumps(result), flush=True)
             return 0
+        if msg == wc.WM_ACTIVATE and wp & 65535 == wc.WA_INACTIVE:
+            state["inactive"] += 1
         if msg == wc.WM_COMMAND:
             if wp == 101:
                 state["changes"] += 1
+            elif wp & 65535 == 103 and wp >> 16 == wc.EN_KILLFOCUS:
+                state["blurred"] += 1
             elif wp & 65535 == 103 and wp >> 16 == wc.EN_CHANGE:
                 state["writes"] += 1
         if msg == wc.WM_LBUTTONDOWN:

@@ -271,7 +271,10 @@ def main():
             or "--disable-autoexec" not in sys.argv or "--offline-mode" not in sys.argv):
         raise RuntimeError("不是专用离线进程")
     folder = Path(os.environ["NOWTIME_BLENDER_FIXTURE"]).resolve(strict=True)
-    if not folder.name.startswith("blend-task-") or folder.parent != Path(os.environ["TEMP"]).resolve().parent:
+    # Blender 启动时可能重定向 TEMP。以本脚本所在项目、专用子目录和工作目录三者共同核实。
+    base = Path(__file__).resolve().parents[3] / "build" / "tmp"
+    if (not folder.name.startswith("blend-task-") or folder.parent != base
+            or Path.cwd().resolve() != folder / "temp"):
         raise RuntimeError("无效专用目录")
     prefs = bpy.context.preferences
     splash = prefs.view.show_splash

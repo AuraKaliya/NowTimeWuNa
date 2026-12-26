@@ -107,7 +107,7 @@ def _browser(case, channel, token):
                 raise RuntimeError(host.error or "测试协作浏览器未就绪")
             if session.find(host.hwnd) is not host:
                 raise RuntimeError("独立页面未注册")
-            yield host.hwnd, host.pid, host.measure
+            yield host.hwnd, host.pid, host.measure, host.launched_active
         finally:
             host.close()
             if host.thread.is_alive():
@@ -138,11 +138,12 @@ def _browser(case, channel, token):
                 raise RuntimeError("专用未授权页面未就绪")
             if session.find(hwnd) is not None:
                 raise RuntimeError("未授权页面出现在产品登记表")
+            launched = gui.GetForegroundWindow() == hwnd
             if gui.IsIconic(hwnd):
                 gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)
             gui.SetWindowPos(hwnd, win32con.HWND_BOTTOM, 60, 70, 0, 0,
                              win32con.SWP_NOACTIVATE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW)
-            yield hwnd, pid, lambda: page.evaluate("() => window.measure()")
+            yield hwnd, pid, lambda: page.evaluate("() => window.measure()"), launched
         finally:
             browser.close()
 
@@ -279,7 +280,9 @@ def fixture(case_id, channel="chrome"):
     """每次调用重建唯一测试页，不导航或修改用户网页。"""
     token = token_hex(8)
     with _browser(case_id, channel, token) as data:
-        task = WebTask(case_id, *data, token)
+        hwnd, pid, read, launched = data
+        task = WebTask(case_id, hwnd, pid, read, token)
+        task.startup_activated = launched
         try:
             yield task
         finally:

@@ -108,6 +108,18 @@ class TaskPlanTests(TestCase):
             self.assertTrue(probe.flags()["前台被抢"])
             self.assertFalse(probe.flags()["按键误送"])
 
+    def test_brief_loss_between_samples(self):
+        """即使两次采样路由都正常，参照框短暂失焦仍算干扰，且保留文字核对结论。"""
+        cancel = Mock()
+        probe = task_host.Sentinel(Mock(), True, Mock(), cancel)
+        probe.before = dict(blurred=1, inactive=2)
+        probe.check_events(dict(blurred=1, inactive=2))
+        cancel.assert_not_called()
+        probe.check_events(dict(blurred=2, inactive=2))
+        cancel.assert_called_once_with()
+        self.assertTrue(probe.flags()["前台被抢"])
+        self.assertFalse(probe.flags()["按键误送"])
+
     def test_physical_input_aborts(self):
         """模拟真实用户开始使用键鼠，时间戳一旦改变立即取消。"""
         with (patch.object(task_host.win32api, "GetTickCount", return_value=9800),

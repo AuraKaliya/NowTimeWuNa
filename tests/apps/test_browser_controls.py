@@ -41,7 +41,7 @@ class WebTaskPreflight(unittest.TestCase):
         items = tuple(d.Control(role, "", name, (110, 210, 510, 226), (i,), True, False)
                       for i, (role, name) in enumerate(((50015, "音量"), (50004, "备注"), (50000, "预览按钮"))))
         self.snap = d.Snapshot(111, "测试网页", 8, (50, 70, 890, 780), items, None, 1.0)
-        self.enterContext(patch.object(live_web_tasks, "_browser", return_value=nullcontext((111, 8, self.state.copy))))
+        self.enterContext(patch.object(live_web_tasks, "_browser", return_value=nullcontext((111, 8, self.state.copy, False))))
         self.enterContext(patch.object(live_web_tasks, "token_hex", return_value="测试网页"))
         self.enterContext(patch.object(live_web_tasks, "Thread"))
         self.enterContext(patch.object(live_web_tasks, "sleep"))

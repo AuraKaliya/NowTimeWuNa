@@ -175,6 +175,8 @@ class Sentinel:
         self.halt = Event()
         self.error = None
         self.sent = self.samples = 0
+        self.times = []
+        self.inactive = self.blurred = 0
         self.front = self.focus = self.lost = self.pointer = self.clip = self.global_input = False
 
     def guard(self):
@@ -197,6 +199,15 @@ class Sentinel:
         if self.front or self.focus or self.pointer or self.clip:
             self.cancel()
 
+    def check_events(self, reply):
+        """用参照进程自己的事件补齐两次轮询之间失焦又恢复的情况。"""
+        self.blurred = reply["blurred"] - self.before["blurred"]
+        self.inactive = reply["inactive"] - self.before["inactive"]
+        if self.blurred or self.inactive:
+            self.front |= bool(self.inactive)
+            self.focus |= bool(self.blurred)
+            self.cancel()
+
     def watch(self):
         """约每十毫秒巡检路由，持续输入轮约每五十毫秒向参照窗发一个字符。"""
         at = 0
@@ -211,6 +222,8 @@ class Sentinel:
                         self.cancel()
                     else:
                         self.sent += 1
+                        self.times.append(monotonic())
+                        self.check_events(reply)
                     at = monotonic() + .05
                 self.halt.wait(.01)
         except Exception as exc:
@@ -226,7 +239,7 @@ class Sentinel:
         self.observe()
         if self.front or self.focus or self.pointer:
             raise Interrupted("未取得本轮参照输入初态")
-        before = self.ref.send("read")["sent"]
+        self.before = self.ref.send("read")
         thread = Thread(target=self.watch, daemon=True)
 
         def deny(*args, **kwargs):
@@ -250,7 +263,8 @@ class Sentinel:
                 self.guard()
                 self.observe()
                 result = self.ref.send("read")
-                self.lost = not result["intact"] or result["sent"] - before != self.sent
+                self.check_events(result)
+                self.lost = not result["intact"] or result["sent"] - self.before["sent"] != self.sent
                 if self.samples < 3 or self.typing and self.sent < 2:
                     raise Interrupted("并行输入证据不足")
 
