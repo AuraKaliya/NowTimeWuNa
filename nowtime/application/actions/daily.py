@@ -5,7 +5,7 @@ import re
 
 from nowtime.application.actions.daily_values import (
     NEVER as _NEVER, PRIVATE as _PRIVATE, QUOTE as _QUOTE, attachment, count_lines, document_done,
-    document_values, ready, verify_answer, verify_text, verify_window,
+    document_values, ready, verify_answer, verify_text, verify_window, web_fields_ready,
 )
 from nowtime.application.actions.evidence import advice_only
 from nowtime.application.actions.execution import ExecutionContext
@@ -81,6 +81,8 @@ class Grant:
 
     def planning_choices(self, states, choices, trace):
         """未取得原话要求的全部来源前，不向模型提供尚未授权的目标写入。"""
+        if web_fields_ready(self.words, states, trace):
+            return [c for c in choices if c.app != "网页"]
         if "网页" in states and {"写字板", "文件"} & states.keys():
             try:
                 self._ready(states, trace)

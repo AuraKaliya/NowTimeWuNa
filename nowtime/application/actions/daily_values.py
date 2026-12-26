@@ -223,6 +223,22 @@ def ready(words, states, trace):
         _values(field, words, states, trace)
 
 
+def web_fields_ready(words, states, trace):
+    """仅当明确要求的结构化字段在当前网页可独立核验时，才收起来源导航。"""
+    if "网页" not in states or "窗口" in states or not any(s["应用"] == "网页" for s in trace):
+        return False
+    header = QUOTE.sub("", words)
+    fields = set(_FIELD.findall(header))
+    if not fields or not re.search(r"查|搜|筛选|读|找到|获取", header):
+        return False
+    if "该附件" in words and not attachment(words, states):
+        return False
+    try:
+        return all(_values(field, words, states, trace) for field in fields)
+    except ValueError:
+        return False
+
+
 def verify_answer(words, values, states, trace):
     """结构化查询须返回所要求的完整字段，顺序由原话指定。"""
     rows = list(evidence(states, trace))

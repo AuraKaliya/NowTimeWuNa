@@ -91,6 +91,19 @@ class DailyValuesTests(unittest.TestCase):
         mixed["窗口"] = {"控件": [{"角色": "文本", "名称": "附件 汇总.txt"}]}
         self.assertIsNone(daily.attachment("查 AA-1148 的附件", mixed))
 
+    def test_preserve_proven_web_fields(self):
+        """查齐后不再引导回退。详情缺失、版本错误和非结构化浏览仍保留导航。"""
+        menu = [SimpleNamespace(app="网页")]
+        for key in ("LOOK-01", "LOOK-04", "READ-02", "FLOW-05", "FLOW-07"):
+            with self.subTest(key=key):
+                task = TASKS[key]
+                states, trace = history(task["case"])
+                guard = grant(task["instruction"], *states)
+                self.assertEqual(guard.planning_choices(states, menu, []), menu)
+                self.assertEqual(guard.planning_choices(states, menu, trace), [])
+                self.assertEqual(guard.planning_choices(page("版本档案"), menu, trace), menu)
+        self.assertFalse(daily.web_fields_ready("浏览项目版本", states, trace))
+
     def test_wrong_code_wrong_field_wrong_position(self):
         """工单号、页首时间和可见但顺序错误的真实值均无法写入。"""
         task = TASKS["FLOW-01"]
