@@ -14,6 +14,7 @@ import win32gui as gui
 import win32process
 
 from nowtime.adapters.windows.document import RichDocument
+from nowtime.adapters.windows.startup import quiet_startup
 from nowtime.core.observation import DesktopError
 from tests.desktop.fixtures.task_host import Host, Idle, Sentinel, TMP
 
@@ -63,9 +64,7 @@ class Journal:
                if key.upper() in {"SYSTEMROOT", "WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "USERPROFILE",
                                   "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "HOMEDRIVE", "HOMEPATH", "PATH"}}
         env.update(TEMP=str(TMP), TMP=str(TMP))
-        info = subprocess.STARTUPINFO()
-        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        info.wShowWindow = wc.SW_SHOWNOACTIVATE
+        info = quiet_startup()
         self.idle.check()
         self.proc = subprocess.Popen([str(exe)], cwd=TMP, env=env, startupinfo=info, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

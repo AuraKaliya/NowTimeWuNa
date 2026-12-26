@@ -340,7 +340,7 @@ def _capture(hwnd, rect):
     return _jpeg(image)
 
 
-def _observe(api, hwnd, vision, *, expected=None, stop=None):
+def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False):
     # Timestamp the start, so a frame sampled during an input is not accepted
     # as post-action evidence simply because JPEG encoding completed later.
     started = time.monotonic()
@@ -350,7 +350,8 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None):
     rect = _rect(hwnd)
     _checkpoint(stop)
     try:
-        nodes = _scan(api, hwnd, rect, vision)
+        # 文本探索也需遇到密码控件即停止，检查完整可见树但不因此采集图像。
+        nodes = _scan(api, hwnd, rect, vision or strict_text)
     except comtypes.COMError as exc:
         # UIA_E_ELEMENTNOTAVAILABLE。页面切换可能在读取缓存节点时令其失效。
         # 只废弃本次只读采样，交给既有同源重采和超时逻辑，不能重发任何输入。

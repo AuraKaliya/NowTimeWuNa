@@ -44,7 +44,7 @@ class ExplorerHandler(WindowHandler):
         return file_tasks.rebind(request.plan, snapshot)
 
     def execute(self, request, context):
-        """文档打开只判断受理，目录导航和移动须回读对象。"""
+        """目录导航和移动须回读对象，拒绝把文档交给可能激活的新应用。"""
         if request.plan.action["type"] in ("click", "select"):
             return super().execute(request, context)
         from nowtime.adapters.apps.explorer import files

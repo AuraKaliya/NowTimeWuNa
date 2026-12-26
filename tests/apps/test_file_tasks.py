@@ -392,15 +392,37 @@ class MoveTests(unittest.TestCase):
         self.assertEqual((folder / self.path.name).read_bytes(), b"NowTime")
 
     def test_document_open(self):
-        """只测试系统受理和失败回执，禁止实际启动关联应用。"""
+        """无法保证关联程序不激活时，拒绝必须发生在写入边界之前。"""
         entry = Mock(path=self.path)
-        with patch.object(os, "startfile") as launch:
-            result = explorer_files._open(entry, self.stop)
-            self.assertIn("已接收", result)
-            launch.assert_called_once()
-            launch.side_effect = OSError()
-            with self.assertRaisesRegex(d.DesktopError, "关联"):
+        with (patch.object(os, "startfile") as launch, patch.object(d, "begin_input") as begin,
+              patch.object(explorer_files, "_dangerous", return_value=False) as dangerous):
+            with self.assertRaisesRegex(d.DesktopError, "关联应用"):
                 explorer_files._open(entry, self.stop)
+            dangerous.return_value = True
+            with self.assertRaisesRegex(d.DesktopError, "危险"):
+                explorer_files._open(entry, self.stop)
+        begin.assert_not_called()
+        launch.assert_not_called()
+        entry.window.Navigate2.assert_not_called()
+
+    def test_open_folder_in_existing_window(self):
+        """原标签导航后回读同一窗口与目录，检测接管时不能继续或重发。"""
+        entry = Mock(path=self.folder, identity=self.folder.lstat())
+        entry.window.HWND, entry.window.Busy = 42, False
+        entry.window.Document.Folder.Self.Path = str(self.folder)
+        with (patch.object(os, "startfile") as launch, patch.object(d, "foreground_root", return_value=42),
+              patch.object(explorer_files.input_focus, "require_background") as route):
+            self.assertIn("已核对", explorer_files._open(entry, self.stop))
+            entry.window.Navigate2.assert_called_once_with(str(self.folder))
+            route.side_effect = [None, Takeover("用户接管")]
+            with self.assertRaises(Takeover):
+                explorer_files._open(entry, self.stop)
+            self.assertEqual(entry.window.Navigate2.call_count, 2)
+            entry.identity = self.path.lstat()
+            with self.assertRaisesRegex(d.DesktopError, "身份"):
+                explorer_files._open(entry, self.stop)
+            self.assertEqual(entry.window.Navigate2.call_count, 2)
+        launch.assert_not_called()
 
     def test_unknown_does_not_repeat(self):
         """底层仅受理但文件仍留在原位时，不能自行重发或返回成功。"""

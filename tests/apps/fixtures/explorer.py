@@ -25,6 +25,26 @@ from nowtime.adapters.windows import foreground as d
 PROJECT = PROJECT_ROOT
 
 
+def _open_background(path):
+    """向桌面 Shell 请求单独的非激活浏览窗口，绝不导航现有个人文件夹。"""
+    import pythoncom
+    from win32com.client import dynamic
+
+    windows = dynamic.Dispatch("Shell.Application").Windows()
+    # 动态分派需要给 HWND 输出占位传整数，不能传 PyOleMissing。
+    desktop = windows.FindWindowSW(pythoncom.Empty, pythoncom.Empty, shellcon.SWC_DESKTOP,
+                                   0, shellcon.SWFO_NEEDDISPATCH)
+    if isinstance(desktop, tuple):
+        desktop = desktop[0]
+    if not desktop:
+        raise RuntimeError("未找到系统桌面服务，未打开专用目录。")
+    provider = desktop._oleobj_.QueryInterface(pythoncom.IID_IServiceProvider)
+    browser = provider.QueryService(shell.SID_STopLevelBrowser, shell.IID_IShellBrowser)
+    pidl = shell.SHParseDisplayName(str(path), 0)[0]
+    # ShObjIdl_core.h 中的 SBSP_ACTIVATE_NOFOCUS，当前 pywin32 未导出此常量。
+    browser.BrowseObject(pidl, shellcon.SBSP_NEWBROWSER | 0x00080000)
+
+
 class _GuiThreadInfo(ctypes.Structure):
     _fields_ = [
         ("cbSize", wt.DWORD),
@@ -132,12 +152,9 @@ class ExplorerFixture:
         existing = set()
         gui.EnumWindows(lambda h, _: not gui.IsWindowVisible(h) or existing.add(h) or True, None)
         front = gui.GetForegroundWindow()
-        shell.ShellExecuteEx(
-            fMask=shellcon.SEE_MASK_FLAG_NO_UI | 0x100,
-            lpVerb="opennewwindow",
-            lpFile=str(self.path),
-            nShow=wc.SW_SHOWNOACTIVATE,
-        )
+        last = win32api.GetLastInputInfo()
+        _open_background(self.path)
+        shown = False
         deadline = monotonic() + 10
         while monotonic() < deadline:
             if not self.root:
@@ -148,6 +165,13 @@ class ExplorerFixture:
                 if len(_children(self.root, "ShellTabWindowClass", visible=False)) > 1:
                     raise RuntimeError("Explorer fixture unexpectedly shares a window")
                 self.startup_activated |= self.root == gui.GetForegroundWindow() and front != self.root
+                if not shown and gui.IsIconic(self.root):
+                    # 只显示已验证的本次新窗口，不能更改既有窗口或在接管后继续。
+                    if last != win32api.GetLastInputInfo() or not self._matches():
+                        raise RuntimeError("测试窗口或用户输入已改变，已停止。")
+                    gui.ShowWindow(self.root, wc.SW_SHOWNOACTIVATE)
+                    shown = True
+                    continue
                 for h in _children(self.root, "SHELLDLL_DefView"):
                     try:
                         self.hwnd = h

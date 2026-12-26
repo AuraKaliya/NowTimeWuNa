@@ -571,6 +571,12 @@ class SharedPicker(SourceDialog):
             combo.setAccessibleName(f"协作窗口 {i}")
             self.main.addWidget(combo)
             combo.hide()
+        self.progressive = Switch("逐步规划 · 探索界面并核对每一步")
+        self.progressive.setChecked(True)
+        self.progressive.hide()
+        self.main.addWidget(self.progressive)
+        self.progressive.toggled.connect(self.update_info)
+        self.follow.toggled.connect(self.update_info)
         self.mode.currentIndexChanged.connect(self.choose_peers)
         self.peers[0].currentIndexChanged.connect(self.choose_third)
         self.peers[1].currentIndexChanged.connect(self.update_info)
@@ -666,15 +672,27 @@ class SharedPicker(SourceDialog):
             interactive=bool(monitor and self.mode.currentIndex()),
         )
 
+    def planning(self):
+        """只有固定的自主窗口、实际有在线对话通道时才授予逐步规划。"""
+        src = self.source.currentData()
+        if not src or not src[0] or self.mode.currentIndex() != 3 or self.follow.isChecked():
+            return False
+        if isinstance(self, DeepPicker):
+            return self.provider() not in (None, LOCAL_VISION)
+        return isinstance(self, LivePicker) and self.provider not in (None, LOCAL_VISION)
+
     def permission(self):
         src = self.source.currentData()
+        self.progressive.setVisible(self.planning())
         mode = self.mode.currentIndex()
         rule = (
             "只会回答问题和提醒你，不点击或输入。",
             "执行前先预览，确认后使用你的鼠标和键盘。",
             "自动滚动或切换视图，普通点击和输入会先询问。执行时会使用鼠标。",
-            "不占用鼠标。可打开或移动文件，每轮最多 12 步。",
+            "不占用鼠标。可打开目录或整理文件，每轮最多 12 步。",
         )[mode]
+        if self.planning() and self.progressive.isChecked():
+            rule = "后台执行。分步探索最多 16 步，会多次将所选窗口的可见文字和步骤发给模型，按调用计费。"
         if src and self.peers[0].currentData():
             rule = f"已选 {2 + bool(self.peers[1].currentData())} 个窗口，可跨应用操作。" + rule
         if src and mode == 3:
@@ -773,6 +791,7 @@ class LivePicker(SharedPicker):
             self.alerts.isChecked(),
             self.topic.text().strip(),
             autonomous=self.mode.currentIndex() == 3,
+            progressive=self.planning() and self.progressive.isChecked(),
         )
         super().accept()
 
@@ -953,6 +972,7 @@ class DeepPicker(SharedPicker):
             operate=bool(mode),
             auto=mode == 2,
             autonomous=mode == 3,
+            progressive=self.planning() and self.progressive.isChecked(),
             mic=True,
             alerts=self.alerts.isChecked(),
             topic=self.topic.text().strip(),

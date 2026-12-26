@@ -131,7 +131,6 @@ class TaskBook:
 
     def prepare(self, plan, receipt):
         """只有实际进入执行阶段才分配编号，保存本机标签，不保存输入内容。"""
-        self.sequence += 1
         label = _NAMES.get(receipt.kind, "操作")
         if plan.object_action:
             from nowtime.application.ports.registry import resolve
@@ -139,7 +138,12 @@ class TaskBook:
             plugin = resolve("actions").objects.commands.get(receipt.kind)
             if plugin:
                 label = plugin.commands[receipt.kind]
-        self.steps[self.sequence] = Step(self.sequence, self.revision, receipt, label, resource(plan))
+        self.prepare_step(receipt, label, resource(plan))
+
+    def prepare_step(self, receipt, label, key):
+        """只保留动作类型与本机资源键，逐步探索不写入窗口数据。"""
+        self.sequence += 1
+        self.steps[self.sequence] = Step(self.sequence, self.revision, receipt, label, key)
         if len(self.steps) > 128:
             for i, old in self.steps.items():
                 if old.receipt.exited and i not in self.pending:

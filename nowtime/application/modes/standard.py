@@ -9,6 +9,7 @@ from nowtime.application.ports.runtime import mailbox, QTimer
 
 from nowtime.application.conversation import turns
 from nowtime.application.actions.worklist import advance
+from nowtime.application.actions import daily
 from nowtime.application.modes.duplex import DeepRoom
 from nowtime.application.session import Session
 
@@ -49,6 +50,8 @@ class LiveLink:
                 tip = "已开启自主操作。后台直接执行，每轮最多 12 步。说“停一下”或按 Esc 可停止。"
         else:
             tip = "正在持续观察，可随时提问。当前只读，不会操作鼠标或键盘。"
+        if options.progressive:
+            tip = "已开启自主操作。可以让我逐步查找、整理和记录，每轮探索最多 16 步。说“停一下”可暂停。"
         w.add(tip, "hint")
         if options.alerts:
             w.add("变化提醒已开启" + (" · " + options.topic if options.topic else "。"), "hint")
@@ -242,6 +245,8 @@ class LiveLink:
                     plan = s.resolve_local(frame, goal)
                     if plan:
                         post("proposal", plan)
+                        return
+                    if daily.run(s, provider, frame, goal, stop, post, fence):
                         return
                 post("status", "正在看…" if mode == "chat" else "正在分析窗口…")
                 turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post)

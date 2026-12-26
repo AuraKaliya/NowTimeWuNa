@@ -129,12 +129,20 @@ def snapshot():
     return observe_target
 
 
+def exploration():
+    """为本次授权的窗口组选择可核验的后台操作。"""
+    from nowtime.adapters.apps.exploration import bind
+
+    return bind
+
+
 def configure():
     """登记惰性工厂。导入核心类型时无需加载 Windows、Qt 或设备驱动。"""
     from nowtime.application.ports.registry import configure as install
 
     install(
         actions=actions,
+        exploration=exploration,
         observation=observation,
         feed=feed,
         browser=browser,

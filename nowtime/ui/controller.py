@@ -121,8 +121,10 @@ class Companion(QObject):
         self.escape = QTimer(self)
         self.escape.timeout.connect(self.poll_escape)
         self.escape.start(30)
+        # 冷启动只显示，用户显式唤回面板时才请求前台与输入焦点。
         self.pet.show()
-        self.open()
+        self.dock()
+        self.panel.show()
         self.refresh()
 
     @property

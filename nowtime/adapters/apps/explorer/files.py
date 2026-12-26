@@ -320,29 +320,31 @@ def duplicate_or_rename(source, target, stop, check, *, rename=False):
 
 
 def _open(entry, stop):
-    """目录在原标签导航并回读，文档交给系统关联应用并明确受理状态。"""
+    """只在原标签导航真实目录。文档关联应用可能无视显示参数，不能在后台启动。"""
     path = entry.path
     d._checkpoint(stop)
-    if path.is_dir():
-        d.begin_input(stop)
-        entry.window.Navigate2(str(path))
-        deadline = monotonic() + 5
-        while monotonic() < deadline:
-            d._checkpoint(stop, 0.08)
-            try:
-                if Path(entry.window.Document.Folder.Self.Path) == path and not entry.window.Busy:
-                    return "已核对，资源管理器已打开指定文件夹。"
-            except (AttributeError, OSError):
-                continue
-        raise d.DesktopError("已请求打开目录，尚未核实当前视图。没有重复打开。")
-    if _dangerous(path.suffix):
-        raise d.DesktopError("Windows 将此类型标为潜在危险项目，请在资源管理器中确认打开。")
-    try:
-        d.begin_input(stop)
-        os.startfile(str(path), "open", show_cmd=wc.SW_SHOWNOACTIVATE)
-    except OSError as exc:
-        raise d.DesktopError("系统未能打开该文档，请检查文件关联和访问权限。") from exc
-    return "系统已接收打开文档的请求，尚未核实应用中的内容。"
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        if _dangerous(path.suffix):
+            raise d.DesktopError("Windows 将此类型标为潜在危险项目，请在资源管理器中确认打开。")
+        raise d.DesktopError("关联应用可能抢占前台，未打开文档。请先手动打开，再共享该窗口。")
+    if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or not os.path.samestat(info, entry.identity):
+        raise d.DesktopError("目录身份不明或为链接，未打开。")
+    owner = d.foreground_root(entry.snap.hwnd)
+    input_focus.require_background(owner)
+    d.begin_input(stop)
+    entry.window.Navigate2(str(path))
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        d._checkpoint(stop, 0.08)
+        input_focus.require_background(owner)
+        try:
+            if (int(entry.window.HWND) == owner and Path(entry.window.Document.Folder.Self.Path) == path
+                    and not entry.window.Busy and os.path.samestat(info, path.lstat())):
+                return "已核对，资源管理器已打开指定文件夹。"
+        except (AttributeError, OSError):
+            continue
+    raise d.DesktopError("已请求打开目录，尚未核实当前视图。没有重复打开。")
 
 
 def execute(plan, stop, *, with_evidence=False):
@@ -385,9 +387,8 @@ def execute(plan, stop, *, with_evidence=False):
 
             if action["type"] == "open":
                 check()
-                directory = source.path.is_dir()
                 message = _open(source, stop)
-                return (message, directory) if with_evidence else message
+                return (message, True) if with_evidence else message
             if action["type"] == "rename":
                 message = duplicate_or_rename(source.path, source.folder / action["name"], stop, check, rename=True)
                 return (message, True) if with_evidence else message

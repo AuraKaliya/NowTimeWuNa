@@ -372,6 +372,12 @@ class DeepRoom:
                     if plan:
                         post("proposal", plan)
                         return
+                    if getattr(s.options, "progressive", False) and not verify:
+                        from nowtime.application.actions import daily
+
+                        provider = s.options.provider if self.text_reply else service("tool_calls").FLASH
+                        if daily.run(s, provider, frame, job.words, job.stop, post, fence):
+                            return
                 if self.local and not tentative:
                     if verify:
                         post(
@@ -570,6 +576,15 @@ class DeepRoom:
                     self.speaker.stop()
             return
         if job is not self.active or c.generation != job.token or c.stop.is_set():
+            return
+        if kind == "result":
+            # 只播报最终核验结论，控件读数和结构化决策不进入合成队列。
+            self.say("已核实目标状态。", end=True)
+            if c.reply is None:
+                c.reply = c.panel.add(value)
+            else:
+                c.reply.setText(value)
+            c.on_message(job.token, "finish", value)
             return
         if kind == "local":
             if job.frame and not interaction.same_view(job.frame, self.s.feed.latest(max_age=1.5)):

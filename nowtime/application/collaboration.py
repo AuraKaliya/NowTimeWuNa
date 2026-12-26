@@ -189,6 +189,8 @@ class Collaboration:
             if self._yielded.intersection(targets):
                 raise DesktopError("已让出该窗口。请说“交还操作”后重新指定。")
             if targets:
+                for hwnd, pid in targets:
+                    self.book.guard((hwnd, pid, "explore"))
                 self.book.guard(resource(plan))
             if self._closed or (target and target[0] in self._retired):
                 raise DesktopError("这项设置已操作或状态改变，已保留现场，请重新指定。")
@@ -243,6 +245,23 @@ class Collaboration:
                 self._last = Receipt(plan.action_id, plan.action["type"])
                 self.book.prepare(plan, self._last)
                 self._expected = Expected.from_plan(plan, target)
+
+    def guard_windows(self, targets, current=None):
+        """所有依赖窗口都必须仍在授权范围，未决提交先交由用户检查。"""
+        with self.lock:
+            if self._closed or self._yielded.intersection(targets):
+                raise DesktopError("已让出该窗口，请先核对现场再交还操作。")
+            if self.book.overflow or any(self.book.steps[i].receipt.action_id != current for i in self.book.pending):
+                raise DesktopError("还有操作需要核对，请先查看任务进度。")
+
+    def exploring(self, action_id, target, label):
+        """把一次实际操作纳入现有进度账本，未知回执阻止同窗口重放。"""
+        with self.lock:
+            if self._closed or target in self._yielded:
+                raise DesktopError("窗口已让出或共享已结束。")
+            self._expected = self._candidate = None
+            self._last = Receipt(action_id, "explore")
+            self.book.prepare_step(self._last, label, (*target, "explore"))
 
     def submitted(self, action_id):
         """在提交边界登记可能已发出，不能因等待超时再发一次。"""

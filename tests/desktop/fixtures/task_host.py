@@ -17,6 +17,7 @@ import win32gui as gui
 import win32process
 
 from nowtime.adapters.windows import foreground, input_focus
+from nowtime.adapters.windows.startup import quiet_startup
 from nowtime.core.observation import Source
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -34,7 +35,8 @@ def compile_host():
                     "/optimize+", f"/out:{exe}", f"/reference:{fx}/System.Xaml.dll",
                     *[f"/reference:{fx}/WPF/{dll}.dll" for dll in
                       ("WindowsBase", "PresentationCore", "PresentationFramework", "UIAutomationTypes")],
-                    str(src)], cwd=ROOT, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
+                    str(src), str(src.with_name("CatalogPanel.cs"))],
+                   cwd=ROOT, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
     return exe
 
 
@@ -73,11 +75,12 @@ class Host:
 
     def __enter__(self):
         """验证管道交付的真实窗口身份。虚拟环境启动器可能额外创建 Python 子进程。"""
-        self.wpf = self.case in WPF
+        self.wpf = self.case in WPF or self.case == "EXPLORE"
         args = [str(TMP / "TaskControls.exe"), self.case] if self.wpf else [
             sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("task_window.py")),
             "--fixture", self.case]
-        self.proc = subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW,
+        startup = quiet_startup() if self.case == "EXPLORE" else None
+        self.proc = subprocess.Popen(args, cwd=ROOT, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      text=True, encoding="utf8", stderr=subprocess.DEVNULL)
 
@@ -89,7 +92,8 @@ class Host:
             finally:
                 self.lines.put("")
 
-        Thread(target=pump, daemon=True).start()
+        self.reader = Thread(target=pump, daemon=True)
+        self.reader.start()
         try:
             hello = self.receive(15)
             if self.wpf:
@@ -161,7 +165,10 @@ class Host:
             self.proc.kill()
             self.proc.wait(timeout=3)
         finally:
+            self.reader.join(2)
             self.proc.stdout.close()
+            if self.reader.is_alive():
+                raise RuntimeError("专用窗口回读线程未退出")
 
     def __exit__(self, *_):
         self.close()

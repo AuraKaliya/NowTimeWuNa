@@ -84,6 +84,7 @@ class Options:
     # Text rooms deliberately allow a fully local, no-provider configuration.
     provider: Provider | None = None
     ocr: bool = False
+    progressive: bool = False
 
     @property
     def text_reply(self):
@@ -98,6 +99,12 @@ class Options:
         return "逐步确认" if self.operate else "只读"
 
     def __post_init__(self):
+        if self.progressive:
+            from nowtime.core.profiles import LOCAL_VISION
+
+            if (not self.autonomous or not self.source or not self.source.hwnd or self.source.follow
+                    or self.native or self.text_reply and self.provider in (None, LOCAL_VISION)):
+                raise ValueError("逐步规划需要使用对话模型、固定窗口和自主操作权限。")
         if (self.adaptive or self.fast) and not self.deep:
             raise ValueError("请先选择实时双工。")
         if self.fast and (not self.early or self.operate):

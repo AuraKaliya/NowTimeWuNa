@@ -10,6 +10,7 @@ from zipfile import ZipFile
 from pathlib import Path
 from secrets import randbelow, token_hex
 from time import monotonic
+from urllib.parse import parse_qs
 
 import playwright
 import win32gui as gui
@@ -62,6 +63,27 @@ def html(token, codes):
 class Reader(session.Browser):
     """所有页面调用均限定在隔离浏览器原先的线程和同一离线报告。"""
 
+    def _watch_routes(self, page, labels):
+        """面板实测不经 Portal.perform，只读记录浏览器实际报告路由，不向模型提供验收信息。"""
+        ids = {}
+        for name, link in labels.items():
+            if name in TITLES:
+                fragment = link.get_attribute("href") or ""
+                for identifier in parse_qs(fragment.removeprefix("#?")).get("testId", []):
+                    ids[identifier] = name
+        self.route_evidence = []
+
+        def record(frame):
+            """只保留已初始化合成报告的筛选状态和可见标题，未知地址不能作为证据。"""
+            base, _, fragment = frame.url.partition("#")
+            info = parse_qs(fragment.removeprefix("?"), keep_blank_values=True)
+            title = [ids.get(k, "?") for k in info.get("testId", [])]
+            if base != "https://report.invalid/" or frame != page.main_frame or not fragment.startswith("?"):
+                title = ["?"]
+            self.route_evidence.append((info.get("q") == ["s:failed"], title))
+
+        page.on("framenavigated", record)
+
     def call(self, action="", stop=None):
         """每次调用等待原命令退出，超时的命令不再补发。"""
         job = Future()
@@ -88,6 +110,8 @@ class Reader(session.Browser):
                     if label in labels:
                         raise DesktopError("报告中有同名链接")
                     labels[label] = element
+            if not hasattr(self, "route_evidence"):
+                self._watch_routes(page, labels)
             if action:
                 route = input_focus.require_background(self.hwnd)
                 if stop.is_set() or monotonic() >= until or action not in labels:

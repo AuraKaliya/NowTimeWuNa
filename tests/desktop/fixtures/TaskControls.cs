@@ -20,6 +20,7 @@ internal sealed class TaskControls : Window
     private ScrollViewer scroller;
     private double initialOffset;
     private int changes, writes, treeChanges;
+    private CatalogPanel catalog;
 
     // 固定每组的占位尺寸，树展开时不移动滑块和标签。
     private TaskControls(string id)
@@ -33,6 +34,13 @@ internal sealed class TaskControls : Window
         StackPanel panel = new StackPanel { Margin = new Thickness(14) };
         Content = panel;
 
+        if (id == "EXPLORE")
+        {
+            Height = 360;
+            catalog = new CatalogPanel();
+            Activated += delegate { catalog.Activations++; };
+            panel.Children.Add(catalog);
+        }
         if (id == "WIN-05")
         {
             // 逻辑滚动以列表项计数，禁用水平滚动，避免像素与条目换算。
@@ -130,6 +138,8 @@ internal sealed class TaskControls : Window
     // 在界面线程模拟一次手动选择或读取实际控件状态。只输出 ASCII 字段、布尔值和数值。
     private string ReadState(string command)
     {
+        if (catalog != null && command == "read")
+            return catalog.Read();
         if (command == "preview" && tabs != null)
             tabs.SelectedIndex = 1;
         else if (command != "read")
@@ -174,7 +184,7 @@ internal sealed class TaskControls : Window
     [STAThread]
     private static int Main(string[] args)
     {
-        string[] cases = { "WIN-02", "WIN-05", "WIN-06", "WIN-07", "WIN-10", "TASK-01" };
+        string[] cases = { "WIN-02", "WIN-05", "WIN-06", "WIN-07", "WIN-10", "TASK-01", "EXPLORE" };
         if (args.Length != 1 || Array.IndexOf(cases, args[0]) < 0)
             return 2;
         return new Application().Run(new TaskControls(args[0]));

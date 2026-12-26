@@ -16,11 +16,12 @@ import win32gui as gui
 import win32process
 
 from nowtime.adapters.windows import foreground as d
-from nowtime.adapters.windows import input_focus
+from nowtime.adapters.windows import input_focus, startup
 from nowtime.paths import PATHS
 from nowtime.core.observation import Takeover
 
 _SESSIONS = {}
+_PENDING = set()
 _LOCK = threading.Lock()
 _HOME = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <title>NowTime 协作浏览器</title>
@@ -79,10 +80,35 @@ def find(hwnd):
 
 
 def close_all():
+    """退出期间同时撤销尚在启动的请求，避免等待首个窗口回收时另一个窗口才开始出现。"""
     with _LOCK:
-        sessions = list(_SESSIONS.values())
+        sessions = _PENDING.union(_SESSIONS.values())
+        for session in sessions:
+            session.closed.set()
     for session in sessions:
         session.close()
+
+
+def _background_page(devtools, ctx):
+    """只在这个全新隔离实例的唯一空上下文建窗，不退回默认会激活的 new_page。"""
+    ids = devtools.send("Target.getBrowserContexts")["browserContextIds"]
+    if ctx.pages or len(ids) != 1 or not ids[0]:
+        raise d.DesktopError("无法核实独立浏览器的空白会话。")
+    with ctx.expect_page(timeout=8000) as opened:
+        target = devtools.send("Target.createTarget", {
+            "url": "about:blank", "browserContextId": ids[0],
+            "newWindow": True, "background": True, "focus": False,
+        })["targetId"]
+    page = opened.value
+    channel = ctx.new_cdp_session(page)
+    try:
+        info = channel.send("Target.getTargetInfo")["targetInfo"]
+        if (not target or info.get("targetId") != target or info.get("browserContextId") != ids[0]
+                or ctx.pages != [page] or page.is_closed()):
+            raise d.DesktopError("新开的浏览器窗口或标签不一致。")
+    finally:
+        channel.detach()
+    return page
 
 
 class _Dispatch:
@@ -114,6 +140,7 @@ class Browser:
             raise ValueError("请选择 Chrome 或 Edge。")
         self.channel = channel
         self.fixture = fixture_html
+        self._offline = bool(fixture_html)
         self.hwnd = self.pid = 0
         self.ready = threading.Event()
         self.closed = threading.Event()
@@ -122,12 +149,21 @@ class Browser:
         self.stalled = False
         self.requests = queue.Queue(maxsize=1)
         self.block_until = 0.0
+        self.offline_until = 0.0
         self.blocked = False
         self.navigated_at = 0.0
         self.thread = threading.Thread(target=self._main, daemon=True, name="NowTime isolated browser")
 
+    @property
+    def offline(self):
+        """沿用创建时固定的隔离网络策略，不根据后续页面内容推测。"""
+        return self._offline
+
     def start(self):
-        self.thread.start()
+        """开始监听退出请求早于启动浏览器线程，尚未就绪的窗口不进入选择表。"""
+        with _LOCK:
+            self.thread.start()
+            _PENDING.add(self)
         return self
 
     def close(self):
@@ -135,8 +171,60 @@ class Browser:
         if self.thread.is_alive() and threading.current_thread() != self.thread:
             self.thread.join(timeout=7)
 
+    def _prepare(self, devtools, ctx):
+        """在工作线程监测整个开窗期。发现短暂激活也拒绝交付，绝不把焦点切回。"""
+        watch = startup.StartupWatch(self.pid)
+        try:
+            with watch:
+                d._checkpoint(self.closed)
+                page = _background_page(devtools, ctx)
+                watch.verify()
+                d._checkpoint(self.closed)
+                page.on("framenavigated", self._navigated)
+                page.set_default_timeout(1250)
+                page.set_content(self.fixture or _HOME, wait_until="domcontentloaded")
+                deadline = monotonic() + 8
+                while monotonic() < deadline:
+                    watch.verify()
+                    d._checkpoint(self.closed)
+                    self.hwnd = window_for(self.pid)
+                    if self.hwnd:
+                        break
+                    sleep(0.08)
+                if not self.hwnd:
+                    raise d.DesktopError("没找到独立浏览器的窗口，请重试。")
+                input_focus.require_background(self.hwnd)
+                if gui.IsIconic(self.hwnd):
+                    gui.ShowWindow(self.hwnd, wc.SW_SHOWNOACTIVATE)
+                if self.fixture:
+                    import win32api
+
+                    gui.SetWindowPos(
+                        self.hwnd, wc.HWND_BOTTOM, max(20, win32api.GetSystemMetrics(0) - 905), 46,
+                        0, 0, wc.SWP_NOACTIVATE | wc.SWP_NOSIZE | wc.SWP_SHOWWINDOW,
+                    )
+                # 首次绘制可能晚于 set_content，不能绑定临时的 about:blank 标题。
+                last = None
+                until = monotonic() + 5
+                while monotonic() < until:
+                    page.wait_for_timeout(100)
+                    watch.verify()
+                    d._checkpoint(self.closed)
+                    caption = gui.GetWindowText(self.hwnd)
+                    title = page.title()
+                    if title and title in caption and caption == last:
+                        if ctx.pages != [page] or self.hwnd != window_for(self.pid):
+                            raise d.DesktopError("独立浏览器启动期间已切换。")
+                        input_focus.require_background(self.hwnd)
+                        return page
+                    last = caption
+                raise d.DesktopError("网页尚未就绪，请重新打开独立浏览器。")
+        finally:
+            self.launched_active = watch.activated
+
     def _main(self):
         try:
+            d._checkpoint(self.closed)
             from playwright.sync_api import sync_playwright
 
             with sync_playwright() as pw:
@@ -150,12 +238,12 @@ class Browser:
                     "--window-size=840,710",
                     "--disable-features=msEdgeFirstRunExperience,msEdgeWelcomePage",
                 ]
-                if self.fixture:
+                if self.offline:
                     args += [
-                        "--start-minimized",
                         "--host-resolver-rules=MAP * ~NOTFOUND",
                         "--proxy-server=127.0.0.1:1",
                     ]
+                d._checkpoint(self.closed)
                 browser = pw.chromium.launch(
                     channel=self.channel,
                     headless=False,
@@ -166,58 +254,22 @@ class Browser:
                     timeout=15000,
                 )
                 try:
-                    processes = browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")[
-                        "processInfo"
-                    ]
+                    d._checkpoint(self.closed)
+                    devtools = browser.new_browser_cdp_session()
+                    processes = devtools.send("SystemInfo.getProcessInfo")["processInfo"]
                     self.pid = next(p["id"] for p in processes if p["type"] == "browser")
                     ctx = browser.new_context(
                         no_viewport=True,
                         accept_downloads=False,
-                        offline=bool(self.fixture),
+                        offline=self.offline,
                         service_workers="block",
                     )
                     ctx.route("**/*", self._route)
-                    page = ctx.new_page()
-                    page.on("framenavigated", self._navigated)
-                    page.set_default_timeout(1250)
-                    page.set_content(self.fixture or _HOME, wait_until="domcontentloaded")
-                    deadline = monotonic() + 8
-                    while monotonic() < deadline and not self.closed.is_set():
-                        self.hwnd = window_for(self.pid)
-                        if self.hwnd:
-                            break
-                        sleep(0.08)
-                    if not self.hwnd:
-                        raise d.DesktopError("没找到独立浏览器的窗口，请重试。")
-                    self.launched_active = gui.GetForegroundWindow() == self.hwnd
-                    if self.fixture:
-                        import win32api
-
-                        if gui.IsIconic(self.hwnd):
-                            gui.ShowWindow(self.hwnd, wc.SW_SHOWNOACTIVATE)
-                        gui.SetWindowPos(
-                            self.hwnd,
-                            wc.HWND_BOTTOM,
-                            max(20, win32api.GetSystemMetrics(0) - 905),
-                            46,
-                            0,
-                            0,
-                            wc.SWP_NOACTIVATE | wc.SWP_NOSIZE | wc.SWP_SHOWWINDOW,
-                        )
-                    # set_content completes before the native title updates. Never
-                    # bind a temporary about:blank caption to the user's grant.
-                    last = None
-                    until = monotonic() + 5
-                    while monotonic() < until and not self.closed.is_set():
-                        page.wait_for_timeout(100)
-                        caption = gui.GetWindowText(self.hwnd)
-                        title = page.title()
-                        if title and title in caption and caption == last:
-                            break
-                        last = caption
-                    else:
-                        raise d.DesktopError("网页尚未就绪，请重新打开独立浏览器。")
+                    page = self._prepare(devtools, ctx)
+                    devtools.detach()
                     with _LOCK:
+                        d._checkpoint(self.closed)
+                        _PENDING.discard(self)
                         _SESSIONS[self.hwnd] = self
                     self.ready.set()
                     while (
@@ -230,7 +282,12 @@ class Browser:
                                 break
                             ctx.pages[0].wait_for_timeout(5)
                             continue
-                        self._handle(ctx, page, *job)
+                        if len(job) == 2:
+                            from nowtime.adapters.apps.browser import discovery
+
+                            discovery.handle(self, ctx, page, *job)
+                        else:
+                            self._handle(ctx, page, *job)
                 finally:
                     browser.close()
         except Exception as exc:
@@ -244,6 +301,7 @@ class Browser:
                     print("Fixture startup error", type(exc).__name__, flush=True)
         finally:
             with _LOCK:
+                _PENDING.discard(self)
                 if _SESSIONS.get(self.hwnd) is self:
                     del _SESSIONS[self.hwnd]
             self.closed.set()
@@ -256,7 +314,8 @@ class Browser:
     def _route(self, route):
         # Stop an automatic click from following an unexpected new document.
         # User navigation outside the short dispatch interval remains available.
-        if monotonic() < self.block_until and route.request.is_navigation_request():
+        now = monotonic()
+        if now < self.offline_until or (now < self.block_until and route.request.is_navigation_request()):
             self.blocked = True
             route.abort()
         else:
