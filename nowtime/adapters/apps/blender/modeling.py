@@ -8,10 +8,15 @@ from nowtime.core.observation import DesktopError
 CYLINDER = "app_blender_cylinder"
 CUBE = "app_blender_cube"
 SPHERE = "app_blender_sphere"
+SELECTION = "app_blender_selection"
 NAMES = {CYLINDER: "圆柱体", CUBE: "立方体", SPHERE: "球体"}
 _SHAPES = {CYLINDER: "cylinder", CUBE: "cube", SPHERE: "sphere"}
-_ADD = re.compile(r"(?:请)?(?:帮我)?(?:在Blender里?)?(?:新建|创建|添加|建|做)(?:一个|个|1个)?"
-                  r"(圆柱体?|立方体|正方体|球体?|UV球)(.*)", re.I)
+_BEGIN = r"(?:请|麻烦)?(?:帮我|给我|为我)?(?:在Blender(?:里|中)?)?"
+_DEFAULT = r"(?:默认|常规|标准)(?:的)?"
+_CREATE = rf"(?:(?:按|使用|用|采用){_DEFAULT}(?:参数|设置|尺寸))?(?:新建|创建|添加|建|做|生成)(?:一个|个|1个)?"
+_ADD = re.compile(_CREATE + rf"(?:{_DEFAULT})?(圆柱体?|立方体|正方体|球体?|UV球)(.*)", re.I)
+_DEFAULT_TAIL = re.compile(rf"[,，、]?(?:按|使用|用|采用)?{_DEFAULT}(?:参数|设置|尺寸)")
+_OTHER = re.compile(_CREATE + r".*(?:圆柱|立方|正方体|球|圆锥|圆环|平面|网格|几何体|模型)", re.I)
 _PARAMETER = re.compile(r"(半径|直径|高(?:度)?|顶点数?|边长)(?:为|是|=)?"
                         r"([0-9]{1,6}(?:\.[0-9]{1,6})?)(毫米|厘米|米|mm|cm|m)?", re.I)
 _UNIT = {"毫米": 0.001, "厘米": 0.01, "米": 1, "mm": 0.001, "cm": 0.01, "m": 1}
@@ -43,15 +48,36 @@ def label(action):
     return text
 
 
+def internal_units(value, unit, capability):
+    """创建和变换共用场景长度比例。公制关闭时不推测单位。"""
+    if not unit:
+        return value
+    if not capability.unit_scale:
+        raise DesktopError("场景尚未启用公制单位，请确认场景单位或使用无单位数值。")
+    return value * _UNIT[unit.casefold()] / capability.unit_scale
+
+
+def instruction(text):
+    """识别完整的肯定式用户指令。问题、指导、否定及取消不能触发建模。"""
+    words = re.sub(r"\s+", "", text.strip().rstrip("。！!"))
+    if re.search(r"不要|取消|别|停止|[?？]|吗$|怎么|如何|演示|能否|可否|教我", words):
+        return ""
+    return re.sub("^" + _BEGIN, "", words, count=1, flags=re.I)
+
+
 def parse(text, capability):
     """仅处理独立的肯定式创建要求，未指定尺寸时使用常规默认值。"""
-    words = re.sub(r"\s+", "", text.strip().rstrip("。！!"))
+    words = instruction(text)
     match = _ADD.fullmatch(words)
-    if not match or re.search(r"不要|取消|别|[?？]|吗$|怎么|如何|演示", words):
+    if not match:
+        if _OTHER.match(words):
+            raise DesktopError("目前可单独创建圆柱体、立方体或球体。请明确形体和尺寸，未执行其它修改。")
         return None
     name, tail = match.groups()
+    if _DEFAULT_TAIL.fullmatch(tail):
+        tail = ""
     key = CYLINDER if name.startswith("圆柱") else CUBE if name in ("立方体", "正方体") else SPHERE
-    if capability and capability.paused:
+    if capability and capability.paused and SELECTION not in capability.commands:
         raise DesktopError("Blender 的新增基础物体权限已开启。请先结束编辑或局部视图等操作，本次没有新增物体。")
     if not capability or key not in capability.commands:
         raise DesktopError("请在 Blender 5.x 的 3D 视口按 N，进入 NowTime，选择“共享并允许新增基础物体”。"
@@ -74,10 +100,7 @@ def parse(text, capability):
             if unit or not raw.isdecimal():
                 raise DesktopError("顶点数需要整数。")
             value = int(raw)
-        if unit:
-            if not capability.unit_scale:
-                raise DesktopError("场景尚未启用公制单位，请确认场景单位或使用无单位数值。")
-            value *= _UNIT[unit.casefold()] / capability.unit_scale
+        value = internal_units(value, unit, capability)
         values[field] = value / 2 if param == "直径" else value
     action = {"type": key, **values}
     spec(action)

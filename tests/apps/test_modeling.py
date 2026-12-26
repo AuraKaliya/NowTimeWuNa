@@ -1,15 +1,17 @@
 """在内存中贯通用户指令、动作权限、插件定时器、网格和回执。"""
 
+import math
 import sys
 from collections import Counter
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace as NS
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from nowtime.adapters.apps.blender import handler, modeling, nowtime_blender as addon
+from nowtime.adapters.apps.blender import handler, modeling, nowtime_blender as addon, transforms
 from nowtime.application.actions.execution import ExecutionContext
 from nowtime.application.conversation import turns
 from nowtime.application.modes.native_tools import Gate
@@ -40,6 +42,20 @@ class ModelingTests(TestCase):
         f = scene()
         first = self.router.resolve_local(f, "建一个圆柱体")
         self.assertEqual(first.action, dict(type=modeling.CYLINDER, radius=1, height=2, segments=32))
+        for text in ("建一个标准圆柱体", "创建一个标准的圆柱体", "添加默认圆柱体",
+                     "麻烦帮我在 Blender 里新建一个常规的圆柱", "建一个圆柱体，使用默认参数", "按默认参数创建圆柱体"):
+            with self.subTest(text=text):
+                self.assertEqual(self.router.resolve_local(f, text).action, first.action)
+        for text in ("建一个标准圆柱体，再向右移动", "建一个圆柱体，使用默认参数并保存",
+                     "创建一个红色的圆柱体", "建一个圆锥体"):
+            with self.assertRaises(DesktopError):
+                self.router.resolve_local(f, text)
+        with self.assertRaisesRegex(DesktopError, "新增基础物体"):
+            self.router.resolve_local(scene(modeling=False), "建一个标准圆柱体")
+        with self.assertRaisesRegex(DesktopError, "视角"):
+            self.router.resolve_local(f, "将面前这个立方体转个向")
+        with self.assertRaisesRegex(DesktopError, "变换"):
+            self.router.resolve_local(f, "把选中的立方体绕Z轴旋转45度")
         for text in ("不要建一个圆柱体", "建一个圆柱体吗？", "如何建一个圆柱体？", "半径改成20毫米"):
             self.assertIsNone(self.router.resolve_local(f, text))
         model = self.router.resolve_local(f, "请创建圆柱体，直径40毫米，高度3厘米，顶点数16")
@@ -234,3 +250,235 @@ class ModelingTests(TestCase):
     def test_wrong_ack(self):
         """即使物体总数增加，回执错误也不算完成。"""
         self.scenario(wrong=True)
+
+
+class TransformTests(TestCase):
+    """使用真实授权、分流、插件操作符和核验代码，替换 Blender 数据、矩阵转换和系统输入。"""
+
+    rotate = "把选中的立方体绕 Z 轴旋转 45 度"
+
+    def setUp(self):
+        """构造唯一选中、无父子关系的基础物体与可推进的共享区定时器。"""
+        self.router = resolve("actions")
+        self.shared = {}
+        channel = Mock()
+        channel.locked.side_effect = lambda *_: nullcontext(channel)
+        channel.read.side_effect = lambda: deepcopy(self.shared)
+
+        def publish(data):
+            """模拟真实通道的值复制和整块覆盖。"""
+            self.shared.clear()
+            self.shared.update(deepcopy(data))
+
+        channel.write.side_effect = publish
+        self.window, self.area = window, area = Mock(), Mock()
+        window.scene.session_uid = 1
+        window.scene.library = None
+        window.scene.unit_settings = NS(system="METRIC", scale_length=0.01)
+        window.screen.areas = [area]
+        window.modal_operators = []
+        area.type, area.spaces.active.local_view = "VIEW_3D", None
+        points, faces = addon.geometry(dict(shape="cube", size=2))
+        mesh = NS(session_uid=3, vertices=[NS(co=p) for p in points], polygons=[NS(vertices=p) for p in faces],
+                  edges=range(12), shape_keys=None)
+        self.obj = NS(session_uid=2, type="MESH", mode="OBJECT", data=mesh, users_scene=(window.scene,),
+                      select_get=Mock(return_value=True), visible_get=Mock(return_value=True), hide_select=False,
+                      location=[0, 0, 0], rotation_euler=[0, 0, 0], scale=[1, 1, 1], rotation_mode="XYZ",
+                      modifiers=[], parent=None, children=[], constraints=[], library=None, override_library=None,
+                      animation_data=None, lock_location=[], lock_rotation=[], lock_scale=[],
+                      delta_location=[], delta_rotation_euler=[], delta_scale=[1, 1, 1])
+
+        class Objects(list):
+            """带活动物体的视图层。"""
+
+        window.scene.objects = window.view_layer.objects = Objects([self.obj])
+        window.view_layer.objects.active = self.obj
+        bpy = Mock()
+        bpy.types.Operator = bpy.types.Panel = object
+        bpy.app.version = (5, 2, 5)
+        bpy.context.temp_override.return_value = nullcontext()
+
+        def matrix(rows):
+            """测试夹具只把 Z 轴的旋转矩阵还原为弧度，避免依赖 mathutils。"""
+            z = math.atan2(rows[1][0], rows[0][0])
+            return NS(to_euler=lambda *_: [0, 0, z])
+
+        self.enterContext(patch.dict(sys.modules, bpy=bpy, mathutils=NS(Matrix=matrix)))
+        self.enterContext(patch.object(addon, "Channel", return_value=channel))
+        self.enterContext(patch.object(handler, "Channel", return_value=channel))
+        self.enterContext(patch.object(handler, "_verify"))
+        self.front = self.enterContext(patch.object(addon, "_active", return_value=9))
+        self.inputs = self.enterContext(patch.object(addon, "_api")).return_value
+
+        def routing(_, address):
+            """只模拟 Win32 返回的句柄，绝不采集当前用户桌面。"""
+            address._obj.active = 9
+            return True
+
+        self.inputs.side_effect = routing
+        self.enterContext(patch.object(addon, "_belongs", side_effect=lambda h: h == 5))
+        self.enterContext(patch.object(handler.input_focus, "require_background"))
+        self.enterContext(patch.object(handler.input_focus, "current", return_value=handler.input_focus.Routing(9, 0, 0)))
+        self.enterContext(patch.object(addon, "_classes", ()))
+        self.host = addon.Viewport(window, area, 5, False, transform=True)
+        self.enterContext(patch.object(addon, "_host", self.host))
+        addon.register()
+        self.context = NS(window=window, window_manager=NS(windows=[window]))
+        op = next(cls for cls in addon._classes if cls.bl_idname == "nowtime.transform_selection")
+        self.write = bpy.ops.nowtime.transform_selection
+        self.write.side_effect = lambda *_: op().execute(self.context)
+        self.host.tick()
+
+    def frame(self):
+        """每轮均从最新插件快照重建授权。"""
+        base = scene()
+        return replace(base, snapshot=replace(base.snapshot, capabilities=(handler._decode(self.shared),)))
+
+    def run_command(self, words, *, before=None, after=None, stop=False):
+        """推进控制器请求，模拟主线程响应时的用户切换或回执变化。"""
+        f = self.frame()
+        plan = self.router.resolve_local(f, words)
+        executor, request = self.router.bind(ActionRequest(plan, True), f.snapshot)
+        context = ExecutionContext(plan.action_id, Event(), None)
+
+        def pump(_):
+            """按顺序触发现场变化、主线程操作与回执采样。"""
+            if stop:
+                return True
+            if before:
+                before()
+            self.host.tick()
+            if after:
+                after()
+            return False
+
+        context.wait = pump
+        return executor.execute(request, context)
+
+    def test_transform_and_read(self):
+        """从原始中文口令到操作符写入、目标回读，不能重复、选中或保存物体。"""
+        result = self.run_command(self.rotate)
+        self.assertEqual(result.effect, "已满足")
+        self.assertAlmostEqual(self.obj.rotation_euler[2], math.pi / 4)
+        self.run_command("将选中物体沿 X 轴移动 -20 毫米")
+        self.assertEqual(self.obj.location, [-2, 0, 0])
+        self.run_command("将选中物体缩放到原来的 2 倍")
+        self.assertEqual(self.obj.scale, [2, 2, 2])
+        self.host.tick()
+        read = self.run_command("检查选中物体")
+        self.assertIn("45 度", read.message)
+        self.assertIn("-2、0、0", read.message)
+        self.assertIn("2、2、2", read.message)
+        self.assertEqual(self.write.call_count, 3)
+        self.assertIs(self.window.view_layer.objects.active, self.obj)
+
+    def test_rotations_fix_world_axis_and_origin(self):
+        """已有朝向下按世界轴转动，姿态等价按矩阵判断。"""
+        before = self.shared["pose"]
+        before["angles"][2] = math.pi / 2
+        for axis, expected in (("X", [0, -math.pi / 2, math.pi / 2]), ("Y", [math.pi / 2, 0, math.pi / 2]),
+                               ("Z", [0, 0, -math.pi])):
+            change = dict(kind="rotate", axis=axis, cube=True, value=90)
+            self.assertTrue(addon.transformed(before, dict(before, angles=expected), change))
+            self.assertFalse(addon.transformed(before, dict(before, angles=expected, uid=12), change))
+            self.assertFalse(addon.transformed(before, dict(before, angles=expected, location=[1, 0, 0]), change))
+
+    def test_permissions(self):
+        """只读选中物体与新增物体的授权均不能编辑现有物体。"""
+        read = addon.Viewport(self.window, self.area, 5, False, selection=True)
+        read.tick()
+        self.assertIn("欧拉角", self.run_command("查看选中物体的旋转角度").message)
+        for f in (scene(), self.frame()):
+            with self.assertRaisesRegex(DesktopError, "变换权限"):
+                self.router.resolve_local(f, self.rotate)
+        with self.assertRaisesRegex(DesktopError, "新增基础物体"):
+            self.router.resolve_local(self.frame(), "建一个标准圆柱体")
+        with self.assertRaises(ValueError):
+            addon.Viewport(self.window, self.area, 5, False, modeling=True, transform=True)
+        self.write.assert_not_called()
+
+    def test_parameters(self):
+        """含糊、越界、复合和模型指定的变换不会进入执行。"""
+        f = self.frame()
+        for words in ("旋转选中物体", "把选中物体绕Z轴旋转720度", "将选中物体缩放到0倍",
+                      self.rotate + "然后保存", "把选中物体沿X轴移动0", "旋转视角"):
+            with self.assertRaises(DesktopError):
+                self.router.resolve_local(f, words)
+        for words in ("不要" + self.rotate, "怎么" + self.rotate + "？"):
+            self.assertIsNone(self.router.resolve_local(f, words))
+        plan = self.router.resolve_local(f, self.rotate)
+        self.assertNotIn(transforms.ROTATE, handler.Blender.reusable)
+        with self.assertRaises(DesktopError):
+            turns.proposal(f.snapshot, dict(plan.action), autonomous=True)
+        for extra in (dict(script=""), dict(angle=1), dict(value=True), dict(value=float("nan")), dict(axis="XZ")):
+            with self.assertRaises(ValueError):
+                addon.validate_transform({**transforms.spec(plan.action), **extra})
+        for extra in (dict(ready=1), dict(transform=False), dict(modeling=True), dict(writable=True),
+                      dict(pose=dict(self.shared["pose"], angles=[0, float("inf"), 0]))):
+            with self.assertRaises(DesktopError):
+                handler._decode({**self.shared, **extra})
+
+    def test_active_object_changed(self):
+        """即使仅选中一个物体，授权依然不可跟随另一个同形物体。"""
+        with self.assertRaises(DesktopError):
+            self.run_command(self.rotate, before=lambda: setattr(self.obj, "session_uid", 42))
+        self.assertIsNone(self.shared["pose"])
+        self.assertFalse(handler._decode(self.shared).writes)
+        self.write.assert_not_called()
+
+    def test_changed_baseline(self):
+        """未发出到 Blender 操作符前，用户已自行移动了立方体。"""
+        with self.assertRaises(DesktopError):
+            self.run_command(self.rotate, before=lambda: self.obj.location.__setitem__(0, 5))
+        self.write.assert_not_called()
+        self.assertEqual(self.obj.location[0], 5)
+
+    def test_precommit_focus(self):
+        """按下最终确认前用户重新激活了窗口。"""
+        self.front.side_effect = [9, 5]
+        with self.assertRaises(DesktopError):
+            self.run_command(self.rotate)
+        self.assertEqual(self.write.call_count, 1)
+        self.assertEqual(self.obj.rotation_euler[2], 0)
+
+    def test_precommit_capture(self):
+        """前台仍为其它窗口，用户鼠标捕获已归目标窗口时同样让出。"""
+        def captured(_, address):
+            """合成最后提交点的鼠标捕获。"""
+            address._obj.active, address._obj.capture = 9, 5
+            return True
+
+        self.inputs.side_effect = captured
+        with self.assertRaises(DesktopError):
+            self.run_command(self.rotate)
+        self.write.assert_called_once()
+        self.assertEqual(self.obj.rotation_euler[2], 0)
+
+    def test_cancellation(self):
+        """撤销未受理的请求。"""
+        with self.assertRaises(DesktopError):
+            self.run_command(self.rotate, stop=True)
+        self.host.tick()
+        self.write.assert_not_called()
+
+    def test_wrong_result(self):
+        """布尔成功回执无法覆盖实际变换不匹配。"""
+        with self.assertRaisesRegex(DesktopError, "未核实"):
+            self.run_command(self.rotate, after=lambda: self.shared["pose"]["angles"].__setitem__(2, 0))
+        self.write.assert_called_once()
+
+    def test_select_single_cube(self):
+        """非立方体、多个物体、锁定、编辑或动画驱动都不能按原要求操作。"""
+        self.obj.data.vertices[0].co = (1, 2, 3)
+        self.host.tick()
+        with self.assertRaisesRegex(DesktopError, "立方体"):
+            self.run_command(self.rotate)
+        for attr, value in (("mode", "EDIT"), ("lock_rotation", [True]), ("animation_data", True),
+                            ("children", [True]), ("parent", True), ("constraints", [True])):
+            with patch.object(self.obj, attr, value):
+                self.host.tick()
+                self.assertFalse(handler._decode(self.shared).writes)
+        self.window.view_layer.objects.append(NS(select_get=lambda **_: True))
+        self.host.tick()
+        self.assertIsNone(self.shared["pose"])
+        self.write.assert_not_called()

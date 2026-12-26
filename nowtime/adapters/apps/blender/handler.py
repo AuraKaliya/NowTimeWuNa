@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import re
+from math import degrees
 from contextlib import closing
 from time import perf_counter
 
 import pywintypes
 
-from nowtime.adapters.apps.blender.nowtime_blender import Channel
+from nowtime.adapters.apps.blender.nowtime_blender import Channel, transform_target, transformed, validate_pose
 from nowtime.adapters.apps.blender.knowledge import PACK
-from nowtime.adapters.apps.blender import modeling
+from nowtime.adapters.apps.blender import modeling, transforms
 from nowtime.adapters.windows import foreground, input_focus, window_tree
 from nowtime.core.observation import Capability, DesktopError
 
@@ -37,6 +38,19 @@ def _render_summary(info):
     count = (info["end"] - info["start"]) // info["step"] + 1
     return (f"{camera}分辨率设置为 {info['x']} × {info['y']}，缩放 {info['percent']}%。"
             f"动画范围为 {info['start']} 至 {info['end']}，步长 {info['step']}，共 {count} 帧。")
+
+
+def _selection_summary(pose):
+    """仅在请求读取时报告已授权的固定数值，不泄露原物体名称。"""
+    if not pose:
+        raise DesktopError("原物体已不再单独选中或正在编辑，未读取新选区。")
+
+    def triple(values):
+        """按 X、Y、Z 顺序显示三轴数值。"""
+        return "、".join(f"{v:.7g}" for v in values)
+
+    return (f"选中物体的位置为 {triple(pose['location'])}（场景内部单位），"
+            f"XYZ 欧拉角为 {triple(map(degrees, pose['angles']))} 度，比例为 {triple(pose['scale'])}。")
 
 
 def _decode(data):
@@ -68,12 +82,41 @@ def _decode(data):
         raise DesktopError(_CHANGED)
     scale = None
     paused = False
-    if data.get("modeling") is True:
+    selection, transform = data.get("selection", False), data.get("transform", False)
+    if (type(selection) is not bool or type(transform) is not bool or type(data.get("modeling", False)) is not bool
+            or (selection and data.get("modeling")) or (not selection and (transform or data.get("pose") is not None))):
+        raise DesktopError(_CHANGED)
+    if selection or data.get("modeling"):
         scale = data.get("scale")
         if (version[0] != 5 or data["writable"] or data.get("render") is not None
                 or type(data.get("ready")) is not bool or (scale is not None and
                 (type(scale) not in (float, int) or not 1e-9 <= scale <= 1e9))):
             raise DesktopError(_CHANGED)
+    if selection:
+        pose = data.get("pose")
+        if data.get("result") is not None or (data["ready"] and (not transform or not pose)):
+            raise DesktopError(_CHANGED)
+        if pose is not None:
+            try:
+                validate_pose(pose)
+            except ValueError as exc:
+                raise DesktopError(_CHANGED) from exc
+            if data["mode"] != "OBJECT":
+                raise DesktopError(_CHANGED)
+        commands += (transforms.SELECTION,)
+        if data["ready"]:
+            writes = tuple(transforms.NAMES)
+            commands += writes
+            state += "。已允许变换授权时唯一选中的网格物体"
+        elif not pose:
+            paused = transform
+            state += "。原物体未单独选中或正在编辑"
+        elif transform:
+            paused = True
+            state += "。原物体正忙、已锁定或不支持独立变换"
+        else:
+            state += "。仅可读取选中物体的变换"
+    if data.get("modeling"):
         if data["ready"] and data["mode"] in ("OBJECT", "NONE"):
             writes = tuple(modeling.NAMES)
             commands += writes
@@ -103,13 +146,14 @@ def _verify(snap):
 
 
 class Blender:
-    """读取模式和物体数，可选设置当前视口的统计开关。"""
+    """按用户在软件内授予的范围读取视口、操作统计、创建网格或变换指定物体。"""
 
     name = "Blender"
     knowledge = PACK
-    local_commands = tuple(modeling.NAMES)
-    reusable = local_commands + (READ, CHECK)
+    local_commands = tuple(modeling.NAMES) + tuple(transforms.NAMES)
+    reusable = tuple(modeling.NAMES) + (READ, CHECK)
     commands = {**{key: "创建" + name for key, name in modeling.NAMES.items()},
+                **transforms.NAMES, transforms.SELECTION: "检查选中物体",
                 VERIFY: "检查刚才创建的物体", READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
                 ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
 
@@ -118,14 +162,18 @@ class Blender:
         cap = next((c for c in snap.capabilities if c.provider == self.name), None)
         if not cap and "blender" not in snap.title.casefold():
             return None
-        return modeling.parse(text, cap)
+        return modeling.parse(text, cap) or transforms.parse(text, cap)
 
     def describe_local(self, action):
         """在预告中明确物体、尺寸和位置。"""
+        if action["type"] in transforms.NAMES:
+            return transforms.label(transforms.spec(action))
         return "在 3D 游标处创建" + modeling.label(action)
 
     def apply_local(self, snapshot, capability, action, context):
         """执行已由用户直接指定的有界几何操作。"""
+        if action["type"] in transforms.NAMES:
+            return self._dispatch(snapshot, capability, action["type"], context, change=transforms.spec(action))
         return self._dispatch(snapshot, capability, action["type"], context, modeling.spec(action))
 
     def command(self, text):
@@ -151,7 +199,7 @@ class Blender:
             raise DesktopError("请直接说出建模要求。")
         return self._dispatch(snapshot, capability, command, context)
 
-    def _dispatch(self, snapshot, capability, command, context, mesh=None):
+    def _dispatch(self, snapshot, capability, command, context, mesh=None, *, change=None):
         """写入时限定同一版本和物理视口，不激活应用，不接管系统键鼠。"""
         try:
             _verify(snapshot)
@@ -170,6 +218,14 @@ class Blender:
                         raise DesktopError("上次新增的物体可能已改变、被删除或正在编辑。已保留现场，没有重新创建。")
                     if command == CHECK:
                         return context.accepted(_render_summary(data["render"]), verified=True)
+                    if command == transforms.SELECTION:
+                        return context.accepted(_selection_summary(data.get("pose")), verified=True)
+                    pose = data.get("pose")
+                    if change:
+                        try:
+                            transform_target(pose, change)
+                        except ValueError as exc:
+                            raise DesktopError(str(exc)) from exc
                     input_focus.require_background(snapshot.hwnd)
                     before = input_focus.current()
                     until = perf_counter() + 0.8
@@ -177,17 +233,20 @@ class Blender:
                                            revision=capability.revision, until=until)
                     if mesh is not None:
                         data["request"]["mesh"] = mesh
+                    elif change is not None:
+                        data["request"]["change"] = change
                     else:
                         data["request"]["stats"] = command == ON
                     context.before_write()
                     channel.write(data)
-                result = self._wait(channel, capability, context, until, command == ON, mesh=mesh)
+                result = self._wait(channel, capability, context, until, command == ON, mesh=mesh,
+                                    pose=pose, change=change)
                 input_focus.verify(before, input_focus.current(), snapshot.hwnd)
                 return result
         except (OSError, pywintypes.error, ValueError) as exc:
             raise DesktopError("Blender 协作连接不可用，请检查视口。") from exc
 
-    def _wait(self, channel, capability, context, until, wanted, *, mesh=None):
+    def _wait(self, channel, capability, context, until, wanted, *, mesh=None, pose=None, change=None):
         """只读等待原请求的回执。取消尚未受理的请求，不重发或恢复旧命令。"""
         while perf_counter() < until + 0.2:
             canceled = context.wait(0.02)
@@ -196,8 +255,15 @@ class Blender:
                     data = opened.read()
                     if data.get("identity") != capability.identity:
                         break
-                    if data.get("ack") == [context.action_id, True]:
+                    ack = data.get("ack")
+                    if ack == [context.action_id, True] and ack[1] is True:
                         current = _decode(data)
+                        if change:
+                            if (current.revision <= capability.revision or current.writes != capability.writes
+                                    or current.unit_scale != capability.unit_scale
+                                    or not transformed(pose, data.get("pose"), change)):
+                                break
+                            return context.accepted(f"已{transforms.label(change)}并核对变换。未保存工程。", verified=True)
                         if mesh is not None:
                             result = data.get("result")
                             if (not isinstance(result, dict) or result.get("id") != context.action_id
@@ -213,7 +279,7 @@ class Blender:
                         if data["stats"] is wanted and current.revision > capability.revision:
                             return context.accepted(current.state, verified=True)
                         break
-                    if data.get("ack") == [context.action_id, False]:
+                    if ack == [context.action_id, False] and ack[1] is False:
                         raise DesktopError(_CHANGED)
                     if canceled or perf_counter() >= until:
                         request = data.get("request")
@@ -223,6 +289,8 @@ class Blender:
                         break
             except TimeoutError:
                 continue
+        if change:
+            raise DesktopError("物体变换结果未核实，请先检查选中物体，勿重复变换。")
         if mesh is not None:
             raise DesktopError("新增物体的结果未核实，请先检查场景，勿重复创建。")
         raise DesktopError("视口统计的实际状态未确认，请重新检查。")

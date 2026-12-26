@@ -3,7 +3,7 @@
 bl_info = {
     "name": "NowTime · 视口协作",
     "author": "NowTime",
-    "version": (0, 3, 0),
+    "version": (0, 4, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > NowTime",
     "category": "3D View",
@@ -16,6 +16,7 @@ import mmap
 import os
 import secrets
 from contextlib import contextmanager
+from ctypes import wintypes as w
 from time import perf_counter
 
 _SIZE = 4096
@@ -42,8 +43,27 @@ def _belongs(hwnd):
     return pid.value == os.getpid()
 
 
+class _Routing(c.Structure):
+    """独立安装的插件不能依赖客户端进程。只读取 GUI 线程中的窗口归属。"""
+
+    _fields_ = [("size", w.DWORD), ("flags", w.DWORD), ("active", w.HWND), ("focus", w.HWND),
+                ("capture", w.HWND), ("menu", w.HWND), ("move", w.HWND), ("caret", w.HWND), ("rect", w.RECT)]
+
+
+def _background(hwnd):
+    """主线程落笔前复核前台、焦点、捕获、菜单、移动窗口和插入符。状态不明时让出。"""
+    route = _Routing()
+    route.size = c.sizeof(route)
+    inspect = _api(c.windll.user32, "GetGUIThreadInfo", w.BOOL, w.DWORD, c.POINTER(_Routing))
+    front = _active()
+    if not front or not _belongs(hwnd) or not inspect(0, c.byref(route)) or route.active != front:
+        return False
+    owners = (front, route.focus, route.capture, route.menu, route.move, route.caret)
+    return not any(owner and _belongs(owner) for owner in owners) and _active() == front
+
+
 class Channel:
-    """仅本地会话、固定容量、固定协议，互斥区内只交换数据或设置一项布尔值。"""
+    """以固定容量的互斥区交换一份视口快照和单次操作请求，仅限本地会话。"""
 
     def __init__(self, pid, hwnd, *, create=False):
         """客户端只打开已存在的共享区，禁止为未授权窗口创建服务。"""
@@ -201,14 +221,151 @@ def add_mesh(data, window, spec, position):
         raise
 
 
+def validate_transform(change):
+    """插件与客户端分别检查封闭字段，角度使用度，平移使用场景内部单位。"""
+    if (not isinstance(change, dict) or set(change) != {"kind", "axis", "value", "cube"}
+            or type(change["cube"]) is not bool or type(change["value"]) not in (int, float)):
+        raise ValueError("变换参数无效")
+    kind, axis, value = change["kind"], change["axis"], change["value"]
+    if kind == "scale":
+        if axis != "XYZ" or not 0.001 <= value <= 1000 or value == 1:
+            raise ValueError("请指定 0.001 至 1000 之间且不为 1 的等比倍数。")
+    elif kind in ("rotate", "translate") and axis in ("X", "Y", "Z"):
+        if kind == "rotate" and not 0.001 <= abs(value) < 360:
+            raise ValueError("请指定至少 0.001 度且小于一周的旋转角度。")
+        if kind == "translate" and not 0.000001 <= abs(value) <= 100000:
+            raise ValueError("平移距离超出范围。")
+    else:
+        raise ValueError("不支持此变换。")
+
+
+def _cube(obj):
+    """不用物体名称猜测形状。仅识别局部轴对齐、六面闭合且缩放后边长一致的网格。"""
+    mesh = obj.data
+    if (len(mesh.vertices) != 8 or len(mesh.polygons) != 6 or len(mesh.edges) != 12
+            or obj.modifiers or mesh.shape_keys):
+        return False
+    corners = [tuple(v.co) for v in mesh.vertices]
+    bounds = [sorted(set(values)) for values in zip(*corners)]
+    if len(set(corners)) != 8 or any(len(pair) != 2 for pair in bounds):
+        return False
+    lengths = [(hi - lo) * abs(k) for (lo, hi), k in zip(bounds, obj.scale)]
+    planes = {frozenset(i for i, p in enumerate(corners) if p[j] == edge)
+              for j, pair in enumerate(bounds) for edge in pair}
+    return (math.isclose(min(lengths), max(lengths), rel_tol=1e-5)
+            and {frozenset(face.vertices) for face in mesh.polygons} == planes)
+
+
+def selected_mesh(window, area):
+    """仅捕获当前视图层唯一选中的活动网格。未授予该模式时不枚举选区。"""
+    layer = window.view_layer
+    obj = layer.objects.active
+    if (not obj or obj.type != "MESH" or obj.mode != "OBJECT" or area.spaces.active.local_view
+            or not obj.visible_get(view_layer=layer, viewport=area.spaces.active)
+            or not obj.select_get(view_layer=layer) or len(layer.objects) > 4096
+            or any(other != obj and other.select_get(view_layer=layer) for other in layer.objects)):
+        return None
+    return obj
+
+
+def _can_transform(obj, window):
+    """只修改本地独立、无驱动和无锁定的基础变换，避免影响子级或覆盖动画。"""
+    return not (window.modal_operators or window.scene.library or obj.library or obj.override_library
+                or obj.parent or obj.children or obj.constraints or obj.animation_data
+                or obj.users_scene != (window.scene,) or obj.hide_select or obj.rotation_mode != "XYZ"
+                or any(obj.lock_location) or any(obj.lock_rotation) or any(obj.lock_scale)
+                or any(obj.delta_location) or any(obj.delta_rotation_euler) or tuple(obj.delta_scale) != (1, 1, 1)
+                or any(not 1e-6 <= k <= 1e6 for k in obj.scale))
+
+
+def _pose(obj):
+    """将位置、XYZ 欧拉角及比例一起存入修订，禁止把原名、路径或指令从工程导出。"""
+    return dict(uid=obj.session_uid, location=list(obj.location), angles=list(obj.rotation_euler),
+                scale=list(obj.scale), cube=_cube(obj))
+
+
+def validate_pose(pose):
+    """校验共享区数值和长度，拒绝扩展字段、非数和无限值。"""
+    if (not isinstance(pose, dict) or set(pose) != {"uid", "location", "angles", "scale", "cube"}
+            or type(pose["uid"]) is not int or pose["uid"] <= 0 or type(pose["cube"]) is not bool):
+        raise ValueError("物体状态不可用")
+    for name in ("location", "angles", "scale"):
+        v = pose[name]
+        if (not isinstance(v, list) or len(v) != 3
+                or any(type(k) not in (float, int) or not -1e6 <= k <= 1e6 for k in v)):
+            raise ValueError("物体变换超出范围")
+
+
+def _basis(angles):
+    """按 Blender 的 XYZ 顺序计算旋转矩阵，不直接比较可能有多个表示的欧拉角。"""
+    cx, cy, cz = map(math.cos, angles)
+    sx, sy, sz = map(math.sin, angles)
+    return [[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+            [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+            [-sy, cy * sx, cy * cx]]
+
+
+def _vectors(pose):
+    """以场景坐标、比例和基矩阵的各行统一表达实际状态。"""
+    return [pose["location"].copy(), pose["scale"].copy(), *_basis(pose["angles"])]
+
+
+def _equivalent(left, right):
+    """允许 Blender 单精度数据存储误差。"""
+    return all(math.isclose(a, b, rel_tol=1e-6, abs_tol=8e-7) for u, v in zip(left, right, strict=True)
+               for a, b in zip(u, v, strict=True))
+
+
+def transform_target(before, change):
+    """计算完整预期变换。世界轴旋转在原点固定的前提下左乘物体朝向。"""
+    validate_pose(before)
+    validate_transform(change)
+    if change["cube"] and not before["cube"]:
+        raise ValueError("无法核实选中的物体为立方体。请核对选区，或明确指定“选中物体”。")
+    target = _vectors(before)
+    value = change["value"]
+    if change["kind"] == "scale":
+        target[1] = [v * value for v in target[1]]
+    elif change["kind"] == "translate":
+        target[0]["XYZ".index(change["axis"])] += value
+    else:
+        axis = "XYZ".index(change["axis"])
+        a, b = (axis + 1) % 3 + 2, (axis + 2) % 3 + 2
+        angle = math.radians(value)
+        c1, s1 = math.cos(angle), math.sin(angle)
+        rows = list(zip(target[a], target[b]))
+        target[a] = [c1 * x - s1 * y for x, y in rows]
+        target[b] = [s1 * x + c1 * y for x, y in rows]
+    if (any(abs(k) > 1e6 for k in target[0]) or any(not 1e-6 <= k <= 1e6 for k in target[1])
+            or _equivalent(target, _vectors(before))):
+        raise ValueError("变换超出范围或不足以可靠核实。")
+    return target
+
+
+def transformed(before, after, change):
+    """同一物体的所有变换分量必须吻合，包括本次不应改变的轴。"""
+    validate_pose(after)
+    return before["uid"] == after["uid"] and _equivalent(transform_target(before, change), _vectors(after))
+
+
 class Viewport:
     """在 Blender 主线程内保存场景、区域和用户授予的能力。"""
 
-    def __init__(self, window, area, hwnd, writable, *, render_check=False, modeling=False):
+    def __init__(self, window, area, hwnd, writable, *, render_check=False, modeling=False,
+                 selection=False, transform=False):
         """只授权这一个区域，切换工程或工作区后失效。"""
         self.window, self.area, self.hwnd = window, area, hwnd
         import bpy
         self.version = list(bpy.app.version[:2])
+        if sum((writable, render_check, modeling, selection, transform)) > 1:
+            raise ValueError("每次只允许一种共享范围")
+        self.selected = self.pose = None
+        self.transform = transform
+        if selection or transform:
+            obj = selected_mesh(window, area)
+            if not obj or self.version[0] != 5 or obj.rotation_mode != "XYZ":
+                raise ValueError("请选择单个 XYZ 欧拉旋转的网格物体")
+            self.selected = (obj.session_uid, obj.data.session_uid)
         self.writable = writable
         self.render_check = render_check and not writable and not modeling
         self.modeling = modeling and not writable and self.version[0] == 5
@@ -242,7 +399,7 @@ class Viewport:
             return False
 
     def sample(self):
-        """仅建模授权核对本次新增网格，不向客户端发送名称、路径、位置或原网格。"""
+        """仅在选中物体授权下提供数值变换，切换选区不能取得新物体的读写权限。"""
         w, a = self.window, self.area
         if (w.scene.session_uid != self.scene or w.screen.as_pointer() != self.screen
                 or a.type != "VIEW_3D" or a.spaces.active.as_pointer() != self.space
@@ -258,12 +415,19 @@ class Viewport:
                           percent=settings.resolution_percentage, start=scene.frame_start,
                           end=scene.frame_end, step=scene.frame_step)
         model = None
-        if self.modeling:
+        if self.modeling or self.selected:
             layer = w.view_layer
             if layer.as_pointer() != self.view_layer:
                 raise ValueError("视图层已改变")
             units = w.scene.unit_settings
             scale = units.scale_length if units.system == "METRIC" else None
+        if self.selected:
+            obj = selected_mesh(w, a)
+            same = (obj is not None and obj.rotation_mode == "XYZ"
+                    and self.selected == (obj.session_uid, obj.data.session_uid))
+            self.pose = _pose(obj) if same else None
+            model = (bool(same and self.transform and _can_transform(obj, w)), scale, self.pose)
+        if self.modeling:
             position = tuple(w.scene.cursor.location)
             idle = (not w.modal_operators and not a.spaces.active.local_view and
                     (not active or active.mode == "OBJECT") and not w.scene.library)
@@ -279,7 +443,7 @@ class Viewport:
         return overlay
 
     def tick(self):
-        """先对照用户当前状态，只有仍匹配且尚未过期的请求可以修改统计开关。"""
+        """采样与写入在宿主主线程串行完成。回执必须包含写入后的实际观察。"""
         with self.channel.locked() as channel:
             request = channel.read().get("request")
             overlay = self.sample()
@@ -291,6 +455,7 @@ class Viewport:
                                count=count, stats=stats, overlays=overlays, writable=self.writable,
                                render=render, ack=self.ack, version=self.version, modeling=self.modeling,
                                ready=bool(model and model[0]), scale=model[1] if model else None,
+                               selection=bool(self.selected), transform=self.transform, pose=self.pose,
                                result=self.result))
 
     def apply(self, request, overlay):
@@ -308,6 +473,28 @@ class Viewport:
             return
         foreground = _active()
         if not foreground or _belongs(foreground) or not _belongs(self.hwnd):
+            return
+        if self.transform:
+            if set(request) != {"id", "identity", "revision", "until", "change"} or not self.last[-1][0]:
+                return
+            import bpy
+            change, before = request["change"], self.pose
+            try:
+                transform_target(before, change)
+                self.pending = (change, before, deadline)
+                with bpy.context.temp_override(window=self.window, area=self.area):
+                    status = bpy.ops.nowtime.transform_selection("EXEC_DEFAULT", True)
+                if "FINISHED" in status:
+                    self.sample()
+                    if self.last[-1][0] and transformed(before, self.pose, change):
+                        self.ack = [key, True]
+                    else:
+                        self.ack = None  # 已进入写入，效果不明，绝不能当作未执行重试。
+                    self.area.tag_redraw()
+            except (ValueError, RuntimeError, TypeError, ReferenceError):
+                self.ack = None
+            finally:
+                self.pending = None
             return
         if self.modeling:
             if set(request) != {"id", "identity", "revision", "until", "mesh"} or not self.last[-1][0]:
@@ -390,11 +577,42 @@ def register():
             host.pending = None
             revision = host.revision
             host.sample()
-            active = _active()
-            if (not active or _belongs(active) or not _belongs(host.hwnd) or host.revision != revision
-                    or not host.last[-1][0] or perf_counter() >= deadline or len(context.window_manager.windows) != 1):
+            if (host.revision != revision or not host.last[-1][0] or len(context.window_manager.windows) != 1
+                    or not _background(host.hwnd) or perf_counter() >= deadline):
                 return {"CANCELLED"}
             host.created = add_mesh(bpy.data, host.window, spec, position)
+            return {"FINISHED"}
+
+    class NOWTIME_OT_transform_selection(bpy.types.Operator):
+        bl_idname = "nowtime.transform_selection"
+        bl_label = "乌娜变换选中物体"
+        bl_options = {"UNDO", "INTERNAL"}
+
+        def execute(self, context):
+            """最后一次核对目标，单项写入纳入宿主撤销栈。"""
+            host = _host
+            if not host or not host.transform or not host.pending or host.window != context.window:
+                return {"CANCELLED"}
+            change, before, deadline = host.pending
+            host.pending = None
+            target = transform_target(before, change)
+            obj = host.window.view_layer.objects.active
+            if change["kind"] == "rotate":
+                from mathutils import Matrix
+                angles = Matrix(target[2:]).to_euler("XYZ", obj.rotation_euler)
+            revision = host.revision
+            host.sample()
+            if (host.revision != revision or not host.last[-1][0] or host.pose != before
+                    or len(context.window_manager.windows) != 1 or obj != host.window.view_layer.objects.active
+                    or not _background(host.hwnd) or perf_counter() >= deadline):
+                return {"CANCELLED"}
+            if change["kind"] == "rotate":
+                obj.rotation_euler = angles
+            elif change["kind"] == "translate":
+                obj.location = target[0]
+            else:
+                obj.scale = target[1]
+            host.window.view_layer.update()
             return {"FINISHED"}
 
     class NOWTIME_OT_view(bpy.types.Operator):
@@ -402,6 +620,8 @@ def register():
         bl_label = "视口协作"
         mode: bpy.props.EnumProperty(items=[("READ", "只读", ""), ("CHECK", "只读检查渲染设置", ""),
                                            ("STATS", "视口统计", ""), ("MESH", "新增基础物体", ""),
+                                           ("SELECTION", "只读选中物体的变换", ""),
+                                           ("TRANSFORM", "允许变换选中物体", ""),
                                            ("OFF", "关闭", "")])
 
         def execute(self, context):
@@ -419,13 +639,15 @@ def register():
                 return {"CANCELLED"}
             try:
                 _host = Viewport(context.window, context.area, hwnd, self.mode == "STATS",
-                                 render_check=self.mode == "CHECK", modeling=self.mode == "MESH")
+                                 render_check=self.mode == "CHECK", modeling=self.mode == "MESH",
+                                 selection=self.mode == "SELECTION", transform=self.mode == "TRANSFORM")
                 _host.tick()
                 if not bpy.app.timers.is_registered(_refresh):
                     bpy.app.timers.register(_refresh)
             except (OSError, ValueError, ReferenceError, RuntimeError):
                 _stop()
-                self.report({"ERROR"}, "无法建立本机视口协作")
+                self.report({"ERROR"}, "请只选中一个 XYZ 欧拉旋转的网格物体并退出局部视图"
+                            if self.mode in ("SELECTION", "TRANSFORM") else "无法建立本机视口协作")
                 return {"CANCELLED"}
             return {"FINISHED"}
 
@@ -445,6 +667,10 @@ def register():
                     ui.label(text="含相机是否已指定、尺寸与帧范围")
                 if _host.modeling:
                     ui.label(text="允许在 3D 游标处新增基础物体")
+                elif _host.selected:
+                    ui.label(text="允许变换授权时的选中物体" if _host.transform else "只读授权物体的位置、角度与比例")
+                    if not _host.pose:
+                        ui.label(text="原物体未选中或处于编辑状态")
                 else:
                     ui.label(text="允许后台切换统计" if _host.writable else "只读")
                 ui.operator("nowtime.viewport", text="停止共享").mode = "OFF"
@@ -457,10 +683,16 @@ def register():
                 ui.label(text="同一登录会话的本地程序可请求新增")
                 ui.operator("nowtime.viewport", text="共享并允许新增基础物体").mode = "MESH"
                 ui.separator()
+                ui.label(text="只选中一个网格，附加位置、角度与比例")
+                ui.operator("nowtime.viewport", text="只读共享选中物体的变换").mode = "SELECTION"
+                ui.label(text="授权变换会允许同一登录会话的本地程序")
+                ui.label(text="请求平移、旋转和缩放该物体")
+                ui.operator("nowtime.viewport", text="共享并允许变换选中物体").mode = "TRANSFORM"
+                ui.separator()
                 ui.label(text="附加相机是否已指定、尺寸与帧范围")
                 ui.operator("nowtime.viewport", text="只读共享视口与渲染设置").mode = "CHECK"
 
-    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_view, NOWTIME_PT_view)
+    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_transform_selection, NOWTIME_OT_view, NOWTIME_PT_view)
     for cls in _classes:
         bpy.utils.register_class(cls)
     bpy.app.handlers.load_pre.append(bpy.app.handlers.persistent(_stop))
