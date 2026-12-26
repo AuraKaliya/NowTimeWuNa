@@ -100,6 +100,28 @@ class PlannerTests(TestCase):
         self.assertNotIn("分类", str(rows))
         self.assertEqual(self.p.verdict, "unknown")
 
+    def test_relocation_distinguishes_unissued_from_takeover(self):
+        """重定位前的提议无写入，须让复核模型看到后一次提交前后的不同现场。"""
+        from nowtime.application.ports.actions import ActionResult
+        self.p.decisions = [{"意图": "act", "动作": ["point"], "已绑定": True},
+                            {"意图": "act", "动作": ["click"], "已绑定": True}]
+        self.p.initial = {"控件": []}
+        self.p.bound_scene = {"控件": [{"id": 1, "checked": False}]}
+        self.ask.return_value = ['{"verdict":"unknown"}']
+        receipts = [ActionResult("a", "未发出", "未核实", recovery="内部原因"),
+                    ActionResult("b", "已受理", "已满足")]
+        self.p.review(Mock(), self.f, self.words, receipts, "已核实目标状态", self.stop)
+        msg = json.loads(self.ask.call_args.args[1][1]["content"])
+        self.assertEqual(msg["重新定位"]["请求重采的未发出序号"], [1])
+        self.assertEqual(msg["重新定位"]["实际提交序号"], [2])
+        self.assertEqual(msg["重新定位"]["最后绑定时观察"], self.p.bound_scene)
+        self.assertNotIn("内部原因", str(msg))
+        self.assertEqual(self.p.verdict, "unknown")
+        receipts[0] = ActionResult("a", "可能已发出", "未核实", recovery="不明")
+        self.p.review(Mock(), self.f, self.words, receipts, "待确认", self.stop)
+        self.assertNotIn("重新定位", json.loads(self.ask.call_args.args[1][1]["content"]))
+        self.post.assert_not_called()
+
     def test_review_cannot_act(self):
         self.plan({"mode": "act", "steps": self.steps})
         self.ask.side_effect = [['{"verdict":"satisfied","steps":[{"type":"click"}]}']]
