@@ -87,6 +87,46 @@ def _batch(typing=False):
 
 
 class DailyReviewTests(unittest.TestCase):
+    def test_preflight_and_page_accounting(self):
+        """新版本分离两次前置核对、补发和页面观察，旧记录仍按原口径复核。"""
+        data = _batch()
+        data["调用协议"] = review.CALL_PROTOCOL
+        for row, task in zip(data["任务"], review.library().values()):
+            preflight = [] if task else [
+                {"用途": purpose, "回复长度": 25, "耗时毫秒": 20} for purpose in ("规划", "核验")]
+            row.update(前置调用=preflight, 只读翻页=0, 请求=row["请求"] + len(preflight))
+        first = data["任务"][0]
+        first["前置调用"].insert(0, dict(用途="规划", 回复长度=0, 耗时毫秒=8, 异常="TransientProviderError"))
+        first["只读翻页"] = 1
+        first["调用记录"].insert(0, dict(用途="规划", 回复长度=20, 耗时毫秒=30))
+        first["请求"] += 2
+        result = review.review(data)
+        self.assertTrue(result["合格"], result)
+        self.assertEqual(result["统计"]["前置请求"], 5)
+        self.assertEqual(result["统计"]["只读翻页"], 1)
+        self.assertEqual(result["统计"]["补发"], 1)
+        previous = review.review(_batch())["统计"]
+        self.assertEqual(result["统计"]["请求"], previous["请求"] + 6)
+        self.assertEqual(result["统计"]["提交"], previous["提交"])
+        self.assertEqual(result["统计"]["核验"], previous["核验"])
+        self.assertFalse(review.compare(data, _batch(True))["合格"])
+        for change in (
+                lambda report: report.pop("调用协议"),
+                lambda report: report.update(调用协议=1),
+                lambda report: report["任务"][0].update(只读翻页=0),
+                lambda report: report["任务"][0].update(只读翻页=True),
+                lambda report: report["任务"][0].update(只读翻页=13),
+                lambda report: report["任务"][0]["前置调用"][2].update(用途="规划"),
+                lambda report: report["任务"][0]["前置调用"][1].update(原文="禁止记录"),
+                lambda report: report["任务"][0]["前置调用"][0].update(回复长度=1),
+                lambda report: report["任务"][0]["前置调用"][1].update(耗时毫秒=10000),
+                lambda report: report["任务"][0].update(请求=first["请求"]-1),
+                lambda report: report["任务"][0].update(前置调用=[], 请求=first["请求"]-3),
+                lambda report: report["任务"][-1].update(前置调用=first["前置调用"])):
+            altered = deepcopy(data)
+            change(altered)
+            self.assertFalse(review.review(altered)["合格"])
+
     def test_both_conditions_and_version(self):
         """双轮不能拼接、颠倒或混用含其他本地变更的提交。"""
         left, right = _batch(), _batch(True)

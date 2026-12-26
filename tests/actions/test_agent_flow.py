@@ -96,6 +96,19 @@ class ControlFlow(TestCase):
             with self.subTest(words=words), self.assertRaises(ValueError):
                 control_intent.parse(self.goal, words)
 
+    def test_negative_state_separated_by_target(self):
+        """取消已有状态与否定执行分开核实，正反两种错误方向都必须拦截。"""
+        name = "夜光轮廓"
+        inverse = dict(navigate=False, writes=[dict(kind="toggle", name=name, value=False)])
+        for words in ("移除夜光轮廓的勾选", "取消「夜光轮廓」这一项的勾选状态", "去掉“夜光轮廓”的勾"):
+            with self.subTest(words=words):
+                self.assertFalse(control_intent.parse(inverse, words).writes[0][-1])
+                with self.assertRaises(ValueError):
+                    control_intent.parse(self.goal, words)
+        for words in ("禁止取消夜光轮廓的勾选", "重新勾选夜光轮廓", "取消「夜光轮廓」再勾选"):
+            with self.subTest(words=words), self.assertRaises(ValueError):
+                control_intent.parse(inverse, words)
+
     def test_literal(self):
         """禁止输入内容派生出授权，不接受伪布尔、截断名称和否定命令。"""
         text = "往雾色注记里放入「勾选荧光」"

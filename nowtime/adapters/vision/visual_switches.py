@@ -37,15 +37,17 @@ def _candidate(image, goal, lines):
         return None
     if len(outer) != 1:
         return None
-    # 同一文字列两侧都可放开关，但相邻行必须落在同一侧和同一列。
-    x, y = pixels.center(box)
+    # 已由文字列实测行距。只看直接相邻行，不能从单个开关的尺寸推断行距或隔行借证。
+    x = pixels.center(box)[0]
     w, h = box[2]-box[0], box[3]-box[1]
-    for other in column:
-        if other == row or not h < abs(pixels.center(other)[1]-y) <= 4*h:
+    here = column.index(row)
+    for index in (here-1, here+1):
+        if not 0 <= index < len(column):
             continue
+        other = column[index]
         peers = [b for b in symbols if _beside(b, other) and abs(pixels.center(b)[0]-x) <= .2*w
                  and (b[0] < other[0]) == (box[0] < row[0]) and abs(b[2]-b[0]-w) <= .2*w
-                 and abs(b[3]-b[1]-h) <= .2*h and state(image, b)]
+                 and abs(b[3]-b[1]-h) <= .2*h and not intersects(b, box) and state(image, b)]
         if len(peers) == 1 and not any(intersects(peers[0], b) for _, b, _ in lines):
             return box
     return None

@@ -119,18 +119,38 @@ def share(c, ports, idle, *, canvas=False):
 
 
 @contextmanager
-def audit(c, task, idle, intervene=None, *, meter=None):
+def audit(c, task, idle, intervene=None, *, meter=None, single_window=False):
     """只记录网络调用、真实执行轨迹和暂停时刻。不代答、不改模型参数或授权。"""
-    from nowtime.application.actions import daily, workflow
+    from nowtime.application.actions import control_intent, daily, workflow
     from nowtime.adapters.models import compatible, tool_calls
     begin, stream, step = workflow.Workflow.plan, compatible.stream, daily.Grant.checkpoint
+    interpret = control_intent.Intake.interpret
+    session = c.session
+    intake = None
+    binding = None
     pause = task["case"].get("pause")
-    state = {"net": 0, "engine": None, "pause": None, "at": Event(), "done": Event()}
+    state = {"net": 0, "engine": None, "preflight": [], "pause": None, "at": Event(), "done": Event()}
+
+    def prepare(reader, provider):
+        """只在已授权的普通单窗记录正式入口创建的解释器，不向其提供答案或控件。"""
+        nonlocal intake, binding
+        if (not single_window or binding is not None or state["engine"] or reader.calls
+                or reader.guard.session is not session or c.session is not session
+                or reader.guard.words != task["instruction"]):
+            raise AssertionError("前置解释未绑定本轮普通单窗")
+        intake, binding = reader, reader.guard
+        try:
+            return interpret(reader, provider)
+        finally:
+            intake = None
+            # 限额拒绝发生在发送之前。只记录已预留且实际进入传输的调用。
+            state["preflight"] = _records(reader.calls[:state["net"]])
 
     def observe(engine, *args, **kwargs):
         """保留生产入口实际创建的规划器供动作后检查，不向会话注入任何规划器。"""
-        if state["engine"]:
-            raise AssertionError("单次发令创建了多个规划器。")
+        if (state["engine"] or engine.guard.session is not session or c.session is not session
+                or single_window and (intake is not None or engine.guard is not binding)):
+            raise AssertionError("逐步规划器与本轮单次授权不符。")
         state["engine"] = engine
         try:
             return begin(engine, *args, **kwargs)
@@ -146,17 +166,27 @@ def audit(c, task, idle, intervene=None, *, meter=None):
         """只允许当前授权的纯文本协议发往真实官方服务，不记录请求或回复原文。"""
         idle.check()
         engine = state["engine"]
-        if (not engine or c.session is not engine.guard.session or provider != tool_calls.FLASH
-                or stop.is_set() or len(messages) != 2 or messages[0]["content"] not in (workflow.STEP, workflow.REVIEW)
-                or not isinstance(messages[1]["content"], str)
-                or json.loads(messages[1]["content"])["用户原话"] != task["instruction"]):
+        if (c.session is not session or provider != tool_calls.FLASH or stop.is_set() or len(messages) != 2
+                or not isinstance(messages[1]["content"], str)):
             raise AssertionError("请求不满足本轮出站授权")
+        prompt = messages[0]["content"]
+        data = json.loads(messages[1]["content"], object_pairs_hook=daily_review._unique)
+        if engine is None:
+            # 只有绑定的解释器能开启前置阶段，两次请求均只能携带同一句用户原文。
+            if (intake is None or stop is not binding or prompt not in intake.planning + intake.reviewing
+                    or any(set(message) != {"role", "content"} for message in messages)
+                    or [message["role"] for message in messages] != ["system", "user"]
+                    or data != {"用户原话": task["instruction"]}):
+                raise AssertionError("前置请求包含未授权内容")
+        elif (session is not engine.guard.session or prompt not in workflow.Workflow.planning + workflow.Workflow.reviewing
+              or data["用户原话"] != task["instruction"]):
+            raise AssertionError("规划请求不满足本轮出站授权")
         if meter is not None:
             meter.reserve()
         state["net"] += 1
         yield from stream(provider, messages, stop)
-        if intervene:
-            intervene(state, messages[0]["content"] == workflow.STEP)
+        if intervene and engine is not None:
+            intervene(state, prompt == workflow.STEP)
 
     def barrier(guard, index, stop, post):
         """仅暂停用例在已核实的步骤与下一请求之间给真实停止按钮留出点击时间。"""
@@ -167,7 +197,8 @@ def audit(c, task, idle, intervene=None, *, meter=None):
             if not stop.wait(3):
                 raise TimeoutError("面板暂停未到达执行线程。")
 
-    with patch.object(workflow.Workflow, "plan", observe), patch.object(compatible, "stream", allowed), \
+    with patch.object(control_intent.Intake, "interpret", prepare), \
+            patch.object(workflow.Workflow, "plan", observe), patch.object(compatible, "stream", allowed), \
             patch.object(daily.Grant, "checkpoint", barrier):
         try:
             yield state
@@ -183,6 +214,12 @@ def audit(c, task, idle, intervene=None, *, meter=None):
                 for worker in tuple(c.threads):
                     worker.join(.02)
                 sleep(.01)
+
+
+def _records(calls):
+    """只投影协议规定的调用元数据，禁止直接持久化请求对象、响应或被测标签。"""
+    return [{key: call[key] for key in ("用途", "耗时毫秒", "回复长度", "异常") if key in call}
+            for call in calls]
 
 
 def startup(ref, idle, typing, open_target):
@@ -269,7 +306,8 @@ def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
         probe = Sentinel(ref, typing, idle, lambda: c.stop.set())
         probe.motion = typing
         probe.targets = tuple(p.hwnd for p in ports.values())
-        with audit(c, task, idle, meter=meter) as state, probe.monitor():
+        single = set(ports) == {"窗口"}
+        with audit(c, task, idle, meter=meter, single_window=single) as state, probe.monitor():
             panel.entry.setPlainText(task["instruction"])
             if (not panel.go.isVisible() or not panel.go.isEnabled() or panel.go.objectName() != "send"
                     or not panel.entry.isVisible() or panel.entry.toPlainText() != task["instruction"]):
@@ -278,7 +316,9 @@ def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
             panel.go.click()
             if c.question != task["instruction"] or not c.busy:
                 raise RuntimeError("面板未受理指令")
-            pump(app, lambda: not c.busy or state["at"].is_set() or probe.error or c.stop.is_set(), 125, idle)
+            # 普通单窗在原有规划时限之前另有前置解释时限。
+            pump(app, lambda: not c.busy or state["at"].is_set() or probe.error or c.stop.is_set(),
+                 125 + (54 if single else 0), idle)
             if c.busy and c.stop.is_set():
                 c.hold()
             if state["at"].is_set():
@@ -296,7 +336,7 @@ def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
                 print("执行异常", row["执行异常"], flush=True)
             trace = engine.trace if engine else []
             reply = panel.last.toPlainText() if panel.last else ""
-            if "窗口" in ports:
+            if single:
                 ok, details = check_wpf(task, ports["窗口"], reply, trace)
             else:
                 ok, details = daily_checks.verify(task, ports, trace, reply, paused)
@@ -304,18 +344,17 @@ def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
                 planned, reviewed = workflow_evidence._requests(engine, task["case"].get("pause"), paused)
             else:
                 planned = reviewed = False
-            calls = engine.calls if engine else []
+            calls = _records(engine.calls) if engine else []
             overlap = sum(began <= at <= end for at in probe.times)
             row.update(业务核对=ok, 独立读数=details, 模型规划=planned, 复核=reviewed, 暂停=paused,
+                       前置调用=state["preflight"], 只读翻页=engine.page_reads if engine else 0,
                        请求=state["net"], 调用记录=calls, 暂停时请求=state["pause"], 步数=len(trace),
                        提交=engine.submissions if engine else 0, 更正=engine.invalid if engine else 0,
                        步骤=[(r["应用"], r["操作"]) for r in trace], 耗时毫秒=round((end-began)*1000),
                        交叠字符=overlap, 答复一致=bool(ok and reply.startswith("已核实目标状态。")) if not paused else None)
             row["核对耗时毫秒"] = round((monotonic()-end)*1000)
             if not (ok and planned and reviewed):
-                # 控制台仅输出本地提示。真实对话、模型内容与窗口原文不写入报告。
-                if panel.last and panel.last.objectName() == "alert" and len(reply) <= 125:
-                    print("面板提示", reply, flush=True)
+                # 面板提示可能包含错误原文，只输出判定与面板类别。
                 print(task["id"], "判定", ok, planned, reviewed, "步骤", row["步骤"], "面板类型",
                       panel.last.objectName() if panel.last else "空", flush=True)
             sleep(.11)
@@ -324,7 +363,8 @@ def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
         return bool(ok and planned and reviewed and c.session is s and not c.busy
                     and not any(probe.flags().values()) and not probe.global_input
                     and (not typing or overlap and probe.sent == probe.moves)
-                    and len(calls) == state["net"] and not any(t.is_alive() for t in c.threads))
+                    and len(calls) + len(state["preflight"]) == state["net"]
+                    and not any(t.is_alive() for t in c.threads))
     finally:
         if "probe" in locals() and "state" in locals():
             row.update(采样=probe.samples, 字符=probe.sent, 移动=probe.moves, 失焦=probe.blurred,
@@ -373,6 +413,8 @@ def run(tasks, typing, *, suite=None, meter=None):
     if suite:
         report["专项"] = suite.KEY
         report["修订"] = suite.REVISION
+    else:
+        report["调用协议"] = daily_review.CALL_PROTOCOL
     folder = ROOT / "build" / ("visual-runs" if suite else "daily-runs") / (meter.ref if meter else uuid4().hex)
     if meter:
         if not daily_review._BUILD.fullmatch(report["构建"]):

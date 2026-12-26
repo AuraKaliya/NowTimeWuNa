@@ -18,6 +18,7 @@ _EXTRA = _ROOT / "tests/session/fixtures/面板探索.json"
 _FILES = ("蓝图.txt", "预算.txt", "清单.txt")
 _FLAGS = {"前台被抢", "指针受扰", "按键误送", "剪贴板受扰"}
 _BUILD = re.compile(r"\d+\.\d+\.\d+ [a-f0-9]{12,40}")
+CALL_PROTOCOL = 2
 
 
 def _unique(items):
@@ -98,22 +99,12 @@ def _monitor(data, typing, startup):
         _number(data, "交叠字符", int(typing), sent)
 
 
-def _calls(row, pause):
-    """剔除仅允许一次的同用途零回复补发，重算逐步规划、最终决策、只读复核。"""
-    steps = _number(row, "步数", 1, 16)
-    _number(row, "提交", steps, steps)
-    normal = steps + int(not pause)
-    corrections = _number(row, "更正", 0, normal)
-    calls = row.get("调用记录")
-    _check(type(calls) is list and _number(row, "请求", 1) == len(calls), "请求数与调用记录不符")
-    _check(row.get("暂停") is bool(pause) and "暂停时请求" in row, "暂停记录不完整")
-    if pause:
-        _check(steps == pause and row.get("答复一致", False) is None, "暂停步数或面板状态异常")
-        _number(row, "暂停时请求", len(calls), len(calls))
-    else:
-        _check(row["暂停时请求"] is None and row.get("答复一致") is True, "面板答复或暂停状态异常")
+def _sequence(calls, expected):
+    """各阶段只接受本阶段的同用途补发，不能跨阶段抵消一次缺失的判断。"""
     purposes, pending, elapsed = [], None, 0
     for call in calls:
+        _check(type(call) is dict and not call.keys() - {"用途", "耗时毫秒", "回复长度", "异常"},
+               "调用记录字段越界")
         purpose = call["用途"]
         elapsed += _number(call, "耗时毫秒")
         size = _number(call, "回复长度", 0, 3000)
@@ -125,12 +116,42 @@ def _calls(row, pause):
             _check("异常" not in call, "存在异常回复")
             pending = None
             purposes.append(purpose)
-    expected = ["规划"] * (normal + corrections) + ([] if pause else ["核验"])
     _check(not pending and purposes == expected, "规划次数、核验位置或重试链异常")
+    return elapsed
+
+
+def _calls(row, pause, single=None):
+    """旧报告只验原协议。新报告按库内窗口类型独立核算原话提取、范围核对及只读翻页。"""
+    steps = _number(row, "步数", 1, 16)
+    _number(row, "提交", steps, steps)
+    if single is None:
+        _check("前置调用" not in row and "只读翻页" not in row, "缺少调用协议版本")
+        preflight, pages = [], 0
+    else:
+        preflight = row.get("前置调用")
+        _check(type(preflight) is list, "缺少前置记录")
+        pages = _number(row, "只读翻页", 0, 12 if single else 0)
+    normal = steps + pages + int(not pause)
+    corrections = _number(row, "更正", 0, normal)
+    calls = row.get("调用记录")
+    total = _number(row, "请求", 1)
+    _check(type(calls) is list and total == len(calls) + len(preflight), "请求数与调用记录不符")
+    _check(row.get("暂停") is bool(pause) and "暂停时请求" in row, "暂停记录不完整")
+    if pause:
+        _check(steps == pause and row.get("答复一致", False) is None, "暂停步数或面板状态异常")
+        _number(row, "暂停时请求", total, total)
+    else:
+        _check(row["暂停时请求"] is None and row.get("答复一致") is True, "面板答复或暂停状态异常")
+    initial = ["规划", "核验"] if single else []
+    expected = ["规划"] * (normal + corrections) + ([] if pause else ["核验"])
+    elapsed = _sequence(preflight, initial) + _sequence(calls, expected)
     duration = _number(row, "耗时毫秒", 1)
-    _check(elapsed <= duration + len(calls), "模型累计耗时超过任务耗时")
-    return {"请求": len(calls), "规划": normal + corrections, "核验": int(not pause),
-            "补发": len(calls) - len(purposes), "更正": corrections, "提交": steps, "暂停": int(bool(pause))}
+    _check(elapsed <= duration + total, "模型累计耗时超过任务耗时")
+    counts = {"请求": total, "规划": normal + corrections, "核验": int(not pause),
+              "补发": total - len(initial) - len(expected), "更正": corrections, "提交": steps, "暂停": int(bool(pause))}
+    if single is not None:
+        counts.update(前置请求=len(preflight), 只读翻页=pages)
+    return counts
 
 
 def _desktop(key, data, steps):
@@ -286,6 +307,10 @@ def _review(report, selection):
     if type(report) is not dict:
         return {"合格": False, "问题": ["批次格式无效"], "通过": 0, "逐项": {}, "统计": {}, "构建": None, "并发": None}
     build, typing = report.get("构建"), report.get("并发")
+    versioned = "调用协议" in report
+    wrong_protocol = versioned and (type(report["调用协议"]) is not int or report["调用协议"] != CALL_PROTOCOL)
+    if wrong_protocol:
+        problems.append("调用协议版本不符")
     complete_build = isinstance(build, str) and _BUILD.fullmatch(build)
     if not complete_build:
         problems.append("无可核对的干净提交")
@@ -307,6 +332,8 @@ def _review(report, selection):
         problems.append(f"计划与执行须按库顺序完整覆盖 {len(cases)} 项且各出现一次")
     for key, task in cases.items():
         issues = checks[key] = []
+        if wrong_protocol:
+            issues.append("调用协议版本不符")
         if ids.count(key) != 1:
             issues.append("任务重复或缺失")
             continue
@@ -317,7 +344,8 @@ def _review(report, selection):
             issues.append("存在运行异常或干扰")
         _reason(issues, "开窗", _monitor, row.get("启动"), typing is True, True)
         _reason(issues, "执行", _monitor, row, typing is True, False)
-        counts = _reason(issues, "模型", _calls, row, task["case"].get("pause") if task else None)
+        counts = _reason(issues, "模型", _calls, row, task["case"].get("pause") if task else None,
+                         (task is None) if versioned else None)
         _reason(issues, "业务", _business, row, task)
         if not issues:
             totals.update(counts)
@@ -340,6 +368,8 @@ def compare(idle, typing):
         problems.append("必须先空闲轮，再并发轮")
     if not left["构建"] or left["构建"] != right["构建"]:
         problems.append("两轮提交不一致或无法核实")
+    if isinstance(idle, dict) and isinstance(typing, dict) and idle.get("调用协议") != typing.get("调用协议"):
+        problems.append("两轮调用协议不一致")
     return {"合格": bool(left["合格"] and right["合格"] and not problems), "问题": problems,
             "空闲": left, "并发": right}
 

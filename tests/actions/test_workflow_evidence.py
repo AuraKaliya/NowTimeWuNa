@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
-from tests.desktop.flows.workflow_evidence import inspect
+from tests.desktop.flows.workflow_evidence import _requests, inspect
 
 
 def event(app, key, state, value=""):
@@ -132,3 +132,14 @@ class WorkflowEvidenceTests(TestCase):
         passed, details, _, _ = assess("FLOW-04", facts, result)
         self.assertFalse(passed)
         self.assertNotIn("PRIVATE", str(details))
+
+    def test_read_only_pages(self):
+        """翻页消耗调用额度，但不能替代提交，也不能用多报的翻页通过核验。"""
+        task = engine([event("窗口", "1", {"控件": ["目录"]})])
+        task.page_reads = 1
+        self.assertEqual(_requests(task, None, False), (False, False))
+        task.calls.insert(0, {"用途": "规划", "回复长度": 20})
+        self.assertEqual(_requests(task, None, False), (True, True))
+        for invalid in (True, 0, -1, 13):
+            task.page_reads = invalid
+            self.assertEqual(_requests(task, None, False), (False, False))

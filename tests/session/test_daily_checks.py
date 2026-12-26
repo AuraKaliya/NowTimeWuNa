@@ -1,5 +1,6 @@
 """合成应用读数和面板轨迹，验证端独立计分，不打开窗口、访问文件样本或调用服务。"""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
@@ -9,7 +10,7 @@ from nowtime.adapters.windows.document import _State
 from tests.actions.benchmark import library
 from tests.apps.fixtures import atlas, reports, shelf
 from tests.session.flows.daily_checks import verify
-from tests.session.flows.daily import check_wpf, clean_start
+from tests.session.flows.daily import audit, check_wpf, clean_start
 
 
 def _row(app, key, state, value="", label=""):
@@ -99,6 +100,78 @@ def _sample(task):
     paused = bool(case.get("pause"))
     reply = "已暂停。" if paused else "已核实目标状态。" + "、".join(data[k] for k in case.get("answer", ()))
     return task, ports, trace, reply, paused
+
+
+class PanelAuditTests(TestCase):
+    """保留正式请求封装和审计，所有界面、网络和空闲监测均替换为内存对象。"""
+
+    def setUp(self):
+        """不读用户配置，不连接桌面或服务。"""
+        from nowtime.adapters.models import compatible, tool_calls
+        from nowtime.application.actions import control_intent
+
+        self.transport = self.enterContext(patch.object(compatible, "stream"))
+        self.provider = tool_calls.FLASH
+        self.owner = SimpleNamespace(session=object(), threads=[], busy=False, action_fence=Mock())
+        self.task = {"case": {}, "instruction": "逐层寻找石竹资料的索引。"}
+        guard = Mock(session=self.owner.session, words=self.task["instruction"])
+        guard.is_set.return_value = guard.wait.return_value = False
+        self.reader = control_intent.Intake(guard)
+        self.reply = [json.dumps({"navigate":True, "writes":[]})]
+
+    def test_preflight_and_transport_retry(self):
+        """任务授权与模型规划共用真实预算，前置补发和权限核对不计为提交或触发干预。"""
+        from nowtime.application.actions import workflow
+        from nowtime.core.profiles import TransientProviderError
+
+        meter, intervene = Mock(), Mock()
+        self.transport.side_effect = [TransientProviderError("短暂故障"), self.reply, self.reply, ['{"choose":1}']]
+
+        def plan(engine):
+            """只替换制定任务，保留原始规划请求。"""
+            return engine.request(self.provider, engine.guard.frame, workflow.STEP,
+                                  {"用户原话": engine.guard.words}, engine.guard)
+
+        with patch.object(workflow.Workflow, "plan", plan), audit(
+                self.owner, self.task, Mock(), intervene, meter=meter, single_window=True) as state:
+            self.assertTrue(self.reader.interpret(self.provider).navigate)
+            self.assertEqual([c["用途"] for c in state["preflight"]], ["规划", "规划", "核验"])
+            self.assertNotIn(self.task["instruction"], str(state["preflight"]))
+            self.assertIsNone(state["engine"])
+            intervene.assert_not_called()
+            engine = workflow.Workflow(self.reader.guard, {}, Mock())
+            self.assertEqual(engine.plan(), {"choose":1})
+            self.assertEqual(state["net"], 4)
+            self.assertEqual(meter.reserve.call_count, 4)
+            self.assertEqual(len(engine.calls), 1)
+            intervene.assert_called_once_with(state, True)
+
+    def test_budget_and_scope(self):
+        """第二次核对无预算时不得调用服务，复用解释器或越界前置阶段均拒绝。"""
+        meter = Mock()
+        meter.reserve.side_effect = [None, RuntimeError("已达上限")]
+        self.transport.return_value = self.reply
+        with audit(self.owner, self.task, Mock(), meter=meter, single_window=True) as state:
+            with self.assertRaisesRegex(RuntimeError, "上限"):
+                self.reader.interpret(self.provider)
+            self.assertEqual((state["net"], len(state["preflight"])), (1, 1))
+            with self.assertRaises(AssertionError):
+                self.reader.interpret(self.provider)
+        self.transport.assert_called_once()
+
+    def test_forbid_ui_data_and_other_windows(self):
+        """真实前置请求只允许原话，不能泄露现场数据或跨会话发起。"""
+        original = self.reader.request
+
+        def extra(provider, frame, prompt, data, stop):
+            return original(provider, frame, prompt, dict(data, 控件=["无关内容"]), stop)
+
+        with audit(self.owner, self.task, Mock()), self.assertRaises(AssertionError):
+            self.reader.interpret(self.provider)
+        with (audit(self.owner, self.task, Mock(), single_window=True), patch.object(self.reader, "request", extra),
+              self.assertRaises(AssertionError)):
+            self.reader.interpret(self.provider)
+        self.transport.assert_not_called()
 
 
 class DailyChecksTests(TestCase):

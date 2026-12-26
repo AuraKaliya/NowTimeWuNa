@@ -259,6 +259,9 @@ class AgentTransferTests(TestCase):
         self.assertEqual(self.events[-1][0], "result")
         self.assertEqual(self.model.calls[:2], [(p, {"用户原话": words}, 0)
                                                 for p in (visual_intent.INTENT, visual_intent.SCOPE)])
+        check, = [q for p,q,_ in self.model.calls if p == visual.VERIFY]
+        self.assertEqual(set(check), {"观察类别","对象","另一端","保留对象","候选","允许状态"})
+        self.assertEqual(check["对象"], subject)
         self.assertEqual(self.model.readings, [("inactive", "selected")])
         role = self.session.visual_verified.kind
         self.assertEqual(self.model.calls[-1], (visual.PROBE, {"观察类别": role, "对象": subject, "另一端": ""}, 4))
@@ -489,6 +492,14 @@ class AgentTransferTests(TestCase):
                 self.intent("item","Lutra 7",constraints)
                 self.request(words)
                 self.assert_unverified(0)
+
+    def test_missing_serial(self):
+        """同一行名加空格和编号时不能截掉完整编号。"""
+        self.open_window("OrbitRoster")
+        self.intent("item", "Lutra")
+        self.request("将列表选择移到 Lutra 70")
+        self.assert_unverified(0)
+        self.assertEqual(len(self.model.calls), 1)
 
     def test_new_instruction_during_review(self):
         """用户重新定稿立即作废上一轮许可，不等线程收到停止标记。"""

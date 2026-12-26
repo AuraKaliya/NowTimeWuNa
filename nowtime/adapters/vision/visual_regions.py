@@ -36,14 +36,20 @@ def neighborhood(size, box, margin=80):
     return max(0, x-2*margin), max(0, y-margin), min(size[0], r+2*margin), min(size[1], b+margin)
 
 
-def jpeg(image, region=None, *, mark=None, limit=1440, scale=1):
+def jpeg(image, region=None, *, mark=None, limit=1440, scale=1, corners=False):
     """仅生成本次授权的传输副本。框线在候选区外，不污染原始像素。"""
     part = image.crop(region) if region else image.copy()
     if mark:
         l, t = (region or (0, 0))[:2]
         x, y, r, b = mark
         draw = ImageDraw.Draw(part)
-        draw.rectangle((x-l-3, y-t-3, r-l+2, b-t+2), outline="#ff31b0", width=2)
+        if corners:
+            # 露出行底板与开关轮廓，避免后加的矩形框与应用选中标志混淆。
+            for u, dx in ((x-l-5, 1), (r-l+4, -1)):
+                for v, dy in ((y-t-5, 1), (b-t+4, -1)):
+                    draw.line([(u+4*dx, v), (u, v), (u, v+4*dy)], fill="#ff31b0", width=2)
+        else:
+            draw.rectangle((x-l-3, y-t-3, r-l+2, b-t+2), outline="#ff31b0", width=2)
     if scale > 1:
         part = part.resize((part.width * scale, part.height * scale), Image.Resampling.BICUBIC)
     part.thumbnail((limit, limit), Image.Resampling.LANCZOS)
@@ -430,7 +436,8 @@ class Target:
             if box:
                 small = self.role in ("tool", "layer", "toggle", "item", "connect", "menu", "find") and box[2]-box[0] <= 120
                 region = neighborhood(image.size, box, 68 if small else 120)
-                views.append(jpeg(image, region, mark=box, scale=3 if small else 1))
+                views.append(jpeg(image, region, mark=box, scale=3 if small else 1,
+                                  corners=self.role in ("item", "toggle")))
         return views
 
     def changed(self, before, after):

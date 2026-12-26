@@ -14,7 +14,11 @@ def _requests(engine, pause, paused):
                   and i + 1 < len(calls) and calls[i+1]["用途"] == c["用途"]
                   and calls[i+1]["回复长度"] > 0 and not calls[i+1].get("异常")
                   for i, c in enumerate(calls) if c.get("异常") or not c.get("回复长度"))
-    turns = engine.submissions + engine.invalid + int(not pause)
+    pages = getattr(engine, "page_reads", 0)
+    if type(pages) is not int or not 0 <= pages <= 12:
+        return False, False
+    # 摘要换页需要一次真实规划，但不提交输入，也不产生业务操作。
+    turns = engine.submissions + pages + engine.invalid + int(not pause)
     planned = (bool(engine.trace) and engine.submissions == len(engine.trace)
                and good.count("规划") == turns and retries
                and all(r.get("标识") and r.get("回读") for r in engine.trace))

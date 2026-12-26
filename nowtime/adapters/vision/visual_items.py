@@ -36,30 +36,50 @@ def unique_row(lines, name):
     return row
 
 
+def _section(aligned, row):
+    """先分隔大块空白与局部行距突增处。重叠行留给整组复核，不借分组跳过。"""
+    boxes = [box for _, box, _ in aligned]
+    here = boxes.index(row)
+    gaps = np.diff([pixels.center(box)[1] for box in boxes])
+    start = 0
+    for i, (a, b) in enumerate(zip(boxes, boxes[1:])):
+        space = b[1]-a[3]
+        if space <= 0:
+            continue
+        # 两组的分界可以小于三个字高，但同时显著超过两侧的实际行距。
+        nearby = [gaps[j] for j in (i-1, i+1)
+                  if 0 <= j < len(gaps) and boxes[j][3] <= boxes[j+1][1]]
+        height = (a[3]-a[1]+b[3]-b[1])/2
+        if space > 3*height or nearby and gaps[i] > 1.5*max(nearby):
+            if i >= here:
+                return aligned[start:i+1]
+            start = i+1
+    return aligned[start:]
+
+
 def neighbors(lines, row):
-    """由可见同列行的高度、间隔及对齐关系确定连续范围，不跨过大块空白。"""
+    """按同列字高分布及重复行距估计连续列表，不能以某个名称的字高决定其它行间距。"""
     l, t, _, b = row
-    h = b-t
-    y = pixels.center(row)[1]
-    aligned = sorted((item for item in lines if abs(item[1][0]-l) <= max(5, .5*h)),
+    aligned = sorted((item for item in lines
+                      if abs(item[1][0]-l) <= max(5, .5*max(b-t, item[1][3]-item[1][1]))),
                      key=lambda item: pixels.center(item[1])[1])
-    here = next(i for i, item in enumerate(aligned) if item[1] == row)
-    start = end = here
-    for step in (-1, 1):
-        i, last = here, y
-        while 0 <= i+step < len(aligned):
-            i += step
-            text, box, score = aligned[i]
-            current = pixels.center(box)[1]
-            gap = abs(current-last)
-            if gap > 3*h:
-                break
-            if (not ordinary(text, score) or gap < h or not .65*h <= box[3]-box[1] <= 1.5*h
-                    or labels.near(row, box) or intersects(row, box)):
-                return []
-            last = current
-            start, end = min(start, i), max(end, i)
-    return [box for _, box, _ in aligned[start:end+1]]
+    group = _section(aligned, row)
+    if any(not ordinary(text, score) for text, _, score in group):
+        return []
+    boxes = [box for _, box, _ in group]
+    if len(boxes) < 2:
+        return boxes
+    heights = np.array([box[3]-box[1] for box in boxes])
+    scale = np.median(heights)
+    if (scale <= 0 or heights.min() < .65*scale or heights.max() > 1.5*scale
+            or any(a[3] > b[1] or labels.near(a, b) for a, b in zip(boxes, boxes[1:]))):
+        return []
+    gaps = np.diff([pixels.center(box)[1] for box in boxes])
+    # 稀疏排列需要多个相邻间距相互印证。单次跨空白不能成为另一行的旁证。
+    if gaps.max() > 1.5*gaps.min() or (gaps.max() > 3*scale and
+            (len(gaps) < 2 or np.max(abs(gaps-np.median(gaps))) > .5*scale)):
+        return []
+    return boxes
 
 
 def _candidate(image, goal, lines):
@@ -71,9 +91,6 @@ def _candidate(image, goal, lines):
         return None
     column = neighbors(lines, row)
     if len(column) < 3 or any(not contained(b, (0, 0, *image.size)) for b in column):
-        return None
-    heights = np.diff([pixels.center(b)[1] for b in column])
-    if heights.max() > heights.min()*1.5:
         return None
     # 目标和同列邻行必须是普通单列文字，旁边的状态开关不能成为点击文字的依据。
     for box in column:

@@ -37,6 +37,29 @@ def scene(*, selected=1, checked=(), switch=False, reverse=False, dark=True, sca
     return image, lines, boxes
 
 
+def spaced(font, pitch, *, switch=False, selected=4):
+    """同一字体的升降部产生不同字高。行间距另由布局决定，模拟轻微的逐行取整。"""
+    base, ink, accent = (("#16283e", "#fbefd5", "#704bb1") if font < 20
+                         else ("#f8eaca", "#211930", "#d69256"))
+    image = Image.new("RGB", (520, pitch*9), base)
+    draw = ImageDraw.Draw(image)
+    lines, boxes = [], []
+    for i, name in enumerate(("Bees", "plum", "Isle", "Yarrow", "Birch", "Honey", "Kiwi")):
+        x, y = 132+i%3, (i+1)*pitch+i%2
+        if not switch and i == selected:
+            draw.rectangle((72, y-font, 361, y+font-1), fill=accent)
+        a, b, c, d = draw.textbbox((0, 0), name, font_size=font)
+        top = y-(d-b)//2
+        draw.text((x-a, top-b), name, font_size=font, fill=ink)
+        lines.append((name, (x, top, x+c-a, top+d-b), .98))
+        if switch:
+            size = max(6, font//3-1)
+            box = (106-size, y-size, 106+size, y+size)
+            draw.rectangle((box[0], box[1], box[2]-1, box[3]-1), outline=ink, width=2)
+            boxes.append(box)
+    return image, lines, boxes
+
+
 class Rows(TestCase):
     """只替换本机识字回执，观察原图，独立验证真实变化方向与其它对象。"""
 
@@ -69,6 +92,48 @@ class Rows(TestCase):
                 self.assertFalse(target.changed(after, after))
                 unrelated, _, _ = scene(checked=(1, 4), **options)
                 self.assertFalse(target.changed(before, unrelated))
+
+    def test_spacing_inferred_from_repeated_rows_and_not_single_glyphs(self):
+        """无论目标的字高和位置如何，都应恢复同一有序列，开关和选行要各自复查。"""
+        for font, pitch in ((18, 44), (26, 63)):
+            image, lines, _ = spaced(font, pitch)
+            switches, _, boxes = spaced(font, pitch, switch=True)
+            expected = [b for _, b, _ in lines]
+            self.read.return_value = lines[::-1]
+            for i, (name, row, _) in enumerate(lines):
+                with self.subTest(font=font, name=name):
+                    self.assertEqual(visual_items.neighbors(lines[::-1], row), expected)
+                    for source, frame, goal, box in (
+                            (visual_items, image, Goal("item",name,"selected"), row),
+                            (visual_switches, switches, Goal("toggle",name,"checked"), boxes[i])):
+                        target = source.proposal(frame, goal, self.grant)
+                        self.assertIsNotNone(target)
+                        self.assertEqual(target.box, box)
+                        self.assertTrue(source.check(frame, target, goal, lines))
+
+    def test_separate_sections_and_weak_rows_cannot_supply_evidence(self):
+        """大块空白、分组空行或另一组的选中底板均不能为当前行背书；不可跳过弱识别。"""
+        image, lines, _ = spaced(18, 44)
+        self.read.return_value = lines[:3] + lines[4:]
+        self.assertIsNone(visual_items.proposal(image, Goal("item","Bees","selected"), self.grant))
+        # 分组的间隔显著超过本组稳定行距，但仍未达到三个字高。
+        rows = [(f"Row{i}", (108, y, 163, y+16), .98)
+                for i, y in enumerate((20,44,68,112,136,160))]
+        for i, (_, box, _) in enumerate(rows):
+            group = rows[:3] if i < 3 else rows[3:]
+            self.assertEqual(visual_items.neighbors(rows, box), [b for _, b, _ in group])
+        distant = [(name, (110, 140*i, 166, 140*i+16), score) for i, (name, _, score) in enumerate(rows)]
+        self.assertLess(len(visual_items.neighbors(distant, distant[0][1])), 2)
+        for middle in (("Other", rows[1][1], .5), ("Other", (109,29,165,47), .99),
+                       ("disabled", rows[1][1], .99)):
+            self.assertFalse(visual_items.neighbors([rows[0],middle,*rows[2:]], rows[2][1]))
+
+    def test_switch_needs_immediate_peer(self):
+        """不能越过缺开关的一行，把另一行的方框借来确认当前行。"""
+        image, lines, boxes = scene(selected=None, switch=True)
+        image.paste("#292929", boxes[1])
+        self.read.return_value = lines
+        self.assertIsNone(visual_switches.proposal(image, Goal("toggle","Mist","checked"), self.grant))
 
     def test_switch_rejects_ambiguous_signs(self):
         """同排多列、横线、中间态、交叉线和空实心框均不能被当作已知开关。"""

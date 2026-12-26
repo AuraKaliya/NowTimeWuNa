@@ -29,6 +29,7 @@ def literal(value, words):
         return False
     return any(not (i and _TOKEN.fullmatch(words[i-1]) and _TOKEN.fullmatch(value[0]))
                and not (j < len(words) and _TOKEN.fullmatch(words[j]) and _TOKEN.fullmatch(value[-1]))
+               and not (value[-1].isalnum() and re.match(r"[ \t]+\d", words[j:]))
                for i, j in (m.span() for m in re.finditer(re.escape(value), words)))
 
 
@@ -48,6 +49,16 @@ def check_effect(words, name, result):
     text = masked[left[-1].end() if left else 0:start] + " " + masked[start+len(name):][:right.start() if right else None]
     if result not in ("edit", "connected") and _INPUT.search(text):
         raise ValueError("不能把输入内容当成独立操作对象")
+    # 撤销词与状态词可被对象名及所属关系隔开。限于同一分句、同一对象，不能跨越另一个动作。
+    prefix = words[left[-1].end() if left else 0:start].rstrip("「“\" ")
+    suffix = words[start+len(name):][:right.start() if right else None].lstrip("」”\" ")
+    if re.search(r"(?:取消|去掉|移除|清除)$", prefix) and result in ("checked", "unchecked", "selected"):
+        relation, _, attribute = suffix.rpartition("的")
+        if (re.search(r"再|并|随后|然后|同时|或|以及|[「」“”\"]", relation)
+                or _ON.search(relation) or _OFF.search(relation)
+                or not re.fullmatch(r"(?:勾选|勾|选中|选定|打钩)(?:状态)?", attribute)):
+            raise ValueError("撤销对象和状态无法唯一绑定")
+        text = prefix + attribute
     off, hide = _OFF.search(text), _HIDE.search(text)
     on, show = _ON.search(_OFF.sub("", text)), _SHOW.search(_HIDE.sub("", text))
     if ((result in ("checked", "selected") and off) or (result == "unchecked" and on)
