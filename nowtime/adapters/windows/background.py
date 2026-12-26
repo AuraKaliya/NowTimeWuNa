@@ -279,6 +279,7 @@ def _drag(s, h, start, end, controls, stop, *, check=None):
     pid = win32process.GetWindowThreadProcessId(h)[1]
     uia.guard(s, stop, h)
     pressed = False
+    fraction = 0
     try:
         d.begin_input(stop)
         pressed = True
@@ -295,7 +296,8 @@ def _drag(s, h, start, end, controls, stop, *, check=None):
             _message(h, wc.WM_MOUSEMOVE, wc.MK_LBUTTON, destination)
             # 用户在下一段移动前接管时，抬起不能越过最后一次成功发送的位置。
             last = destination
-            progress(index / (len(path) - 1), True)
+            fraction = index / (len(path) - 1)
+            progress(fraction, True)
     finally:
         if (
             pressed and gui.IsWindow(h)
@@ -303,6 +305,7 @@ def _drag(s, h, start, end, controls, stop, *, check=None):
             and win32process.GetWindowThreadProcessId(h)[1] == pid
         ):
             _message(h, wc.WM_LBUTTONUP, 0, last)
+            progress(fraction, False)
 
 
 def _scroll_provider(api, root, s, hit, targets, stop, *, horizontal=False):

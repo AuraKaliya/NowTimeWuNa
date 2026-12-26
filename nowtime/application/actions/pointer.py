@@ -59,9 +59,9 @@ def route(plan):
 class Mouse:
     """一个动作独占的虚拟指针，工作线程只发送普通状态，不访问 Qt。"""
 
-    def __init__(self, plan, post):
+    def __init__(self, plan, post, *, points=None):
         """绑定不可变的起点、终点和本轮接收者。"""
-        self.start, self.end = route(plan)
+        self.start, self.end = points if points is not None else route(plan)
         self.current = self.start
         self.post = post
 
@@ -88,7 +88,27 @@ class Mouse:
 @contextmanager
 def tracking(plan, post):
     """在本次执行范围传递鼠标状态，异常或中断也释放本次按键。"""
-    mouse = Mouse(plan, post)
+    with _track(Mouse(plan, post)) as mouse:
+        yield mouse
+
+
+@contextmanager
+def tracking_points(start, end, post):
+    """视觉端口提供本机核实的精确像素，不经模型坐标往返。"""
+    def publish(kind, position):
+        """视觉动作占用逐步任务围栏，不占用前台操作队列。"""
+        post("visual_pointer", position)
+
+    try:
+        with _track(Mouse(None, publish, points=(start, end))) as mouse:
+            yield mouse
+    finally:
+        post("visual_pointer", None)
+
+
+@contextmanager
+def _track(mouse):
+    """即使接管中断也结束本次指针状态。"""
     token = _current.set(mouse)
     try:
         mouse.update(mouse.start, False)

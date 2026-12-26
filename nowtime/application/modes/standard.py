@@ -52,6 +52,14 @@ class LiveLink:
             tip = "正在持续观察，可随时提问。当前只读，不会操作鼠标或键盘。"
         if options.progressive:
             tip = "已开启自主操作。可以让我逐步查找、整理和记录，每轮探索最多 16 步。说“停一下”可暂停。"
+        if getattr(options, "visual_explore", False):
+            active = "、".join(name for k, name in (("click", "点击"), ("scroll", "滚动"), ("drag", "拖动"))
+                              if k in options.visual_gestures)
+            tip = "视觉探索已开启。试试“找一下裁切工具”。" + (
+                f"自绘区域允许后台{active}，最多六步导航。" if active else "自绘区域只定位。")
+            tip += "随时可说“停一下”。"
+            if options.visual_memory:
+                tip += "已开启经验积累，可说“清除当前软件的探索经验”。"
         w.add(tip, "hint")
         if options.alerts:
             w.add("变化提醒已开启" + (" · " + options.topic if options.topic else "。"), "hint")
@@ -120,6 +128,11 @@ class LiveLink:
             c.panel.wait_for_frame()
             return
         mode = s.options.mode
+        if frame and getattr(s, "visual_mark", None) is not None:
+            from nowtime.application.conversation.locate import matches
+            if not matches(s.visual_mark, frame):
+                s.visual_mark = None
+                c.panel.virtual_cursor(None, "")
         if frame and not s.options.native:
             if not s.source.vision:
                 mode += " · 文字"
@@ -241,12 +254,57 @@ class LiveLink:
                         return
                     s.planner.plan(s, provider, frame, goal, stop, post)
                     return
+                from nowtime.application.conversation import locate
+                if (not steps and getattr(frame, "detail", None) and locate.requested(goal)
+                        and (not s.options.operate or getattr(s.options, "visual_explore", False))):
+                    post("status", "正在定位预览中的候选…")
+                    message, position = locate.mark(provider, frame, goal, stop, lambda: s.feed.latest(max_age=1.5))
+                    if not stop.is_set() and not s.closed.is_set():
+                        post("read_marker", (message, position, frame))
+                    return
+                if frame.autonomous and steps and getattr(s.options, "visual_explore", False):
+                    from nowtime.application.actions.evidence import model_answer
+                    post("result", model_answer("", frame, steps, goal))
+                    return
                 if frame.autonomous and not steps:
-                    plan = s.resolve_local(frame, goal)
+                    from nowtime.application.actions.evidence import model_answer
+                    from nowtime.application.actions import visual_goal
+
+                    def explain():
+                        """仅以普通图文协议回答，任何模型输出都不会作为工具提议。"""
+                        if not frame.image or not provider.vision:
+                            post("error", "当前没有可供分析的授权画面。")
+                            return
+                        # 操作面板没有流式回复气泡，完整回答经只读口径核对后一次显示。
+                        def answer(kind, text):
+                            if kind == "finish" and not stop.is_set():
+                                if text.lstrip().startswith(("{", "[{", "```json")):
+                                    post("error", "没有收到可用的视觉说明，未执行操作。")
+                                else:
+                                    post("result", model_answer(text, frame, (), goal))
+
+                        turns.live(provider, frame, history, goal, dialogue, (), "chat", stop, answer)
+                        return
+                    visual = getattr(s.options, "visual_explore", False)
+                    if visual and visual_goal.read_only(goal):
+                        explain()
+                        return
+                    bound = visual and (visual_goal.parse(goal) or visual_goal.clearing(goal))
+                    plan = None if bound else s.resolve_local(frame, goal)
                     if plan:
                         post("proposal", plan)
                         return
+                    if visual and not bound:
+                        # 视觉模式不得把未绑定的自然语言转给可自由提议点击的旧路径。
+                        if any(word in goal for word in ("图层", "把它", "上一", "选中", "隐藏", "连接到", "点击")):
+                            post("error", "请明确指定要操作的工具、图层名称或两个端口。没有发送输入。")
+                        else:
+                            explain()
+                        return
                     if daily.run(s, provider, frame, goal, stop, post, fence):
+                        return
+                    if visual:
+                        explain()
                         return
                 post("status", "正在看…" if mode == "chat" else "正在分析窗口…")
                 turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post)

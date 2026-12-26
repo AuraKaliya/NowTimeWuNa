@@ -208,15 +208,31 @@ class StructuredRequests:
         self.calls = []
         self.verdict = None
 
-    def request(self, provider, frame, prompt, data, stop):
+    def check_budget(self):
+        """子类可限制真实请求次数，包含补发。"""
+
+    def request(self, provider, frame, prompt, data, stop, *, pictures=()):
         """使用实际配置的流接口。只在收到完整、唯一且有界的结构后接受决策。"""
         body = json.dumps(data, ensure_ascii=False, allow_nan=False)
         if len(body.encode("utf8")) > 32000 or prompt not in self.planning + self.reviewing:
             raise DesktopError("在线请求超出授权范围。")
-        messages = [{"role": "system", "content": prompt}, {"role": "user", "content": body}]
+        content = body
+        if pictures:
+            # 普通规划只发送原有文字。图片由单窗视觉端口按帧生成，禁止夹带 URL。
+            options = self.guard.options
+            if (not getattr(options, "visual_explore", False) or not options.source.vision
+                    or not getattr(provider, "vision", False) or not frame.image
+                    or not 1 <= len(pictures) <= 6 or sum(map(len, pictures)) > 9_000_000
+                    or any(not isinstance(p, str) or not p.startswith("/9j/") for p in pictures)):
+                raise DesktopError("视觉证据超出本次共享范围或图像预算。")
+            content = [{"type": "text", "text": body}]
+            content.extend({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + p}}
+                           for p in pictures)
+        messages = [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
         for attempt in range(2):
             if stop.is_set():
                 raise DesktopError("本轮已停止。")
+            self.check_budget()
             self.guard.check_words(data["用户原话"])
             self.guard.check(frame)
             began = monotonic()

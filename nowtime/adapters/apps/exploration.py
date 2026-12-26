@@ -76,6 +76,9 @@ def bind(snapshot, words, stop):
             name, port = "写字板", DocumentSurface(win)
         elif win.capabilities:
             raise DesktopError("请单独选中专业软件并使用已授权的命令。")
+        elif getattr(getattr(stop, "options", None), "visual_explore", False) and getattr(stop, "visual_goal", None):
+            from nowtime.adapters.windows.visual_surface import VisualSurface
+            name, port = "视觉", VisualSurface(win, stop.visual_goal, stop)
         else:
             name, port = "窗口", DesktopSurface(win, words)
         if name in ports:

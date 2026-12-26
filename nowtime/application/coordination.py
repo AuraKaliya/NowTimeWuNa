@@ -95,6 +95,7 @@ def cancel(self):
     # Discard late callbacks even when HTTP has already emitted the next chunk.
     self.stop.set()
     if self.session:
+        self.session.visual_mark = None
         self.session.deferred = None
         self.session.worklist = None
         self.session.review = None
@@ -170,6 +171,21 @@ def analyze(self):
     args = self.cfg.provider, self.target, self.question, self.steps.copy()
     self.work(lambda stop, post: turns.plan(*args, stop, post))
 
+def _mark(self, active, location, frame):
+    """候选只留在本次预览，换帧、换轮、结束共享或超时任一发生即撤销。"""
+    token = self.generation
+    active.visual_mark = frame
+    self.panel.virtual_cursor(location, "候选位置")
+
+    def expire():
+        """迟到的清除任务不得覆盖新标记。"""
+        if self.session is active and self.generation == token:
+            active.visual_mark = None
+            self.panel.virtual_cursor(None, "")
+
+    schedule(3500, expire)
+
+
 def on_message(self, token, kind, value):
     """按代次核对工作结果并决定是否继续。"""
     if self.closing or token != self.generation or self.stop.is_set():
@@ -188,6 +204,44 @@ def on_message(self, token, kind, value):
             return
         except DesktopError as exc:
             kind, value = "error", str(exc)
+    if kind == "read_marker":
+        active = self.session
+        if not active or not active.source or not active.source.vision:
+            return
+        from nowtime.application.conversation.locate import matches
+        note, location, frame = value
+        now = active.feed.latest(max_age=1.5)
+        if location and not matches(frame, now):
+            note, location = "画面已经变化，请重新定位。", None
+        if not active.options.operate:
+            self.on_message(token, "chunk", note)
+            self.on_message(token, "say", note)
+            self.on_message(token, "finish", note)
+        else:
+            self.on_message(token, "result", note)
+        if location and self.session is active:
+            _mark(self, active, location, frame)
+        return
+    if kind in ("visual_pointer", "visual_result"):
+        if not self.session or not getattr(self.session.options, "visual_explore", False):
+            return
+        if kind == "visual_pointer":
+            if value:
+                self.panel.virtual_cursor(value.preview, "正在核对视觉操作")
+                self.panel.show_pointer(value)
+            else:
+                self.panel.virtual_cursor(None, "")
+            return
+        # 只读结果只标在预览内。下一轮或停止共享时，旧定时器无权清除新标记。
+        from nowtime.application.conversation.locate import matches
+        note, location, frame = value
+        active = self.session
+        self.on_message(token, "result", note)
+        if self.session is active:
+            current = active.feed.latest(max_age=1.5)
+            if frame and matches(frame, current):
+                _mark(self, active, location, current)
+        return
     if kind == "pointer":
         if self.working:
             self.panel.show_pointer(value)

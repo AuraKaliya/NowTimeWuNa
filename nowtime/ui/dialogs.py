@@ -728,12 +728,26 @@ class LivePicker(SharedPicker):
         self.main.addWidget(self.canvas)
         self.canvas.toggled.connect(self.update_info)
         self.images = Switch("共享画面，帮助识别图标和布局")
+        self.visual_explore = Switch("视觉探索 · 找工具、图层和连接端口")
+        self.gestures = QWidget()
+        group = box(self.gestures, True, 4)
+        group.addWidget(label("自绘区域留空仅定位。只勾选已验证的后台动作，拖动须支持中途安全释放。普通控件仍按自主权限执行。", "hint", True))
+        row = box(gap=8)
+        group.addLayout(row)
+        self.gesture_choices = {}
+        for key, name in (("click", "点击"), ("scroll", "滚动"), ("drag", "拖动")):
+            control = self.gesture_choices[key] = QCheckBox(name)
+            row.addWidget(control)
+        self.visual_memory = Switch("记住这款软件的操作经验")
+        self.visual_memory.setToolTip("只在本机保存已核验的步骤类别和大致方位。可说“清除当前软件的探索经验”。")
+        self.visual_explore.toggled.connect(self.update_info)
+        self.visual_memory.toggled.connect(self.update_info)
         self.voice = Switch(
             "开启双向语音 · 说话可随时打断" if cfg.read_aloud else "开启麦克风 · 点扬声器可恢复朗读"
         )
         self.voice.setChecked(panel.mic.isChecked())
         self.alerts = Switch("画面变化时主动提醒我")
-        for cb in (self.images, self.voice, self.alerts):
+        for cb in (self.images, self.visual_explore, self.gestures, self.visual_memory, self.voice, self.alerts):
             self.main.addWidget(cb)
         self.topic = QLineEdit()
         self.topic.setPlaceholderText("例如，出现编译错误就提醒我（可选）")
@@ -753,6 +767,8 @@ class LivePicker(SharedPicker):
         screen = data is not None and not data[0]
         self.alerts.setChecked(False)
         self.canvas.setChecked(False)
+        self.visual_explore.setChecked(False)
+        self.visual_memory.setChecked(False)
         self.images.setChecked(
             bool(data and self.provider.vision and not (data[0] and web_session.find(data[0])))
         )
@@ -771,6 +787,18 @@ class LivePicker(SharedPicker):
         if not available:
             self.canvas.setChecked(False)
         self.canvas.setVisible(bool(available))
+        visual = (self.planning() and self.progressive.isChecked() and self.images.isChecked()
+                  and self.provider.vision and not any(p.currentData() for p in self.peers)
+                  and not web_session.find(item[0]) and not browser_controls.is_browser(watch.Source(*item[:3])))
+        if not visual:
+            self.visual_explore.setChecked(False)
+        self.visual_explore.setVisible(bool(visual))
+        self.gestures.setVisible(self.visual_explore.isChecked())
+        if not self.visual_explore.isChecked():
+            for gesture in self.gesture_choices.values():
+                gesture.setChecked(False)
+            self.visual_memory.setChecked(False)
+        self.visual_memory.setVisible(self.visual_explore.isChecked())
         provider = self.provider
         data = (
             ("屏幕图像与可见控件文字" if self.mode.currentIndex() else "屏幕图像")
@@ -784,6 +812,14 @@ class LivePicker(SharedPicker):
         )
         if self.canvas.isChecked():
             data += "和图形特征（在本机截取客户区，截图不外发）"
+        if (not screen and item and self.images.isChecked() and not self.follow.isChecked()
+                and not any(p.currentData() for p in self.peers)):
+            data += "（含按需局部细节和前后对照）"
+        if self.visual_explore.isChecked():
+            ocr = "菜单、列表和图层将在本机识字复核。" if gpu_ocr.available() else "未安装本机识字，菜单、列表和图层操作不可用。"
+            self.rule.setText("仅对可信窗口开启，模型可能误判。会多次发送画面。" + ocr)
+        if self.visual_memory.isChecked():
+            data += "、已核实的操作类别和方位（本机记住）"
         voice = "和语音转写" if self.voice.isChecked() else ""
         self.notice.setText(f"接收方　{provider.name}  ·  {provider.base_url}\n"
                             f"共享{data}、问题{voice}。{when}按 Esc 结束。")
@@ -804,6 +840,9 @@ class LivePicker(SharedPicker):
             autonomous=self.mode.currentIndex() == 3,
             progressive=self.planning() and self.progressive.isChecked(),
             canvas=self.canvas.isChecked(),
+            visual_explore=self.visual_explore.isChecked(),
+            visual_memory=self.visual_memory.isChecked(),
+            visual_gestures=tuple(key for key, cb in self.gesture_choices.items() if cb.isChecked()),
         )
         super().accept()
 

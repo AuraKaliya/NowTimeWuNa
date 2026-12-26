@@ -86,6 +86,9 @@ class Options:
     ocr: bool = False
     progressive: bool = False
     canvas: bool = False
+    visual_explore: bool = False
+    visual_memory: bool = False
+    visual_gestures: tuple[str, ...] = ()
 
     @property
     def text_reply(self):
@@ -100,6 +103,16 @@ class Options:
         return "逐步确认" if self.operate else "只读"
 
     def __post_init__(self):
+        if (type(self.visual_gestures) is not tuple or any(g not in ("click", "scroll", "drag")
+                                                             for g in self.visual_gestures)
+                or self.visual_gestures and not self.visual_explore):
+            raise ValueError("请单独确认此窗口的后台手势。")
+        if self.visual_memory and not self.visual_explore:
+            raise ValueError("软件经验需要本轮明确启用视觉探索。")
+        if self.visual_explore and (not self.progressive or not self.operate or not self.autonomous
+                                    or not self.source or not self.source.vision or not self.source.hwnd
+                                    or self.source.follow or self.source.peers or self.canvas or self.deep or self.native):
+            raise ValueError("视觉探索需要单个固定窗口、共享画面和自主逐步规划。")
         if self.canvas and (not self.progressive or not self.operate or not self.source or self.source.peers
                             or self.source.vision or self.deep):
             raise ValueError("本机画布操作需要单个固定窗口、文字规划和独立授权。")
@@ -167,6 +180,7 @@ class Session:
         if options.deep:
             self.interval = 5.0
         self.dialogue = []
+        self.visual_previous = self.visual_verified = self.visual_owner = self.visual_mark = None
         self.latest_version = 0
         self.changed_at = 0.0
         self.sent_change = 0
@@ -209,6 +223,7 @@ class Session:
         if self.feed:
             self.feed.close()
         self.dialogue.clear()
+        self.visual_previous = self.visual_verified = self.visual_owner = self.visual_mark = None
         self.last_change = self.baseline = None
         self.last_user = self.last_note = ""
 
@@ -235,6 +250,7 @@ class Session:
     def begin(self, text):
         self.silence()
         self.review = None
+        self.visual_previous, self.visual_verified = self.visual_verified, None
         self.collaboration.begin(text if self.options.autonomous else "")
         self.last_user = text
         self.interrupted = False

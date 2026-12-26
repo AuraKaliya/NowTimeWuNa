@@ -129,6 +129,24 @@ def snapshot():
     return observe_target
 
 
+def visual_regions():
+    """只读定位与受限操作共享本机区域算法，本接口不暴露窗口输入。"""
+    from nowtime.adapters.vision import visual_regions as regions
+
+    return regions
+
+
+def clear_visual_experience():
+    """仅在用户给出清除指令时解析当前应用的经验库。"""
+    from nowtime.adapters.windows.experience import Experience
+
+    def clear(snapshot, active):
+        """清除同一安装的各版本经验，不影响其它软件。"""
+        return Experience.for_window(snapshot.hwnd, pid=snapshot.pid).clear(active=active)
+
+    return clear
+
+
 def exploration():
     """为本次授权的窗口组选择可核验的后台操作。"""
     from nowtime.adapters.apps.exploration import bind
@@ -143,6 +161,8 @@ def configure():
     install(
         actions=actions,
         exploration=exploration,
+        visual_regions=visual_regions,
+        clear_visual_experience=clear_visual_experience,
         observation=observation,
         feed=feed,
         browser=browser,

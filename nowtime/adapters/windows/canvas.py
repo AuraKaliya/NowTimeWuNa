@@ -127,7 +127,7 @@ def _recipient(api, snap, nodes, target, op, stop):
     return hwnd, start, end
 
 
-def _select(snap, hwnd, point, stop):
+def _select(snap, hwnd, point, stop, *, progress=None):
     """只向核实过的窗口发送单次按下、抬起。不会激活窗口或移动系统指针。"""
     packed = background._packed(*gui.ScreenToClient(hwnd, point))
     controls.guard(snap, stop, hwnd)
@@ -136,10 +136,14 @@ def _select(snap, hwnd, point, stop):
     d.begin_input(stop)
     try:
         background._message(hwnd, wc.WM_LBUTTONDOWN, wc.MK_LBUTTON, packed)
+        if progress is not None:
+            progress(0, True)
     finally:
         if (gui.IsWindow(hwnd) and d.within(snap.hwnd, hwnd)
                 and win32process.GetWindowThreadProcessId(hwnd)[1] == snap.pid):
             background._message(hwnd, wc.WM_LBUTTONUP, 0, packed)
+            if progress is not None:
+                progress(0, False)
 
 
 class Canvas:

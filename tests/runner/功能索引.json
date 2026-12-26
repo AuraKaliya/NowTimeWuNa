@@ -1,4 +1,13 @@
 {
+  "VisualExplore": {
+    "title": "单窗视觉探索、目标核验与软件使用经验",
+    "skills": ["nowtime-desktop", "nowtime-background", "nowtime-session", "nowtime-realtime"],
+    "paths": ["nowtime/application/actions/visual*.py", "nowtime/adapters/vision/visual_*.py",
+      "nowtime/adapters/windows/visual_*.py", "nowtime/adapters/windows/experience.py", "nowtime/application/conversation/scene.py", "nowtime/application/conversation/locate.py",
+      "nowtime/adapters/apps/exploration.py", "nowtime/application/actions/daily.py", "nowtime/ui/dialogs.py"],
+    "l1": ["tests.actions.test_visual_experience", "tests.actions.test_visual.Rules"],
+    "l2": ["tests.actions.test_visual.DailyVisual", "tests.vision.test_visual_locate", "tests.vision.test_visual_labels", "tests.session.test_visual_picker", "tests.actions.test_visual_input", "tests.vision.test_scene_understanding", "tests.actions.test_daily"]
+  },
   "CanvasDrag": {
     "title": "画布拖动与接管释放",
     "skills": ["nowtime-background", "nowtime-desktop"],
@@ -202,7 +211,7 @@
     "skills": ["nowtime-desktop"],
     "paths": ["nowtime/adapters/vision/ocr/*", "nowtime/adapters/vision/local_vision.py", "tools/vision/*",
       "tools/diagnostics/verify_ocr.py", "tests/vision/*", "requirements-ocr*.txt"],
-    "l2": ["tests.vision.test_gpu_ocr", "tests.vision.test_gpu_ocr_device"],
+    "l2": ["tests.vision.test_gpu_ocr", "tests.vision.test_gpu_ocr_device", "tests.vision.test_visual_locate", "tests.vision.test_scene_understanding"],
     "cases": ["VISION-001"]
   },
   "Setup": {

@@ -1,6 +1,7 @@
 """日常协作中的逐步规划。使用正式指令、固定窗口组和当前服务，一轮一份授权。"""
 
 from contextlib import contextmanager
+from time import monotonic
 import re
 
 from nowtime.application.actions.daily_values import (
@@ -8,6 +9,7 @@ from nowtime.application.actions.daily_values import (
     document_values, ready, verify_answer, verify_text, verify_window, web_fields_ready,
 )
 from nowtime.application.actions.evidence import advice_only
+from nowtime.application.actions import visual_goal
 from nowtime.application.actions.execution import ExecutionContext
 from nowtime.application.actions.workflow import Workflow
 from nowtime.application.ports.actions import ActionResult
@@ -28,6 +30,8 @@ def requested(options, provider, words):
             or not options.autonomous or not options.operate or options.native
             or not options.source or not options.source.hwnd or options.source.follow):
         return False
+    if getattr(options, "visual_explore", False):
+        return visual_goal.clearing(words) or visual_goal.parse(words) is not None
     intent = _QUOTE.sub("", words)
     if advice_only(words) or (_EXCLUDE.search(intent) and not (getattr(options, "canvas", False) and "画布" in intent)):
         return False
@@ -50,11 +54,14 @@ class Grant:
         self.ctx = None
         self.ports = {}
         self.stats = []
+        self.reserve_review = None
+        self.deadline = None
 
     def is_set(self):
         """与普通执行器共用取消信号。"""
         s = self.session
-        return (self.stop.is_set() or s.closed.is_set() or s.interrupted or s.last_user != self.words
+        return (self.stop.is_set() or self.deadline is not None and monotonic() >= self.deadline
+                or s.closed.is_set() or s.interrupted or s.last_user != self.words
                 or self.options is not s.options or s.source != self.options.source)
 
     def wait(self, timeout):
@@ -75,8 +82,9 @@ class Grant:
                 or not latest or not latest.snapshot or not s.owns(latest.snapshot)):
             raise DesktopError("共享窗口或画面已变化，已停止旧计划。")
         active = latest.snapshot.activity
-        if not active or any(active.blocks(h, frame.created) for h, _ in self.targets):
-            raise Takeover("检测到用户操作或输入归属不明，已让出窗口。")
+        blocked = [t for t in self.targets if not active or active.blocks(t[0], frame.created)]
+        if blocked:
+            raise Takeover("检测到用户操作或输入归属不明，已让出窗口。", windows=blocked)
         s.collaboration.guard_windows(self.targets, self.ctx.action_id if self.ctx else None)
 
     def planning_choices(self, states, choices, trace):
@@ -145,6 +153,8 @@ class Grant:
         if not self.ctx:
             raise DesktopError("当前没有可用的写入许可。")
         self.check(self.frame)
+        if self.reserve_review:
+            self.reserve_review()
         self.ctx.before_write()
 
     def follow(self, future):
@@ -182,16 +192,47 @@ def run(session, provider, frame, words, stop, post, fence):
         return False
     if not frame.snapshot or not session.owns(frame.snapshot):
         raise DesktopError("无法核对所选窗口。")
-    if _PRIVATE.search(words) or _NEVER.search(_QUOTE.sub("", words)):
-        raise DesktopError("这条指令包含敏感字段或限制条件，请确认后再分步操作。")
+    visual = getattr(session.options, "visual_explore", False)
     grant = Grant(session, frame, words, stop)
-    grant.check(frame)
-    post("status", "正在识别窗口和可用操作…")
-    grant.ports = resolve("exploration")(frame.snapshot, words, grant)
-    engine = Workflow(grant, grant.ports, fence, execution=grant.execution)
+    if visual and visual_goal.clearing(words):
+        if grant.is_set():
+            raise DesktopError("本轮已停止。")
+        cleared = resolve("clear_visual_experience")(frame.snapshot, lambda: not grant.is_set())
+        post("result" if cleared else "error", "已清除当前软件的探索经验。" if cleared else "未能清除，请检查软件身份和经验文件。")
+        return True
+    goal = visual_goal.bind(visual_goal.parse(words), session.visual_previous) if visual else None
+    if _PRIVATE.search(words) or not goal and _NEVER.search(_QUOTE.sub("", words)):
+        raise DesktopError("这条指令包含敏感字段或限制条件，请确认后再分步操作。")
+    grant.visual_goal = goal
     try:
+        grant.check(frame)
+        if goal and (not getattr(provider, "vision", False) or not frame.image):
+            raise DesktopError("视觉探索需要有画面权限的视觉模型。")
+        post("status", "正在识别窗口和可用操作…")
+        grant.ports = resolve("exploration")(frame.snapshot, words, grant)
+        engine_type = Workflow
+        if "视觉" in grant.ports:
+            from nowtime.application.actions.visual import VisualWorkflow
+            if not goal or set(grant.ports) != {"视觉"}:
+                raise DesktopError("视觉探索仅适用于本轮单个固定窗口。")
+            engine_type = VisualWorkflow
+        elif goal:
+            raise DesktopError("该窗口有专用操作入口，无法用视觉探索代替。")
+        engine = engine_type(grant, grant.ports, fence, execution=grant.execution)
         engine.plan(session, provider, frame, words, stop, post)
+    except Takeover as exc:
+        if not stop.is_set() and not session.closed.is_set():
+            session.collaboration.yield_window(None, exc.windows or grant.targets)
+        raise Takeover("已让出窗口。请先核对现场，说“交还操作”后重新发令。",
+                       windows=exc.windows or grant.targets) from exc
+    except DesktopError as exc:
+        if grant.deadline and monotonic() >= grant.deadline and not stop.is_set():
+            raise DesktopError("视觉探索超时，请先核对已经发出的操作。") from exc
+        raise
     finally:
+        grant.reserve_review = None
+        if "视觉" in grant.ports:
+            grant.ports["视觉"].close()
         if not grant.is_set():
             session.collaboration.note(f"已核对 {len(grant.stats)} 步")
     return True
