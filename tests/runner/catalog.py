@@ -11,6 +11,16 @@ CATEGORIES = ("setup", "session", "realtime", "actions", "desktop", "apps",
 SCOPES = ("Offline", "Desktop", "RealApps", "Device", "Online")
 
 
+# 只对显式要求外部资源的已有类允许离线跳过。新增跳过要单独审查。
+OPT_IN = (
+    "tests.desktop.test_desktop.WindowTest.", "tests.desktop.test_family_watch.FamilyWatch.",
+    "tests.desktop.test_window_tree.MultiWindow.", "tests.desktop.test_background.ChildWindowTests.",
+    "tests.desktop.test_background.CoveredWindowTests.", "tests.desktop.test_watch.OwnedWindowTest.",
+    "tests.providers.test_providers.LiveProviderTest.",
+    "tests.vision.test_gpu_ocr_device.GPUDeviceTest.",
+)
+
+
 def methods(category):
     """使用静态声明建立本次预期集合，独立于 unittest 的实际发现结果。"""
     result = {}
@@ -51,6 +61,10 @@ def cases():
         if (key != path.parent.name or key in result or group not in CATEGORIES
                 or item["scope"] not in SCOPES or not item["goal"] or not item["checks"]):
             raise ValueError(f"用例定义无效或重复 {key}")
+        if "tasks" in item:
+            if item["scope"] != "Offline" or "targets" in item:
+                raise ValueError("任务库仅能引用离线工程检查")
+            item["targets"] = list(dict.fromkeys(key for task in item["tasks"] for key in task["checks"]))
         item["category"] = group
         result[key] = item
     return result
@@ -69,10 +83,16 @@ def plan(category, scope, case):
         if scope != chosen["scope"]:
             pending.append(f"此用例需要显式选择 {chosen['scope']}")
         items = chosen["targets"]
-        known = {key for group in groups.values() for key in group}
+        # 任务可同时覆盖调度层与应用端，离线测试仍须属于工程已有的 unittest 清单。
+        inventory = methods(None) if category and "tasks" in chosen else groups
+        known = {key for group in inventory.values() for key in group}
+        if "tasks" in chosen:
+            groups = {name: keys for name, keys in inventory.items() if set(keys).intersection(items)}
         if not items or len(items) != len(set(items)):
             raise ValueError("用例没有目标或包含重复目标")
         for key in items:
+            if "tasks" in chosen and (key not in known or key.startswith(OPT_IN)):
+                raise ValueError(f"任务引用了非离线检查 {key}")
             if key not in known and not (
                 key.startswith(f"tests.{chosen['category']}.flows.") and all(x.isidentifier() for x in key.split("."))
                 and ROOT.joinpath(*key.split(".")).with_suffix(".py").is_file()

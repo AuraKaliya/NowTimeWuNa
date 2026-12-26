@@ -7,16 +7,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from .catalog import ROOT, TESTS
-
-# 只对显式要求外部资源的已有类允许离线跳过。新增跳过要单独审查。
-OPT_IN = (
-    "tests.desktop.test_desktop.WindowTest.", "tests.desktop.test_family_watch.FamilyWatch.",
-    "tests.desktop.test_window_tree.MultiWindow.", "tests.desktop.test_background.ChildWindowTests.",
-    "tests.desktop.test_background.CoveredWindowTests.", "tests.desktop.test_watch.OwnedWindowTest.",
-    "tests.providers.test_providers.LiveProviderTest.",
-    "tests.vision.test_gpu_ocr_device.GPUDeviceTest.",
-)
+from .catalog import ROOT, TESTS, OPT_IN
 
 
 def isolate(scope):

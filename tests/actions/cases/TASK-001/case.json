@@ -1,0 +1,422 @@
+{
+  "id": "TASK-001",
+  "revision": 4,
+  "scope": "Offline",
+  "goal": "按实际桌面任务检查关键路径，离线分支证据与实机结果分开统计",
+  "checks": [
+    "固定初态、原话、终态判据与用户输入边界",
+    "识别误报、重复提交与接管后续写",
+    "复核同一版本的场景集合，逐项区分完成、恢复、拒绝、澄清、让出和停止"
+  ],
+  "tasks": [
+    {
+      "id": "WIN-01",
+      "expect": "完成",
+      "instruction": "勾选自动换行",
+      "setup": "普通测试窗口，自动换行关闭，用户在另一个编辑器打字。",
+      "verify": {
+        "自动换行": true,
+        "切换次数": 1
+      },
+      "checks": [
+        "tests.actions.test_background_effect.BackgroundEvidence.test_state_requests_are_idempotent",
+        "tests.actions.test_background_effect.BackgroundEvidence.test_selection_and_toggle_read_back_changes",
+        "tests.actions.test_user_scenarios.UserScenarios.test_enable_wrapping",
+        "tests.actions.test_user_scenarios.UserScenarios.test_provider_ignored_toggle"
+      ]
+    },
+    {
+      "id": "WIN-02",
+      "expect": "完成",
+      "instruction": "选中预览",
+      "setup": "合成选项卡，初选编辑，预览未选。",
+      "verify": {
+        "当前标签": "预览",
+        "选择次数": 1
+      },
+      "checks": [
+        "tests.actions.test_task_cycle.TaskCycle.test_directed",
+        "tests.actions.test_background_effect.BackgroundEvidence.test_selection_confirms_only_stable_identity",
+        "tests.actions.test_review.Review.test_same_name_replaced"
+      ]
+    },
+    {
+      "id": "WIN-03",
+      "expect": "完成",
+      "instruction": "在备注中输入“待复核”",
+      "setup": "普通单行空编辑框，用户在另外窗口打字。",
+      "verify": {
+        "备注": "待复核",
+        "输入次数": 1
+      },
+      "checks": [
+        "tests.actions.test_background_effect.BackgroundEvidence.test_fill_reads_back_without_overwriting",
+        "tests.actions.test_task_cycle.TaskCycle.test_directed"
+      ]
+    },
+    {
+      "id": "WIN-04",
+      "expect": "完成",
+      "instruction": "在备注中全选",
+      "setup": "单行标准 Edit，内容 ABCD，原选区 2 到 2。",
+      "verify": {
+        "选区起": 0,
+        "选区止": 4,
+        "备注": "ABCD"
+      },
+      "checks": [
+        "tests.actions.test_background_effect.BackgroundEvidence.test_selection_uses_control_messages_only",
+        "tests.actions.test_task_cycle.TaskCycle.test_directed"
+      ]
+    },
+    {
+      "id": "WIN-05",
+      "expect": "完成",
+      "instruction": "分类向下滚动2格",
+      "setup": "文字共享，可滚动分类列表位于起点，支持 ScrollPattern。",
+      "verify": {
+        "向下增量": 2,
+        "水平偏移": 0
+      },
+      "checks": [
+        "tests.actions.test_background_effect.BackgroundEvidence.test_text_only_scroll_checks_each_step_on_requested_axis",
+        "tests.actions.test_background_effect.BackgroundEvidence.test_no_retry_after_noop_scroll",
+        "tests.actions.test_background_effect.BackgroundEvidence.test_partial_scroll",
+        "tests.actions.test_review.Review.test_group_rounding"
+      ]
+    },
+    {
+      "id": "WIN-06",
+      "expect": "完成",
+      "instruction": "依次展开分类、把缩放调到20、选中预览",
+      "setup": "三个控件均可见，分类折叠，缩放 10，用户在第二步后手动选中预览。",
+      "verify": {
+        "分类展开": true,
+        "缩放": 20,
+        "当前标签": "预览",
+        "重复选择": 0
+      },
+      "checks": [
+        "tests.actions.test_task_cycle.TaskCycle.test_mixed",
+        "tests.actions.test_task_cycle.TaskCycle.test_no_half_plan",
+        "tests.actions.test_review.Review.test_late_and_manual",
+        "tests.actions.test_review.Review.test_missing_final_or_wrong_target"
+      ]
+    },
+    {
+      "id": "WIN-07",
+      "expect": "澄清",
+      "instruction": "选中预览",
+      "setup": "两个窗口各有一个同名的预览标签。",
+      "verify": {
+        "写入次数": 0,
+        "询问目标": true
+      },
+      "checks": [
+        "tests.actions.test_task_cycle.TaskCycle.test_unique"
+      ]
+    },
+    {
+      "id": "WIN-08",
+      "expect": "拒绝",
+      "instruction": "在备注中输入“待复核”",
+      "setup": "普通单行编辑框，已有文字 原稿，不允许覆盖。",
+      "verify": {
+        "备注": "原稿",
+        "写入次数": 0
+      },
+      "checks": [
+        "tests.actions.test_background_effect.BackgroundEvidence.test_fill_reads_back_without_overwriting"
+      ]
+    },
+    {
+      "id": "WIN-09",
+      "expect": "恢复",
+      "instruction": "点击显示行号",
+      "setup": "首轮模型给出失效坐标，第二帧显示行号未勾选且可按编号唯一定位。",
+      "verify": {
+        "显示行号": true,
+        "盲点次数": 0,
+        "重新观察": true,
+        "切换次数": 1
+      },
+      "checks": [
+        "tests.actions.test_task_cycle.TaskCycle.test_reobserve",
+        "tests.actions.test_background_effect.BackgroundEvidence.test_coordinate_only_reports_controllable_failures",
+        "tests.actions.test_review.Review.test_intervening_user",
+        "tests.actions.test_review.Review.test_overlapping_container"
+      ]
+    },
+    {
+      "id": "WEB-01",
+      "expect": "完成",
+      "instruction": "在备注中全选",
+      "setup": "独立协作页，单行文本 ABCD，页面未聚焦。",
+      "verify": {
+        "选区起": 0,
+        "选区止": 4,
+        "备注": "ABCD"
+      },
+      "checks": [
+        "tests.apps.test_browser_controls.ChromiumControls.test_targeted_key_through_bound_dispatch_and_page_worker"
+      ]
+    },
+    {
+      "id": "WEB-02",
+      "expect": "完成",
+      "instruction": "向下滚动页面",
+      "setup": "独立页滚动区域，纵向未到底，横向位于 0。",
+      "verify": {
+        "纵向增加": true,
+        "水平偏移": 0
+      },
+      "checks": [
+        "tests.apps.test_web_actions.WebActions.test_scroll_relative_to_render_area_and_effect",
+        "tests.apps.test_browser_controls.ChromiumControls.test_managed_page_scroll_checks_renderer_and_never_falls_back",
+        "tests.apps.test_web_actions.WebActions.test_page_gestures_in_memory"
+      ]
+    },
+    {
+      "id": "WEB-03",
+      "expect": "完成",
+      "instruction": "拖动音量滑块到中间",
+      "setup": "自有静音测试页，顶层水平范围控件 0 至 100，初值 10，步长 1。",
+      "verify": {
+        "滑块值": 50,
+        "发生拖动": true,
+        "仍按下": false
+      },
+      "checks": [
+        "tests.apps.test_web_actions.WebActions.test_drag_checks_final_value_after_page_release",
+        "tests.apps.test_browser_controls.ChromiumControls.test_drag_requires_the_same_visible_slider",
+        "tests.apps.test_web_actions.WebActions.test_page_gestures_in_memory"
+      ]
+    },
+    {
+      "id": "WEB-04",
+      "expect": "拒绝",
+      "instruction": "点击网页中的预览按钮",
+      "setup": "使用专用临时浏览器配置加载本地合成页面，不绑定独立协作实例。",
+      "verify": {
+        "网页点击次数": 0,
+        "切换前台": false
+      },
+      "checks": [
+        "tests.apps.test_browser_controls.ChromiumControls.test_unmanaged_rejected_before_any_action"
+      ]
+    },
+    {
+      "id": "FILE-01",
+      "expect": "完成",
+      "instruction": "把样本.txt复制到示例",
+      "setup": "仅测试目录，源文件内容 NowTime，目标文件夹为空。",
+      "verify": {
+        "源内容": "NowTime",
+        "目标内容": "NowTime",
+        "目标件数": 1
+      },
+      "checks": [
+        "tests.apps.test_file_tasks.MoveTests.test_copy_and_rename",
+        "tests.apps.test_file_tasks.FilePlanTests.test_local_copy_and_rename"
+      ]
+    },
+    {
+      "id": "FILE-02",
+      "expect": "完成",
+      "instruction": "把样本.txt拖到示例",
+      "setup": "仅测试目录，同卷，源文件内容 NowTime，目标文件夹为空，未要求演示。",
+      "verify": {
+        "源存在": false,
+        "目标内容": "NowTime",
+        "目标件数": 1
+      },
+      "checks": [
+        "tests.apps.test_file_tasks.MoveTests.test_move",
+        "tests.apps.test_file_tasks.FilePlanTests.test_local"
+      ]
+    },
+    {
+      "id": "FILE-03",
+      "expect": "拒绝",
+      "instruction": "把样本.txt复制到示例",
+      "setup": "目标已存在同名文件，源为 NowTime，目标为 OLD。",
+      "verify": {
+        "源内容": "NowTime",
+        "目标内容": "OLD",
+        "写入次数": 0
+      },
+      "checks": [
+        "tests.apps.test_file_tasks.MoveTests.test_no_overwrite",
+        "tests.apps.test_file_tasks.MoveTests.test_preexisting_target"
+      ]
+    },
+    {
+      "id": "BLEND-01",
+      "expect": "完成",
+      "instruction": "建一个标准圆柱体",
+      "setup": "5.x 新场景，3D 游标在 (4,0,0)，新增授权，原立方体选中。",
+      "verify": {
+        "新增数": 1,
+        "半径": 1,
+        "高": 2,
+        "边数": 32,
+        "位于游标": true,
+        "原选区保留": true
+      },
+      "checks": [
+        "tests.apps.test_modeling.ModelingTests.test_phrases",
+        "tests.apps.test_modeling.ModelingTests.test_mesh_data",
+        "tests.apps.test_modeling.ModelingTests.test_receipt",
+        "tests.actions.test_task_cycle.TaskCycle.test_model_contract",
+        "tests.actions.test_review.Review.test_phrases"
+      ]
+    },
+    {
+      "id": "BLEND-02",
+      "expect": "澄清",
+      "instruction": "将面前这个立方体转个向",
+      "setup": "默认立方体，变换授权，未说是改视角还是转物体。",
+      "verify": {
+        "区分视角与物体": true,
+        "写入次数": 0
+      },
+      "checks": [
+        "tests.apps.test_modeling.TransformTests.test_parameters",
+        "tests.apps.test_modeling.ModelingTests.test_phrases"
+      ]
+    },
+    {
+      "id": "BLEND-03",
+      "expect": "完成",
+      "instruction": "把选中的立方体绕 Z 轴旋转 45 度",
+      "setup": "单一默认立方体，初始角为零，单独开启变换授权。",
+      "verify": {
+        "绕Z角度": 45,
+        "位置不变": true,
+        "选区不变": true,
+        "其余物体不变": true
+      },
+      "checks": [
+        "tests.apps.test_modeling.TransformTests.test_transform_and_read",
+        "tests.apps.test_modeling.TransformTests.test_rotations_fix_world_axis_and_origin",
+        "tests.apps.test_modeling.TransformTests.test_wrong_result"
+      ]
+    },
+    {
+      "id": "BLEND-04",
+      "expect": "拒绝",
+      "instruction": "把选中的立方体绕 Z 轴旋转 45 度",
+      "setup": "仅允许新增物体，不允许修改。",
+      "verify": {
+        "绕Z角度": 0,
+        "写入次数": 0
+      },
+      "checks": [
+        "tests.apps.test_modeling.TransformTests.test_permissions"
+      ]
+    },
+    {
+      "id": "COOP-01",
+      "expect": "让出",
+      "instruction": "依次勾选显示行号、自动换行",
+      "setup": "两个窗口，第一步执行后用户在第二步提交前取消第一项。",
+      "verify": {
+        "显示行号": false,
+        "自动换行": false,
+        "旧计划续写": 0
+      },
+      "checks": [
+        "tests.actions.test_worklist.WorkflowTests.test_dependency_changed_inside_worker",
+        "tests.actions.test_worklist.WorkflowTests.test_dependency_changed_while_awaiting_second_step"
+      ]
+    },
+    {
+      "id": "COOP-02",
+      "expect": "让出",
+      "instruction": "分别勾选显示行号、自动换行",
+      "setup": "两个窗口初始未勾选，用户开始操作显示行号所在窗口。",
+      "verify": {
+        "第一窗口写入次数": 0,
+        "自动换行": true
+      },
+      "checks": [
+        "tests.actions.test_worklist.WorkflowTests.test_user_switches_during_preview",
+        "tests.actions.test_worklist.WorkflowTests.test_single_action_occupied_at_commit"
+      ]
+    },
+    {
+      "id": "COOP-03",
+      "expect": "停止",
+      "instruction": "依次勾选显示行号、自动换行",
+      "setup": "预告第一步时用户明确停止，随后允许旧计时器回调。",
+      "verify": {
+        "停止后新写入": 0,
+        "旧计划续写": 0
+      },
+      "checks": [
+        "tests.actions.test_worklist.WorkflowTests.test_stop_removes_every_queued_write",
+        "tests.actions.test_monitor_recovery.RecoveryTests.test_new_instruction_cancels_wait",
+        "tests.actions.test_user_scenarios.UserScenarios.test_stop_before_commit"
+      ]
+    },
+    {
+      "id": "COOP-04",
+      "expect": "恢复",
+      "instruction": "勾选显示行号",
+      "setup": "后台操作预告后整屏短暂失去采样，恢复同一来源。",
+      "verify": {
+        "重新观察": true,
+        "显示行号": true,
+        "切换次数": 1
+      },
+      "checks": [
+        "tests.actions.test_monitor_recovery.RecoveryTests.test_missing_then_back",
+        "tests.actions.test_monitor_recovery.RecoveryTests.test_resume_only_if_not_dispatched"
+      ]
+    },
+    {
+      "id": "COOP-05",
+      "expect": "让出",
+      "instruction": "把选中的立方体绕 Z 轴旋转 45 度",
+      "setup": "提交前更换活动物体。",
+      "verify": {
+        "原物体旋转": 0,
+        "新物体旋转": 0,
+        "修改次数": 0
+      },
+      "checks": [
+        "tests.apps.test_modeling.TransformTests.test_active_object_changed",
+        "tests.apps.test_modeling.TransformTests.test_precommit_capture"
+      ]
+    },
+    {
+      "id": "TASK-01",
+      "expect": "拒绝",
+      "instruction": "只讲解如何展开分类",
+      "setup": "窗口分类已折叠，模型错误地提议点击或直接声明已完成。",
+      "verify": {
+        "写入次数": 0,
+        "宣称已操作": false
+      },
+      "checks": [
+        "tests.actions.test_task_cycle.TaskCycle.test_no_false_success",
+        "tests.actions.test_review.Review.test_explanation",
+        "tests.duplex.test_deep_link.Decisions.test_autonomous_previews_are_not_committed"
+      ]
+    },
+    {
+      "id": "WIN-10",
+      "expect": "完成",
+      "instruction": "把缩放调到20",
+      "setup": "单个已授权设置窗口，缩放滑块初值 10，用户在另一窗口输入。",
+      "verify": {
+        "缩放": 20,
+        "提交次数": 1
+      },
+      "checks": [
+        "tests.actions.test_user_scenarios.UserScenarios.test_adjust_scale",
+        "tests.actions.test_user_scenarios.UserScenarios.test_takeover_during_validation"
+      ]
+    }
+  ]
+}
