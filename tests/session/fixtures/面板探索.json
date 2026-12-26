@@ -1,0 +1,27 @@
+{
+  "revision": 1,
+  "checks": {
+    "DISC-01": [
+      "tests.desktop.test_explore.ExploreTests.test_dynamic_button_then_tab",
+      "tests.actions.test_daily.DailyTests.test_query_grants_no_write",
+      "tests.session.test_daily_review.DailyReviewTests.test_business"
+    ],
+    "DISC-02": [
+      "tests.desktop.test_explore.ExploreTests.test_explicit_writes_checked_against_latest_state",
+      "tests.desktop.test_explore.ExploreTests.test_no_overwrite_or_indirect_grant",
+      "tests.session.test_daily_review.DailyReviewTests.test_business"
+    ]
+  },
+  "tasks": [
+    {
+      "id": "DISC-01",
+      "case": {},
+      "instruction": "在共享窗口逐层查找松岭项目正式版的批次编号，告诉我编号。"
+    },
+    {
+      "id": "DISC-02",
+      "case": {},
+      "instruction": "在共享窗口逐层查找松岭项目正式版，勾选显示摘要，然后在备注中输入「复核完毕」，告诉我批次编号。"
+    }
+  ]
+}

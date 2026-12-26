@@ -4,7 +4,8 @@ from nowtime.adapters.windows import monitors
 from tests.support.paths import PROJECT_ROOT
 from tests.apps.fixtures.explorer import ExplorerFixture, _input_state, _measure
 from tests.support.offline import offline
-from tests.support.qt import until
+from tests.support.qt import until as wait_qt
+from tests.desktop.fixtures.task_host import check_session_input
 import os
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -50,6 +51,24 @@ class FileFixture(ExplorerFixture):
                         self.shell_title = gui.GetWindowText(self.root)
                     break
         super().close()
+
+
+def until(test, timeout=12):
+    """等待窗口与回执时同步检查用户输入，异常由外层停止会话并清理夹具。"""
+    def ready():
+        """应用每处理一轮事件就复查最初的输入时刻。"""
+        check_session_input()
+        return test()
+
+    check_session_input()
+    wait_qt(ready, timeout)
+
+
+def send(panel, text):
+    """从专用面板发出下一条指令前复查，不能把用户接管解释为可继续操作。"""
+    panel.entry.setPlainText(text)
+    check_session_input()
+    panel.go.click()
 
 
 def idle():
@@ -176,6 +195,7 @@ def exercise(c, fixture):
                 snap = fixture.snapshot()
                 index = next(i for i, node in enumerate(snap.controls, 1) if node.name == SAMPLE)
                 with ThreadPoolExecutor(max_workers=1) as worker:
+                    check_session_input()
                     job = worker.submit(background.execute, snap, {"type": "click", "id": index})
                     until(job.done)
                     job.result()
@@ -191,8 +211,7 @@ def exercise(c, fixture):
                 gui.SetWindowPos(fixture.root, wc.HWND_TOPMOST, 0, 0, 0, 0,
                                  wc.SWP_NOMOVE | wc.SWP_NOSIZE | wc.SWP_NOACTIVATE)
                 assert rect == desktop._rect(fixture.hwnd)
-                panel.entry.setPlainText("演示拖到星期三的文件夹里")
-                panel.go.click()
+                send(panel, "演示拖到星期三的文件夹里")
                 assert c.busy and src.exists()
                 changed.clear()
                 until(lambda: c.pending or not c.busy)
@@ -210,6 +229,7 @@ def exercise(c, fixture):
                 assert not panel.thumbnail.show_marker
                 for selected in ("preview", "hidden", "desktop"):
                     option = next(a for a in panel.pointer_options.actions() if a.data() == selected)
+                    check_session_input()
                     option.trigger()
                     assert panel.overlay.isVisible() == (selected == "desktop")
                     assert panel.thumbnail.show_marker == (selected == "preview")
@@ -236,8 +256,7 @@ def exercise(c, fixture):
                             and src.name not in names)
 
                 until(updated, 15)
-                panel.entry.setPlainText("把普通移动测试拖到星期一文件夹里")
-                panel.go.click()
+                send(panel, "把普通移动测试拖到星期一文件夹里")
                 until(lambda: not c.busy)
                 assert moved.exists() and not normal.exists(), panel.last.toPlainText()
                 assert moved.read_bytes() == DATA
@@ -248,8 +267,7 @@ def exercise(c, fixture):
                     print("After move", s.stale, s.latest_version, s.feed._latest and s.feed._latest.version,
                           "real item count", len(fixture.snapshot().controls))
                     raise
-                panel.entry.setPlainText("打开星期三")
-                panel.go.click()
+                send(panel, "打开星期三")
                 until(lambda: not c.busy)
                 assert "已打开指定文件夹" in panel.last.toPlainText(), panel.last.toPlainText()
                 print("PASS verified folder open")
@@ -261,6 +279,7 @@ def exercise(c, fixture):
             assert not stats["read_failed"]
             assert not stats["overlay_activated"]
             assert not stats["progress_activated"]
+            check_session_input()
             assert not stats["visible_focus_changed"] or stats["input_changed"]
             assert not stats["pointer_changed"] or stats["input_changed"]
             print("PASS Explorer move, drop, recovery, pointer modes, input monitoring")
@@ -281,7 +300,9 @@ def main():
     live2d.init()
     until(idle, 35)
     try:
+        check_session_input()
         with offline(), FileFixture() as fixture:
+            check_session_input()
             left = max(0, app.primaryScreen().availableGeometry().right() - 295)
             c = Companion(Settings(pos=[left, 32], size=260, read_aloud=False), prefs_path=BASE / "qa-pointer.json")
             try:

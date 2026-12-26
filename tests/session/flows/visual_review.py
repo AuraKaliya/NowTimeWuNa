@@ -6,7 +6,7 @@ import json
 import re
 from statistics import median
 
-from tests.session.flows import daily_review as base, visual
+from tests.session.flows import daily_review as base, panel_rules as visual
 from tests.session.flows.daily_review import _check, _number
 
 
@@ -125,10 +125,16 @@ def _events(stats, data, expected=False):
 
 def review(report):
     """只汇总完整复核通过的单项，按原始监测另外累计所有已记录的干扰。"""
-    tasks = visual.plan(["all"])
-    keys = [t["id"] for t in tasks]
+    return _review(report, None)
+
+
+def _review(report, selection):
+    """定向核对只能从调用方给出的范围取得分母，不读取报告自称的子集。"""
+    keys = [t["id"] for t in visual.plan(["all"])]
     spec = visual.benchmark.library(visual.KEY)
     _check(spec["revision"] == visual.REVISION and len(keys) == 15, "请复查 TASK-003 修订与任务分母")
+    if selection is not None:
+        keys = base.select(keys, selection)
     problems, checks, totals, durations = [], {}, Counter(), []
     events = Counter(dict.fromkeys(["失焦", "失活", "预期交接", "全局输入", *sorted(base._FLAGS)], 0))
     if type(report) is not dict:
@@ -155,7 +161,7 @@ def review(report):
         rows = []
     ids = [r["编号"] for r in rows]
     if report.get("计划") != keys or ids != keys:
-        problems.append("需按库顺序完整执行 15 项，每项一次")
+        problems.append(f"需按库顺序完整执行 {len(keys)} 项，每项一次")
     for key in keys:
         issues = checks[key] = []
         if ids.count(key) != 1:
@@ -179,7 +185,7 @@ def review(report):
             durations.append(row["耗时毫秒"])
     for r in rows:
         _events(events, r.get("启动"))
-        _events(events, r, r["编号"] in _TRANSFER and not checks[r["编号"]])
+        _events(events, r, r["编号"] in _TRANSFER and checks.get(r["编号"]) == [])
     passed = sum(not errors for errors in checks.values())
     if durations:
         totals.update({"中位毫秒": median(durations), "最长毫秒": max(durations)})

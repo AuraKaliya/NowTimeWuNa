@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from tests.desktop.fixtures.window import WindowFixture
+from tests.desktop.fixtures.task_host import check_session_input
 
 import queue
 import time
@@ -31,6 +32,7 @@ class FamilyWatch(WindowFixture):
     def wait_frame(self, hwnd, *, after=0):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
+            check_session_input()
             try:
                 kind, frame = self.events.get(timeout=0.2)
             except queue.Empty:

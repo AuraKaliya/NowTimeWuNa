@@ -206,7 +206,7 @@ def record(data, folder):
     temp.replace(folder / "实测.json")
 
 
-def run(tasks, typing, software, provider=None, library=benchmark.TASKS):
+def run(tasks, typing, software, provider=None, library=benchmark.TASKS, *, binding=None):
     """任一用户活动、证据缺失、进程退出异常或干扰都停止本批，保留未测行。"""
     idle = Idle()
     measure_case = measure
@@ -224,10 +224,16 @@ def run(tasks, typing, software, provider=None, library=benchmark.TASKS):
     data["观察"] = {}
     folder = ROOT / "build" / "task-runs" / uuid4().hex
     folder.mkdir(parents=True, exist_ok=False)
+    if binding is not None:
+        from tests.runner.external import local_passed
+
+        # 定向验收在首个动作前冻结任务顺序。只向调用方回传本轮实际创建的证据编号。
+        binding["run"] = folder.name
+        data.update(绑定=dict(binding), 已退出=False)
     print(folder.relative_to(ROOT), flush=True)
     record(data, folder)
     rows = {r["编号"]: r for r in data["实测"]}
-    failed = False
+    failed = blocked = False
     with (nullcontext() if provider else offline()):
         for task in tasks:
             case = task["id"]
@@ -241,6 +247,8 @@ def run(tasks, typing, software, provider=None, library=benchmark.TASKS):
                 row, audit = measure_case(task, typing, idle, checkpoint, provider)
                 trial = dict(data, 实测=[row], 观察={case: audit})
                 status = benchmark.score(trial)["逐项"][case]
+                if binding is not None and not local_passed(status, row, audit, typing):
+                    status = "未通过"
             except Exception as exc:
                 frames = []
                 node = exc.__traceback__
@@ -251,15 +259,23 @@ def run(tasks, typing, software, provider=None, library=benchmark.TASKS):
                 data["观察"].setdefault(case, {}).update(stop)
                 record(data, folder)
                 print(case, "未测", stop, flush=True)
-                return 2
+                blocked = True
+                break
             rows[case].update(row)
             data["观察"][case] = audit
             record(data, folder)
             print(case, status, row["响应"], row["耗时毫秒"], flush=True)
             failed |= status != "通过"
             if row["借用前台输入"] or any(row["干扰"].values()):
-                return 2
-    return int(failed)
+                blocked = True
+                break
+            if binding is not None and failed:
+                break
+    if binding is not None:
+        # 中止异常可能涉及夹具退出失败，保留未知状态，不补造已退出结论。
+        data.update(已退出=not any("中止" in item for item in data["观察"].values()))
+        record(data, folder)
+    return 2 if blocked else int(failed)
 
 
 def main(argv=None):

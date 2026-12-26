@@ -86,6 +86,13 @@ class Idle:
             raise Interrupted("桌面或按键状态不稳定")
 
 
+def check_session_input():
+    """旧专项与子进程继承总控的输入基线，观察到改变后即使再空闲也禁止发令。"""
+    stamp = os.environ.get("NOWTIME_TEST_IDLE_STAMP")
+    if stamp is not None and str(Idle().last) != stamp:
+        raise Interrupted("专项执行期间有用户输入")
+
+
 class Host:
     """与独立进程以有限命令通信。关闭只针对当前子进程的管道。"""
 

@@ -65,13 +65,27 @@ class Result(unittest.TextTestResult):
         super().__init__(*args, **kwargs)
         self.passed = []
 
+    def addFailure(self, test, err):
+        """在 unittest 格式化详细断言前提取可安全保留的定位。"""
+        if self.on_failure:
+            self.on_failure(test, err)
+        super().addFailure(test, err)
+
+    def addError(self, test, err):
+        """记录异常位置，保留原运行器的失败统计。"""
+        if self.on_failure:
+            self.on_failure(test, err)
+        super().addError(test, err)
+
+    on_failure = None
+
     def addSuccess(self, test):
         """保留 unittest 报告的实际成功方法。"""
         self.passed.append(test.id())
         super().addSuccess(test)
 
 
-def run(plan):
+def run(plan, on_failure=None):
     """执行当前作用域，设备测试额外核实算子，外部场景只调用声明的流程。"""
     isolate(plan["scope"])
     checks = []
@@ -89,7 +103,13 @@ def run(plan):
             code = subprocess.run([sys.executable, "-B", "-E", "-X", "utf8", "-m", target], cwd=ROOT).returncode
             checks.append([target, "failed" if code else "passed"])
         return int(any(row[1] == "failed" for row in checks)), checks
-    result = unittest.TextTestRunner(resultclass=Result, verbosity=1).run(select(plan))
+    def make_result(*args, **kwargs):
+        """定位回调仅属于本次运行。"""
+        result = Result(*args, **kwargs)
+        result.on_failure = on_failure
+        return result
+
+    result = unittest.TextTestRunner(resultclass=make_result, verbosity=1).run(select(plan))
     checks.extend([key, "passed"] for key in result.passed)
     checks.extend([test.id(), "failed"] for test, _ in result.failures + result.errors)
     for test, reason in result.skipped:

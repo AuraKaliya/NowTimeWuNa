@@ -1,0 +1,228 @@
+{
+  "CanvasDrag": {
+    "title": "画布拖动与接管释放",
+    "skills": ["nowtime-background", "nowtime-desktop"],
+    "paths": ["nowtime/adapters/windows/canvas.py", "tests/desktop/fixtures/canvas_window.py"],
+    "l1": ["tests.desktop.test_canvas.CanvasOperations", "tests.desktop.test_canvas.DragReleaseTests"],
+    "tasks": ["PIX-04", "RACE-04"]
+  },
+  "Canvas": {
+    "title": "自绘图形识别、定位与像素回读",
+    "skills": ["nowtime-desktop", "nowtime-background"],
+    "paths": ["nowtime/adapters/windows/canvas.py", "nowtime/adapters/vision/shapes.py", "tests/desktop/fixtures/canvas_window.py", "tests/session/flows/visual*.py"],
+    "l1": ["tests.desktop.test_visual_shapes", "tests.desktop.test_canvas.CanvasOperations", "tests.desktop.test_canvas.DragReleaseTests", "tests.session.test_visual_review"],
+    "l2": ["tests.desktop.test_canvas.CanvasSurface", "tests.actions.test_visual_library"],
+    "tasks": ["PIX-*", "RACE-*"]
+  },
+  "InputConflict": {
+    "title": "输入归属、焦点与用户接管",
+    "skills": ["nowtime-background", "nowtime-desktop"],
+    "paths": ["nowtime/adapters/windows/input_*.py", "nowtime/application/collaboration.py", "nowtime/application/actions/worklist.py",
+      "nowtime/adapters/windows/background.py", "tests/desktop/fixtures/task_host.py", "tests/desktop/flows/background_flow.py"],
+    "l1": ["tests.desktop.test_input_events", "tests.actions.test_input_state", "tests.actions.test_reference_motion", "tests.desktop.test_canvas.DragReleaseTests"],
+    "l2": ["tests.actions.test_worklist", "tests.actions.test_collaboration", "tests.apps.test_routing", "tests.desktop.test_background"],
+    "tasks": ["COOP-*", "RACE-*", "PRO-03",
+      "PRO-04", "HALT-*"],
+    "cases": ["WATCH-001"]
+  },
+  "VirtualMouse": {
+    "title": "虚拟鼠标、后台操作和实际生效",
+    "skills": ["nowtime-background", "nowtime-desktop"],
+    "paths": ["nowtime/application/actions/pointer.py", "nowtime/ui/pointer_overlay.py", "nowtime/adapters/windows/background.py",
+      "nowtime/adapters/windows/input_*.py", "tests/desktop/fixtures/background_window.py", "tests/apps/flows/virtual_mouse_flow.py",
+      "CheckDesktop.cmd"],
+    "l1": ["tests.actions.test_reference_motion"],
+    "l2": ["tests.desktop.test_background", "tests.actions.test_virtual_pointer", "tests.actions.test_background_effect"],
+    "tasks": ["WIN-*", "WEB-*", "PIX-04",
+      "RACE-04", "FILE-01"],
+    "cases": ["FILE-001"]
+  },
+  "Window": {
+    "title": "窗口选择、跨屏、归属弹窗与持续观察",
+    "skills": ["nowtime-desktop"],
+    "paths": ["nowtime/adapters/windows/window*.py", "nowtime/adapters/windows/displays.py", "nowtime/adapters/windows/monitors.py",
+      "nowtime/adapters/windows/watch.py", "nowtime/adapters/windows/workspace.py", "tests/desktop/fixtures/window*.py",
+      "TestFamily.cmd", "CheckDesktop.cmd", "tools/workspace/*"],
+    "l1": ["tests.desktop.test_displays"],
+    "l2": ["tests.desktop.test_watch", "tests.desktop.test_family_watch", "tests.desktop.test_window_tree",
+      "tests.desktop.test_workspace", "tests.actions.test_monitor_recovery", "tests.session.test_work_session"],
+    "tasks": ["COOP-*", "WIN-*"],
+    "cases": ["WATCH-001"]
+  },
+  "Desktop": {
+    "title": "通用桌面控件与陌生应用探索",
+    "skills": ["nowtime-desktop", "nowtime-background"],
+    "paths": ["nowtime/adapters/windows/controls.py", "nowtime/adapters/windows/foreground.py", "nowtime/adapters/windows/handler.py",
+      "nowtime/adapters/windows/explore.py", "nowtime/adapters/apps/exploration.py", "tests/desktop/fixtures/practice.py",
+      "tests/desktop/fixtures/task_window.py", "tests/session/fixtures/面板探索.json", "TestWindow.cmd",
+      "CheckDesktop.cmd"],
+    "l1": ["tests.actions.test_contracts"],
+    "l2": ["tests.desktop.test_desktop", "tests.desktop.test_explore", "tests.actions.test_operations",
+      "tests.actions.test_user_scenarios", "tests.actions.test_review"],
+    "tasks": ["WIN-*", "DISC-*"]
+  },
+  "Launch": {
+    "title": "应用后台启动与焦点保护",
+    "skills": ["nowtime-apps", "nowtime-session"],
+    "paths": ["nowtime/adapters/windows/startup.py", "nowtime/bootstrap.py", "tests/apps/flows/real_*.py", "CheckRealApps.cmd"],
+    "l1": ["tests.apps.test_quiet_startup"],
+    "l2": ["tests.apps.test_routing", "tests.session.test_session"],
+    "tasks": ["DISC-*", "SORT-01", "LOOK-01"],
+    "cases": ["FILE-001"]
+  },
+  "Planning": {
+    "title": "任务调度、逐步规划与授权保护",
+    "skills": ["nowtime-desktop", "nowtime-realtime", "nowtime-providers"],
+    "paths": ["nowtime/application/actions/*.py", "nowtime/application/coordination.py", "nowtime/adapters/models/tool_calls.py",
+      "tests/desktop/fixtures/online_guard.py", "tests/desktop/flows/task*.py", "tests/desktop/flows/live_tasks.py"],
+    "l1": ["tests.actions.test_advice_claims", "tests.actions.test_contracts", "tests.actions.test_online_guard"],
+    "l2": ["tests.actions.test_online_planner", "tests.actions.test_task_cycle", "tests.actions.test_live_task_plan",
+      "tests.actions.test_worklist", "tests.actions.test_daily", "tests.actions.test_review"],
+    "tasks": ["TASK-*", "COOP-*", "HALT-*",
+      "DISC-*", "WIN-09"]
+  },
+  "TaskMemory": {
+    "title": "任务上下文、恢复与流程偏好",
+    "skills": ["nowtime-realtime"],
+    "paths": ["nowtime/application/task_memory.py", "nowtime/application/routines.py"],
+    "l1": ["tests.actions.test_task_memory"],
+    "l2": ["tests.actions.test_routines", "tests.actions.test_worklist"],
+    "tasks": ["HALT-*", "COOP-*"]
+  },
+  "WebTransfer": {
+    "title": "网页探索、报告读取与跨软件传递",
+    "skills": ["nowtime-apps", "nowtime-desktop"],
+    "paths": ["nowtime/adapters/apps/browser/discovery.py", "nowtime/adapters/apps/browser/explore.py", "nowtime/adapters/apps/browser/session.py",
+      "nowtime/application/actions/daily*.py", "nowtime/application/actions/workflow.py", "tests/apps/fixtures/atlas.py",
+      "tests/apps/fixtures/reports.py", "tests/desktop/fixtures/workflow_guard.py", "tests/desktop/flows/*workflow*.py",
+      "tests/session/flows/daily*.py"],
+    "l1": ["tests.actions.test_daily_values", "tests.actions.test_workflow_evidence", "tests.session.test_daily_checks"],
+    "l2": ["tests.actions.test_daily", "tests.actions.test_workflow", "tests.actions.test_workflow_guard",
+      "tests.apps.test_discovery", "tests.apps.test_atlas"],
+    "tasks": ["READ-*", "LOOK-*", "FLOW-*", "HALT-*"]
+  },
+  "Browser": {
+    "title": "协作浏览器、独立标签页与网页动作",
+    "skills": ["nowtime-apps"],
+    "paths": ["nowtime/adapters/apps/browser/*", "tests/apps/fixtures/browser.py", "tests/apps/flows/*web*.py", "tests/apps/flows/real_browser.py"],
+    "l1": ["tests.apps.test_web_semantic"],
+    "l2": ["tests.apps.test_browser_controls", "tests.apps.test_web_actions", "tests.apps.test_discovery", "tests.apps.test_routing"],
+    "tasks": ["WEB-*", "READ-*", "LOOK-*",
+      "FLOW-05", "FLOW-08"]
+  },
+  "Documents": {
+    "title": "文档内容、追加写入和选区",
+    "skills": ["nowtime-apps"],
+    "paths": ["nowtime/adapters/windows/document.py", "tests/apps/fixtures/journal.py"],
+    "l2": ["tests.apps.test_journal", "tests.actions.test_workflow"],
+    "tasks": ["EDIT-*", "FLOW-*"]
+  },
+  "Files": {
+    "title": "资源管理器、文件操作与回读",
+    "skills": ["nowtime-apps"],
+    "paths": ["nowtime/adapters/apps/explorer/*", "tests/apps/fixtures/shelf.py", "tests/apps/fixtures/explorer.py",
+      "tests/apps/flows/*explorer*.py", "tests/apps/flows/live_file_tasks.py", "CheckRealApps.cmd"],
+    "l1": ["tests.apps.test_file_tasks.FilePlanTests", "tests.apps.test_file_tasks.HiddenExtensionTests"],
+    "l2": ["tests.apps.test_file_tasks.MoveTests", "tests.apps.test_organize", "tests.apps.test_explorer_controls", "tests.apps.test_shelf"],
+    "tasks": ["FILE-*", "SORT-*", "FLOW-*"],
+    "cases": ["FILE-001"]
+  },
+  "Blender": {
+    "title": "Blender 专业建模、对象与选区修订",
+    "skills": ["nowtime-apps"],
+    "paths": ["nowtime/adapters/apps/blender/*", "nowtime/application/actions/object_surface.py", "nowtime/application/actions/extensions.py",
+      "tests/apps/fixtures/blender*.py", "tests/apps/flows/*blender*.py", "tests/session/flows/visual*.py"],
+    "l1": ["tests.apps.test_blender", "tests.apps.test_guidance", "tests.apps.test_blender_daily"],
+    "l2": ["tests.apps.test_modeling", "tests.apps.test_blender_tasks", "tests.actions.test_object_surface"],
+    "tasks": ["BLEND-*", "PRO-*"],
+    "cases": ["BLENDER-001"]
+  },
+  "Interruption": {
+    "title": "语音插话、附和与改口判断",
+    "skills": ["nowtime-voice", "nowtime-deepseek"],
+    "paths": ["nowtime/application/modes/interruptions.py", "nowtime/application/modes/floor.py", "nowtime/application/modes/duplex.py",
+      "tests/duplex/flows/deep_overlap.py", "CheckDeepSeek.cmd"],
+    "l1": ["tests.duplex.test_interruptions", "tests.duplex.test_deep_floor"]
+  },
+  "VoiceCancel": {
+    "title": "旧话轮、审批和语音取消",
+    "skills": ["nowtime-voice"],
+    "paths": ["nowtime/application/modes/duplex.py", "nowtime/application/session.py", "nowtime/adapters/audio/turn_audio.py", "nowtime/application/conversation/turns.py"],
+    "l2": ["tests.voice.test_voice_cancel"]
+  },
+  "Audio": {
+    "title": "音频、识别、回放与回声处理",
+    "skills": ["nowtime-voice"],
+    "paths": ["nowtime/adapters/audio/*", "tests/voice/fixtures/*", "requirements-voice.txt"],
+    "l2": ["tests.voice.test_voice", "tests.voice.test_duplex", "tests.voice.test_deep_audio", "tests.voice.test_native_audio"]
+  },
+  "Duplex": {
+    "title": "双工、预连接、预合成与迟到事件",
+    "skills": ["nowtime-deepseek", "nowtime-voice"],
+    "paths": ["nowtime/application/modes/duplex.py", "nowtime/adapters/audio/duplex.py", "nowtime/adapters/models/deepseek/*",
+      "tests/duplex/flows/*", "tools/diagnostics/verify_duplex.py", "CheckDeepSeek.cmd"],
+    "l1": ["tests.duplex.test_interruptions", "tests.duplex.test_deep_floor"],
+    "l2": ["tests.duplex.test_deep_link", "tests.voice.test_deep_audio", "tests.providers.test_deep_speech", "tests.voice.test_voice_cancel"]
+  },
+  "Provider": {
+    "title": "模型接口、兼容协议与凭据边界",
+    "skills": ["nowtime-providers"],
+    "paths": ["nowtime/adapters/models/compatible.py", "nowtime/adapters/models/tool_calls.py", "nowtime/adapters/models/deepseek/*",
+      "tests/providers/fixtures/*", "tools/diagnostics/*deepseek.py", "CheckDeepSeek.cmd"],
+    "l1": ["tests.providers.test_providers"],
+    "l2": ["tests.providers.test_deep_model", "tests.providers.test_deep_speech"],
+    "cases": ["LIVE-001"]
+  },
+  "Native": {
+    "title": "原生音视频、实时协议与工具授权",
+    "skills": ["nowtime-native"],
+    "paths": ["nowtime/application/modes/native*.py", "nowtime/adapters/models/live/*", "tests/native/fixtures/*",
+      "tests/native/flows/*", "CheckNative.cmd"],
+    "l1": ["tests.native.test_native_protocol", "tests.native.test_qwen_live"],
+    "l2": ["tests.native.test_native_tools", "tests.native.test_native_wire", "tests.voice.test_native_audio"]
+  },
+  "Realtime": {
+    "title": "实时观察、意图分析与会话处理",
+    "skills": ["nowtime-realtime"],
+    "paths": ["nowtime/application/conversation/*", "nowtime/application/modes/standard.py", "nowtime/application/session.py", "tests/realtime/flows/*"],
+    "l1": ["tests.realtime.test_local_intent", "tests.realtime.test_interaction"],
+    "l2": ["tests.realtime.test_awareness", "tests.realtime.test_realtime", "tests.session.test_session"],
+    "tasks": ["TASK-*", "COOP-*"]
+  },
+  "Panel": {
+    "title": "面板、授权、桌宠与会话生命周期",
+    "skills": ["nowtime-session", "nowtime-live2d"],
+    "paths": ["nowtime/ui/*", "nowtime/application/session.py", "nowtime/bootstrap.py",
+      "tests/session/flows/panel_preview.py", "tests/session/flows/acceptance.py", "tools/assets/*"],
+    "l2": ["tests.session.test_panel", "tests.session.test_session", "tests.session.test_work_session"],
+    "tasks": ["DISC-*", "HALT-*"]
+  },
+  "Vision": {
+    "title": "本地识字、GPU 运行环境与视觉服务",
+    "skills": ["nowtime-desktop"],
+    "paths": ["nowtime/adapters/vision/ocr/*", "nowtime/adapters/vision/local_vision.py", "tools/vision/*",
+      "tools/diagnostics/verify_ocr.py", "tests/vision/*", "requirements-ocr*.txt"],
+    "l2": ["tests.vision.test_gpu_ocr", "tests.vision.test_gpu_ocr_device"],
+    "cases": ["VISION-001"]
+  },
+  "Setup": {
+    "title": "配置、安装、工程结构和交付",
+    "skills": ["nowtime-engineering", "nowtime-release"],
+    "paths": ["nowtime/paths.py", "nowtime/__main__.py", "nowtime/adapters/settings.py",
+      "Setup.ps1", "paths.default.json", "tools/launcher/*",
+      "tools/release/*", "tests/setup/flows/*", "VERSION"],
+    "l1": ["tests.setup.test_structure"],
+    "l2": ["tests.setup.test_installer", "tests.setup.test_paths", "tests.setup.test_release"]
+  },
+  "TestSystem": {
+    "title": "测试计划、证据核对与运行器",
+    "skills": ["nowtime-engineering"],
+    "paths": ["tests/runner/*", "tests/run/*", "Test.ps1",
+      "tests/actions/benchmark.py", "tests/session/flows/*review.py", "tests/session/flows/panel_batch.py",
+      "tests/*/cases/*", "tests/session/flows/panel_rules.py"],
+    "l1": ["tests.actions.test_benchmark", "tests.session.test_daily_review", "tests.session.test_daily_checks", "tests.session.test_visual_review"],
+    "l2": ["tests.actions.test_live_task_plan", "tests.actions.test_visual_library", "tests.setup.test_feature_index",
+      "tests.setup.test_external_runner", "tests.session.test_panel_scope", "tests.setup.test_regression",
+      "tests.setup.test_regression_review"]
+  }
+}

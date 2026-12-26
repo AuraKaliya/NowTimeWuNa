@@ -13,13 +13,10 @@ from uuid import uuid4
 
 from tests.desktop.fixtures.task_host import Host, Idle, Interrupted, ROOT, Sentinel, TMP, compile_host
 from tests.desktop.flows import live_tasks, workflow_evidence
+from tests.session.flows import daily_review
 
 
-EXTRA = [
-    {"id": "DISC-01", "case": {}, "instruction": "在共享窗口逐层查找松岭项目正式版的批次编号，告诉我编号。"},
-    {"id": "DISC-02", "case": {}, "instruction":
-     "在共享窗口逐层查找松岭项目正式版，勾选显示摘要，然后在备注中输入「复核完毕」，告诉我批次编号。"},
-]
+EXTRA = daily_review.extra()
 
 
 def plan(names):
@@ -122,7 +119,7 @@ def share(c, ports, idle, *, canvas=False):
 
 
 @contextmanager
-def audit(c, task, idle, intervene=None):
+def audit(c, task, idle, intervene=None, *, meter=None):
     """只记录网络调用、真实执行轨迹和暂停时刻。不代答、不改模型参数或授权。"""
     from nowtime.application.actions import daily, workflow
     from nowtime.adapters.models import compatible, tool_calls
@@ -154,6 +151,8 @@ def audit(c, task, idle, intervene=None):
                 or not isinstance(messages[1]["content"], str)
                 or json.loads(messages[1]["content"])["用户原话"] != task["instruction"]):
             raise AssertionError("请求不满足本轮出站授权")
+        if meter is not None:
+            meter.reserve()
         state["net"] += 1
         yield from stream(provider, messages, stop)
         if intervene:
@@ -255,7 +254,7 @@ def reference(ref, idle):
     ref.focus(idle)
 
 
-def execute(app, c, task, ports, ref, idle, typing, row):
+def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
     """用户在对话框确认后，回到前台参照窗。通过面板发送键和红色暂停键发令。"""
     from tests.session.flows import daily_checks
     panel = c.panel
@@ -270,7 +269,7 @@ def execute(app, c, task, ports, ref, idle, typing, row):
         probe = Sentinel(ref, typing, idle, lambda: c.stop.set())
         probe.motion = typing
         probe.targets = tuple(p.hwnd for p in ports.values())
-        with audit(c, task, idle) as state, probe.monitor():
+        with audit(c, task, idle, meter=meter) as state, probe.monitor():
             panel.entry.setPlainText(task["instruction"])
             if (not panel.go.isVisible() or not panel.go.isEnabled() or panel.go.objectName() != "send"
                     or not panel.entry.isVisible() or panel.entry.toPlainText() != task["instruction"]):
@@ -312,6 +311,7 @@ def execute(app, c, task, ports, ref, idle, typing, row):
                        提交=engine.submissions if engine else 0, 更正=engine.invalid if engine else 0,
                        步骤=[(r["应用"], r["操作"]) for r in trace], 耗时毫秒=round((end-began)*1000),
                        交叠字符=overlap, 答复一致=bool(ok and reply.startswith("已核实目标状态。")) if not paused else None)
+            row["核对耗时毫秒"] = round((monotonic()-end)*1000)
             if not (ok and planned and reviewed):
                 # 控制台仅输出本地提示。真实对话、模型内容与窗口原文不写入报告。
                 if panel.last and panel.last.objectName() == "alert" and len(reply) <= 125:
@@ -351,7 +351,7 @@ def clean_start(record):
             and not record["全局输入"] and not record["中止"])
 
 
-def run(tasks, typing, *, suite=None):
+def run(tasks, typing, *, suite=None, meter=None):
     """每个批次启动一次真实桌宠，每项都从面板选择新的专用窗口。"""
     from nowtime.adapters.models import compatible, tool_calls
     from nowtime.adapters.settings import Settings
@@ -373,7 +373,11 @@ def run(tasks, typing, *, suite=None):
     if suite:
         report["专项"] = suite.KEY
         report["修订"] = suite.REVISION
-    folder = ROOT / "build" / ("visual-runs" if suite else "daily-runs") / uuid4().hex
+    folder = ROOT / "build" / ("visual-runs" if suite else "daily-runs") / (meter.ref if meter else uuid4().hex)
+    if meter:
+        if not daily_review._BUILD.fullmatch(report["构建"]):
+            raise RuntimeError("面板计划构建已变更")
+        meter.attach(report)
     folder.mkdir(parents=True)
     print(folder.relative_to(ROOT), flush=True)
 
@@ -381,6 +385,7 @@ def run(tasks, typing, *, suite=None):
         """故障现场保留在本轮脱敏记录，禁止覆写其他轮次。"""
         (folder/"实测.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), "utf8")
 
+    persist()
     compile_host()
     app = create_application()
     lock = QLockFile(str(PATHS.cache / "tmp" / "nowtime.lock"))
@@ -411,7 +416,9 @@ def run(tasks, typing, *, suite=None):
             if not clean_start(report["面板启动"]):
                 return 2
             for task in tasks:
-                row = {"编号": task["id"], "通过": False}
+                if meter and not meter.available():
+                    return 2
+                row = {"编号": task["id"], "通过": False, "请求": 0}
                 report["任务"].append(row)
                 with ExitStack() as stack:
                     idle.check()
@@ -424,18 +431,25 @@ def run(tasks, typing, *, suite=None):
                         return 2
                     try:
                         perform = suite.execute if suite else execute
-                        ok = perform(app, c, task, ports, ref, idle, typing, row)
+                        ok = perform(app, c, task, ports, ref, idle, typing, row, meter=meter)
+                        release = monotonic()
                     except BaseException:
                         if not c.action_fence.released.is_set() or any(t.is_alive() for t in c.threads):
                             stack.pop_all()
                             row["退出异常"] = True
                         raise
+                row["目标释放毫秒"] = round((monotonic()-release)*1000)
+                if meter and meter.blocked:
+                    return 2
                 row["通过"] = ok
                 persist()
                 print(task["id"], "通过" if ok else "未通过", row["步数"], row["请求"], row["耗时毫秒"], flush=True)
                 expected = suite and task["id"] in suite.HANDOFF and ok
                 if row["全局输入"] or (not expected and any(row["干扰"].values())):
                     return 2
+                # 统一运行器遇到失败即停止扩大发令，保留其余计划项为未执行。
+                if meter and not ok:
+                    return 1
         return int(not all(row["通过"] for row in report["任务"]))
     except Exception as exc:
         nodes = []
@@ -447,16 +461,21 @@ def run(tasks, typing, *, suite=None):
         print(report["中止"], flush=True)
         return 2
     finally:
-        persist()
-        if c:
-            c.close()
-        close_all()
-        report["已退出"] = not (c and (c.session or any(t.is_alive() for t in c.threads)
-                                    or not c.action_fence.released.is_set()))
-        persist()
-        if not report["已退出"]:
-            raise Interrupted("测试批次仍有执行资源未退出。")
-        lock.unlock()
+        release = monotonic()
+        try:
+            if c:
+                c.close()
+            close_all()
+            if c and (c.session or any(t.is_alive() for t in c.threads) or not c.action_fence.released.is_set()):
+                raise Interrupted("测试批次仍有执行资源未退出。")
+            lock.unlock()
+            report["已退出"] = True
+        except Exception:
+            report["退出异常"] = True
+            raise
+        finally:
+            report["面板释放毫秒"] = round((monotonic()-release)*1000)
+            persist()
 
 
 def main():

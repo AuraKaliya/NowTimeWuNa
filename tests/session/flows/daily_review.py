@@ -14,7 +14,7 @@ from statistics import median
 
 _ROOT = Path(__file__).resolve().parents[3]
 _LIBRARY = _ROOT / "tests/actions/cases/TASK-002/case.json"
-_DISC = ("DISC-01", "DISC-02")
+_EXTRA = _ROOT / "tests/session/fixtures/面板探索.json"
 _FILES = ("蓝图.txt", "预算.txt", "清单.txt")
 _FLAGS = {"前台被抢", "指针受扰", "按键误送", "剪贴板受扰"}
 _BUILD = re.compile(r"\d+\.\d+\.\d+ [a-f0-9]{12,40}")
@@ -38,10 +38,30 @@ def load(run_id):
     return json.loads(file.read_text("utf8"), object_pairs_hook=_unique)
 
 
+def extra():
+    """校对独立登记的陌生窗口任务，不允许自定义操作或改写入口参数。"""
+    data = json.loads(_EXTRA.read_text("utf8"), object_pairs_hook=_unique)
+    tasks = data["tasks"]
+    if (type(data["revision"]) is not int or data["revision"] != 1
+            or [t["id"] for t in tasks] != ["DISC-01", "DISC-02"]
+            or any(t.keys() != {"id", "case", "instruction"} or t["case"] != {}
+                   or type(t["instruction"]) is not str or not t["instruction"].strip() for t in tasks)):
+        raise ValueError("请先核对面板探索任务定义")
+    return tasks
+
+
+def select(keys, selection):
+    """按照独立计划核对选项，禁止重复、乱序、空集和漏报。"""
+    if (type(selection) is not list or not selection or any(type(i) is not str for i in selection)
+            or selection != [key for key in keys if key in selection]):
+        raise ValueError("面板计划无效，请按库序指定互不重复的任务编号")
+    return selection.copy()
+
+
 def library():
     """用例来自库定义，不能让受测报告决定分母或期望值。"""
     source = json.loads(_LIBRARY.read_text("utf8"), object_pairs_hook=_unique)
-    cases = {k: None for k in _DISC}
+    cases = {task["id"]: None for task in extra()}
     cases.update((t["id"], t) for t in source["tasks"])
     if source["id"] != "TASK-002" or source["revision"] != 1 or len(cases) != 24 or len(source["tasks"]) != 22:
         raise ValueError("请先核对扩展库版本和分母")
@@ -255,7 +275,14 @@ def _stats(totals, stage, data):
 
 def review(report):
     """复核一个完整批次。仅汇总通过单项复核的测量，不用部分结果推算整批。"""
+    return _review(report, None)
+
+
+def _review(report, selection):
+    """全库仍按完整分母复核。仅允许定向入口显式传入原计划中的任务编号。"""
     cases, problems, checks = library(), [], {}
+    if selection is not None:
+        cases = {key: cases[key] for key in select(cases, selection)}
     if type(report) is not dict:
         return {"合格": False, "问题": ["批次格式无效"], "通过": 0, "逐项": {}, "统计": {}, "构建": None, "并发": None}
     build, typing = report.get("构建"), report.get("并发")
@@ -264,7 +291,7 @@ def review(report):
         problems.append("无可核对的干净提交")
     if report.get("模型") != "deepseek-flash" or type(typing) is not bool:
         problems.append("模型或输入条件不符")
-    if report.get("已退出") is not True or "中止" in report:
+    if report.get("已退出") is not True or "中止" in report or "退出异常" in report:
         problems.append("批次中止或未退出")
     totals, durations = Counter(), []
     start = report.get("面板启动")
@@ -277,7 +304,7 @@ def review(report):
         rows = []
     ids = [r["编号"] for r in rows]
     if report.get("计划") != list(cases) or ids != list(cases):
-        problems.append("计划与执行须按库顺序完整覆盖 24 项且各出现一次")
+        problems.append(f"计划与执行须按库顺序完整覆盖 {len(cases)} 项且各出现一次")
     for key, task in cases.items():
         issues = checks[key] = []
         if ids.count(key) != 1:
@@ -301,7 +328,7 @@ def review(report):
     passed = sum(not reasons for reasons in checks.values())
     if durations:
         totals.update({"中位毫秒": median(durations), "最长毫秒": max(durations)})
-    return {"合格": not problems and passed == 24, "问题": problems, "构建": build if complete_build else None,
+    return {"合格": not problems and passed == len(cases), "问题": problems, "构建": build if complete_build else None,
             "并发": typing if type(typing) is bool else None, "通过": passed, "统计": dict(totals), "逐项": checks}
 
 

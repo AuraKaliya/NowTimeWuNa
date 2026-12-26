@@ -13,6 +13,7 @@ import win32con as wc
 import win32gui as gui
 import win32process
 from tests.desktop.fixtures import window_family as f
+from tests.desktop.fixtures.task_host import check_session_input
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import window_tree as t
 
@@ -20,6 +21,7 @@ from nowtime.adapters.windows import window_tree as t
 @unittest.skipUnless(os.getenv("NOWTIME_WATCH_FIXTURE") == "1", "需启用专用测试窗口")
 class WindowFixture(unittest.TestCase):
     def setUp(self):
+        check_session_input()
         self.app = subprocess.Popen(
             [sys.executable, str(Path(f.__file__).resolve())], stdout=subprocess.PIPE, text=True
         )
@@ -51,6 +53,7 @@ class WindowFixture(unittest.TestCase):
     def wait(self, fn):
         end = time.monotonic() + 5
         while time.monotonic() < end:
+            check_session_input()
             v = fn()
             if v:
                 return v
@@ -59,6 +62,7 @@ class WindowFixture(unittest.TestCase):
 
     def spawn(self, ident):
         self.assertTrue(self.ours())
+        check_session_input()
         gui.PostMessage(self.hwnd, wc.WM_COMMAND, ident, 0)
         child = self.wait(lambda: gui.SendMessage(self.hwnd, f.QUERY, ident, 0))
         self.assertEqual(gui.GetClassName(child), f.CLASS)
