@@ -154,6 +154,27 @@ class PointerLab(TestCase):
             self.assertEqual(data["aba"][kind], {"unreported_accepted": True, "reported_blocked": True,
                                                   "signal_blocked": True})
 
+    def test_scene_update_watch(self):
+        """短暂变更、原生历史和生命周期通过异步回读核实，区分保守停止与成功平移。"""
+        data = self.probe("scene_watch_probe")
+        self.assertEqual(data["dual"], {"rect": 8, "ellipse": 8, "group": 8, "widget": 8})
+        self.assertEqual(data["queued_control"], ["change", "same", "region"])
+        expected = {f"{kind}.{action}.{phase}"
+                    for kind in ("rect", "ellipse", "group")
+                    for action in ("move", "parent", "same_parent", "rotation", "member" if kind == "group" else "shape")
+                    for phase in ("before", "after", "queued")}
+        self.assertEqual(data["restored"], dict.fromkeys(expected, "region"))
+        self.assertEqual(data["history"], [[1, 0, 1, 2]] * 8)
+        self.assertEqual(data["replay"], ["region", "region"])
+        self.assertEqual(data["lifetime"], {"scene": "closed", "stack": "closed", "view": "closed", "clear": "region",
+                                            "rebind": "revoked", "timeout": "timeout", "nested": "revoked"})
+        self.assertEqual(data["boundary"], {
+            "stop": "cancelled", "replace": "cancelled", "close": "closed", "preexisting": "dispatcher",
+            "history": "revoked", "camera": "revoked", "touch": "revoked", "selection": "revoked",
+            "unrelated": "committed", "last_check": "region", "destination": "region",
+            "redraw": "region", "paint": "region", "blocked": "silent",
+        })
+
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
         self.assertEqual(self.probe("quick_probe", "1.5")["independent"]["passed"], 64)

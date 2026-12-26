@@ -92,7 +92,10 @@ class _Move(QUndoCommand):
 
     def redo(self):
         """无关改动不应影响本命令。同一对象发生外部变更时不覆盖。"""
-        if self.epoch.serial != self.version or _geometry(self.scene, self.root) != self.before:
+        # 过期的请求不能新写入。原栈后续回放以命令顺序和当前几何为准，
+        # 用户的下一笔先被撤销后，本命令仍是合法的历史。
+        if ((self.after is None and self.epoch.serial != self.version)
+                or _geometry(self.scene, self.root) != self.before):
             self.setObsolete(True)
             return
         self.epoch.position(self.root, self.end)
@@ -100,7 +103,7 @@ class _Move(QUndoCommand):
 
     def undo(self):
         """只撤销自己写过且仍能核实的几何。"""
-        if self.epoch.serial != self.version or self.after is None or _geometry(self.scene, self.root) != self.after:
+        if self.after is None or _geometry(self.scene, self.root) != self.after:
             self.setObsolete(True)
             return
         self.epoch.position(self.root, self.before[0][1])
@@ -160,7 +163,7 @@ class HandleHost(QObject):
         self.view, self.scene, self.stack = view, view.scene(), stack
         self.root, self.device = root, device
         self.drag = self.receipt = None
-        self.busy = self.frozen = False
+        self.busy = self.frozen = self._closed = False
         self.epoch = _Epoch()
         self.guard = _Guard(self)
         self.view.installEventFilter(self)
@@ -168,6 +171,8 @@ class HandleHost(QObject):
         self.scene.installEventFilter(self)
         self.scene.selectionChanged.connect(self._selected)
         self.stack.indexChanged.connect(self._changed)
+        for owner in (self.view, self.scene, self.stack):
+            owner.destroyed.connect(self.close)
         self.signals = []
         if isinstance(root, QGraphicsWidget):
             # 标准 QGraphicsWidget 有同步几何和父项信号，裸 QGraphicsItem 无此接口。
@@ -182,21 +187,33 @@ class HandleHost(QObject):
         if self.epoch.writing is None or self.root.pos() != self.epoch.writing:
             self.invalidate()
 
-    def close(self):
+    def close(self, *_):
         """实验宿主在销毁视图前卸下过滤器，恢复图元集合。"""
+        if self._closed:
+            return
+        self._closed = True
         self._changed()
         self.frozen = True
-        if isValid(self.root):
+        for owner in (self.view, self.scene, self.stack):
+            if isValid(owner):
+                owner.destroyed.disconnect(self.close)
+        if isValid(self.scene) and isValid(self.root):
             for signal, slot in self.signals:
                 signal.disconnect(slot)
-        self.scene.selectionChanged.disconnect(self._selected)
-        self.stack.indexChanged.disconnect(self._changed)
-        for obj in (self.view, self.view.viewport(), self.scene):
-            obj.removeEventFilter(self)
-        for item in self.guard.targets:
-            if isValid(item) and item.scene() is self.scene:
-                item.removeSceneEventFilter(self.guard)
-        self.scene.removeItem(self.guard)
+        if isValid(self.scene):
+            self.scene.selectionChanged.disconnect(self._selected)
+            self.scene.removeEventFilter(self)
+        if isValid(self.stack):
+            self.stack.indexChanged.disconnect(self._changed)
+        if isValid(self.view):
+            self.view.removeEventFilter(self)
+            self.view.viewport().removeEventFilter(self)
+        if isValid(self.scene) and isValid(self.guard):
+            for item in self.guard.targets:
+                if isValid(item) and item.scene() is self.guard.scene() and item.scene() is not None:
+                    item.removeSceneEventFilter(self.guard)
+            if self.guard.scene() is self.scene:
+                self.scene.removeItem(self.guard)
         self.guard.host = None
 
     def invalidate(self, *_):
@@ -214,11 +231,15 @@ class HandleHost(QObject):
 
     def _selected(self):
         """瞬时改选后不能重新使用旧手势。"""
-        if any(map(self._related, self.scene.selectedItems())):
+        if not isValid(self.scene) or any(map(self._related, self.scene.selectedItems())):
             self.drag = None
 
     def eventFilter(self, watched, event):
         """按下时检查包含覆盖层在内的所有命中。原流始终交还给原场景。"""
+        # 在 Qt 销毁场景成员之前卸下图元过滤器，不能等到包装对象已经失效。
+        if event.type() == QEvent.DeferredDelete and (watched is self.scene or watched is self.view):
+            self.close()
+            return False
         if event.type() in (QEvent.Hide, QEvent.Close, QEvent.WindowDeactivate):
             self.drag = None
         if (watched is self.scene and self.drag and event.type() in (QEvent.GraphicsSceneMousePress, QEvent.GraphicsSceneMouseDoubleClick)
@@ -239,16 +260,25 @@ class HandleHost(QObject):
             bound = self.guard.intact()
         finally:
             self.busy = False
-        return (bound and not self.frozen and epoch == self.epoch.serial and isValid(self)
+        return bound and epoch == self.epoch.serial and self._bound()
+
+    def _bound(self):
+        """不再向作品发送复查事件。排队发布时只重读原生绑定与用户现状。"""
+        return (not self.busy and not self.frozen and isValid(self) and isValid(self.view)
                 and isValid(self.scene) and isValid(self.stack) and self.view.scene() is self.scene
                 and self.stack.parent() is self.scene and self.view.isVisible() and isValid(self.root)
                 and not self._related(self.scene.mouseGrabberItem()) and not self.scene.activePanel()
                 and not self.root.isSelected() and not any(map(self._related, self.scene.selectedItems())))
 
+    def _at_tip(self):
+        """拒绝未闭合宏、待重做分支、历史容量不足及静默的历史栈。"""
+        return (not self.stack.signalsBlocked() and self.stack.index() == self.stack.count()
+                and not self.stack.canRedo() and (not self.stack.index() or self.stack.canUndo())
+                and (not self.stack.undoLimit() or self.stack.count() < self.stack.undoLimit()))
+
     def _valid(self, event):
         """只接纳第二设备在原视口内的普通左键拖动。保留宿主重做分支。"""
-        return (self._ready() and self.stack.index() == self.stack.count()
-                and (not self.stack.undoLimit() or self.stack.count() < self.stack.undoLimit())
+        return (self._ready() and self._at_tip()
                 and isinstance(event, QMouseEvent) and event.pointingDevice() is self.device
                 and event.type() in _NATIVE and event.modifiers() == Qt.NoModifier
                 and event.button() == (Qt.NoButton if event.type() == _MOVE else Qt.LeftButton)
@@ -303,25 +333,37 @@ class HandleHost(QObject):
             return False
         if event.type() != _UP:
             return True
+        return self._release(drag)
+
+    def _release(self, drag):
+        """同步路径用于能提供明确变更通知的宿主，并保留为离屏负对照。"""
         self.drag = None
         delta = drag.handle.pos() - drag.origin
         if delta.isNull():
             return True
         cmd = _Move(self.scene, self.root, drag.geometry, self.root.pos() + delta, self.epoch)
-        return self._execute(cmd, token, "push")
+        return self._execute(cmd, drag.token, "push")
 
     def replay(self, token, *, redo=False):
         """仅对确认仍在栈顶的命令提供回退与恢复，禁止越过用户命令。"""
         if not self._ready() or self.drag or not self.receipt:
             return False
+        cmd = self._history_command(token, redo)
+        return cmd is not None and self._execute(cmd, token, "redo" if redo else "undo")
+
+    def _history_command(self, token, redo):
+        """按凭据定位同一笔命令。栈可能还在，命令已经释放或被替换。"""
+        if not self.receipt or self.stack.signalsBlocked():
+            return None
         proof, cmd, undone = self.receipt
-        if proof is not token or redo != undone or not isValid(cmd):
-            return False
+        if (proof is not token or redo != undone or not isValid(cmd)
+                or not (self.stack.canRedo() if redo else self.stack.canUndo())):
+            return None
         slot = self.stack.index() - int(not redo)
         if (slot < 0 or slot != self.stack.count() - 1 or self.stack.command(slot) is not cmd
                 or _geometry(self.scene, self.root) != (cmd.before if redo else cmd.after)):
-            return False
-        return self._execute(cmd, token, "redo" if redo else "undo")
+            return None
+        return cmd
 
     def _execute(self, cmd, token, action):
         """原生操作后重新检查命令、游标及真实根坐标，结果不明时不重发。"""

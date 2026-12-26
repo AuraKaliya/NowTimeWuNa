@@ -7,6 +7,8 @@ from PySide6.QtCore import QEvent, QObject, QPointF, Qt, qVersion
 from PySide6.QtGui import QPalette, QColor, QImage, QMouseEvent, QPainter, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import QApplication, QGraphicsRectItem, QGraphicsItem, QGraphicsScene, QGraphicsView, QGraphicsWidget
 
+from shiboken6 import isValid
+
 from .graphics_probe import _device, _offscreen, _schedule, _TYPES
 from .handle_host import HandleHost
 
@@ -18,7 +20,7 @@ def _check(ok, stage):
 
 
 @contextmanager
-def _trial(kind="rect", scale=1):
+def _trial(kind="rect", scale=1, host_type=HandleHost):
     """宿主先创建标准视口、受管图元和文档撤销栈，原生用户选好左侧两项再接入。"""
     scene = QGraphicsScene(0, 0, 460, 290)
     stack = QUndoStack(scene)
@@ -65,18 +67,22 @@ def _trial(kind="rect", scale=1):
             QApplication.sendEvent(view.viewport(), event(0, phase, other=other, ctrl=not other))
     _check(scene.focusItem() is a and set(scene.selectedItems()) == {a, c}, "用户多选失败")
     original = set(scene.items())
-    host = HandleHost(view, stack, root, devices[1])
+    host = host_type(view, stack, root, devices[1])
     _check(set(scene.items()) == original | {host.guard} and not host.guard.isVisible()
            and host.guard.acceptedMouseButtons() == Qt.NoButton, "过滤器改变了画布命中")
     try:
         yield host, items, event
     finally:
-        host.close()
-        _check(host.guard.scene() is None, "过滤器未释放")
-        view.close()
-        view.setScene(None)
-        stack.clear()
-        scene.clear()
+        if isValid(host):
+            host.close()
+        _check(not isValid(host.guard) or host.guard.scene() is None, "过滤器未释放")
+        if isValid(view):
+            view.close()
+            view.setScene(None)
+        if isValid(stack):
+            stack.clear()
+        if isValid(scene):
+            scene.clear()
 
 
 def _positions(items, x, y, group):
@@ -102,10 +108,13 @@ def _frame(scene, x, y, group):
             _check(image.pixelColor(50, top+24) == QColor("white"), "用户原处仍有残影")
 
 
-def _dual(kind, scale, first, release):
+def _dual(kind, scale, first, release, host_type=HandleHost, settle=None):
     """原生主端经过视口，第二路只通过空白句柄计算位移，结束时才发布。"""
-    with _trial(kind, scale) as (h, items, event):
+    with _trial(kind, scale, host_type) as (h, items, event):
         scene, stack = h.scene, h.stack
+        if settle:
+            for _ in range(3):
+                QApplication.processEvents()
         a, b, c, d = items
         x = y = preview = seq = 0
         held = [False, False]
@@ -125,6 +134,11 @@ def _dual(kind, scale, first, release):
                 seq += 1
                 preview = step*16
                 if phase == "up":
+                    if settle:
+                        _check(h.release.state == "waiting" and stack.index() == 0, "仅受理时写入了作品")
+                        _positions(items, x, 0, kind == "group")
+                        settle(h)
+                        _check(h.release.state == "committed", ("等待后未发布", h.release.state))
                     y = preview
             else:
                 QApplication.sendEvent(h.view.viewport(), mouse)
@@ -142,9 +156,14 @@ def _dual(kind, scale, first, release):
                 both |= held[0] and bool(x and preview)
             _check(not changed and set(scene.selectedItems()) == {a, c} and scene.focusItem() is a
                    and QApplication.focusWidget() is focus, "用户选区或焦点被改写")
-        _check(both and h.replay(token), "缺少双路移动或栈顶撤销失败")
-        _positions(items, x, 0, kind == "group")
-        _check(h.replay(token, redo=True), "重做失败")
+        _check(both, "缺少双路移动")
+        for redo in (False, True):
+            key = h.prepare_replay(token, redo=redo) if settle else token
+            _check(key and h.replay(key, redo=redo), "未能申请撤销或重做")
+            if settle:
+                settle(h)
+                _check(h.release.state == "committed", "原栈回放未生效")
+            _positions(items, x, y if redo else 0, kind == "group")
         _positions(items, x, y, kind == "group")
         stack.undo()
         _positions(items, x, 0, kind == "group")

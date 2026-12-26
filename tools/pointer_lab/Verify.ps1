@@ -37,9 +37,18 @@ try {
             $plugin = (& "$PSScriptRoot\qt_plugin\Probe.ps1" -QtRoot $Qt5Root) | ConvertFrom-Json
             $designer = (& "$PSScriptRoot\designer\Probe.ps1" -QtRoot $Qt5Root) | ConvertFrom-Json
             $handle = Invoke-CanvasProbe 'handle_probe'
+            $watch = Invoke-CanvasProbe 'scene_watch_probe'
             $text = Invoke-CanvasProbe 'text_probe'
-            foreach ($row in $plugin,$designer,$handle,$text) {
+            foreach ($row in $plugin,$designer,$handle,$watch,$text) {
                 if ($row.platform -ne 'offscreen' -or $row.scale -ne [double]$scale) { throw "Scale mismatch $scale." }
+            }
+            $watched = ($watch.dual.PSObject.Properties.Value | Measure-Object -Sum).Sum
+            $restored = @($watch.restored.PSObject.Properties.Value | Where-Object { $_ -eq 'region' }).Count
+            if ($watched -ne 32 -or $restored -ne 45 -or $watch.history.Count -ne 8 -or
+                ($watch.queued_control -join ',') -ne 'change,same,region' -or
+                ($watch.replay -join ',') -ne 'region,region' -or $watch.boundary.unrelated -ne 'committed' -or
+                $watch.lifetime.scene -ne 'closed' -or $watch.lifetime.nested -ne 'revoked') {
+                throw 'Incomplete scene update experiment.'
             }
             $moves = ($handle.cases.PSObject.Properties.Value | Measure-Object -Sum).Sum
             $edits = ($text.widgets.PSObject.Properties.Value.edits | Measure-Object -Sum).Sum
@@ -56,7 +65,7 @@ try {
                 throw 'Incomplete host experiment.'
             }
             if ($PassThru) {
-                [pscustomobject]@{ Scale = $scale; Plugin = $plugin; Designer = $designer; Handle = $handle; Text = $text }
+                [pscustomobject]@{ Scale = $scale; Plugin = $plugin; Designer = $designer; Handle = $handle; Watch = $watch; Text = $text }
             } else {
                 [pscustomobject]@{
                     Scale = $scale
@@ -66,6 +75,8 @@ try {
                     DesignerMacroControlEmpty = $designer.boundary.empty_macro
                     DesignerCommands = $designer.property_commands.Count
                     HandleMoves = $moves
+                    WatchMoves = $watched
+                    WatchRestored = $restored
                     TextEdits = $edits
                 }
             }
