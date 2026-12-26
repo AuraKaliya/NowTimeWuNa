@@ -1,0 +1,93 @@
+"""输入虚拟化专项。四个进程分别验证设备、对象归属、控件接收与共享状态反例。"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest import TestCase
+
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+class PointerLab(TestCase):
+    """全程软件渲染和合成输入。只检验专用 Qt 应用，不操作桌面。"""
+
+    def probe(self, module, scale="1"):
+        """不从命令行接收平台、场景、文件或窗口。"""
+        temp = _ROOT / "build" / "tmp"
+        temp.mkdir(exist_ok=True, parents=True)
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software",
+                   QT_QUICK_BACKEND="software", QML_DISABLE_DISK_CACHE="1", QT_SCALE_FACTOR=scale,
+                   TEMP=str(temp), TMP=str(temp))
+        result = subprocess.run([sys.executable, "-B", "-E", "-s", "-X", "utf8", "-m",
+                                 "tools.pointer_lab." + module], cwd=_ROOT, env=env, capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=40)
+        self.assertEqual(result.returncode, 0, result.stderr[-1600:] or result.stdout[-900:])
+        report = json.loads(result.stdout)
+        self.assertEqual(report["platform"], "offscreen")
+        return report
+
+    def test_pointer_devices(self):
+        """两设备的交叉轨迹应保留真实的处理器状态，共用设备的反例须可复现。"""
+        data = self.probe("quick_probe")
+        for key, total in (("independent", 64), ("shared", 0)):
+            self.assertEqual((data[key]["passed"], data[key]["cases"]), (total, 64))
+        self.assertEqual(len(data["same_target"]), 2)
+        self.assertTrue(all(c["second_moved_first_target"] for c in data["same_target"]))
+        trace = data["independent"]["crossing_example"]
+        self.assertTrue(any(all(step["active"]) for step in trace))
+        self.assertFalse(any(trace[-1]["active"]))
+        self.assertTrue(any(step["failed"] for step in data["shared"]["crossing_example"]))
+        self.assertTrue(data["app_cache"]["passed"])
+        self.assertEqual(len(data["app_cache"]["orders"]), 4)
+        for row in data["app_cache"]["orders"]:
+            self.assertTrue(row["passed"])
+            self.assertEqual(len(row["grab_unobserved"]), 2)
+
+    def test_ownership(self):
+        """用户优先，接管与已过期调用分开。结果不明冻结后续操作。"""
+        data = self.probe("quick_ownership")
+        self.assertEqual((data["passed"], data["cases"]), (24, 24))
+        self.assertEqual(data["failed"], [])
+        self.assertEqual(set(data["passed_by_mode"]), {"pending", "held", "interrupt", "busy", "parallel", "delayed"})
+        self.assertEqual(set(data["passed_by_mode"].values()), {4})
+        self.assertEqual({tuple(case) for case in data["window_entry"]},
+                         {(n, mode) for n in (0, 1) for mode in ("parallel", "takeover", "busy", "queued")})
+        self.assertEqual(len(data["faults"]), 6)
+        for row in data["faults"].values():
+            self.assertTrue(row["frozen"])
+            self.assertEqual(row["releases"], 0)
+        self.assertEqual(data["orders"], {"cases": 250, "passed": 250, "both_active": 240, "failures": []})
+
+    def test_widget_capture(self):
+        """虚拟流的控件与窗口原始流交错。两边都必须产生真实控件值的变化。"""
+        data = self.probe("widgets_probe")
+        self.assertEqual((data["dual"], data["solo"], data["takeover"]), (32, 64, 4))
+        self.assertEqual((data["interruption"], data["synthetic_compositions"], data["local_hover"]), (8, 4, 4))
+        self.assertTrue(data["wheel_and_composition"] and data["reentry_blocked"])
+        for trace in data["sample"]:
+            self.assertNotEqual(trace[0][0], trace[-1][0])
+            self.assertTrue(trace[0][1])
+            self.assertFalse(trace[-1][1])
+
+    def test_shared_scene_counterexample(self):
+        """此处通过仅表示能复现原生图元的串扰。框架行为改变时需重新评估。"""
+        data = self.probe("graphics_probe")
+        self.assertEqual({(row["views"], row["route"]) for row in data["cases"]},
+                         {(n, mode) for n in (1, 2) for mode in ("default", "direct", "mixed")})
+        for row in data["cases"]:
+            self.assertEqual((row["solo_passed"], row["solo_total"]), (2, 2))
+            self.assertEqual((row["dual_passed"], row["dual_total"]), (0, 4))
+            self.assertEqual(row["positions_passed"], 0)
+            if row["route"] != "default":
+                for field in ("delivery", "anchor", "buttons", "grab"):
+                    self.assertEqual(row[field + "_passed"], 4)
+            self.assertTrue(any(frame["actual"] != frame["expected"] for frame in row["example"]["trace"]))
+
+    def test_fractional_scale(self):
+        """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
+        self.assertEqual(self.probe("quick_probe", "1.5")["independent"]["passed"], 64)
+        self.assertEqual(self.probe("widgets_probe", "1.5")["dual"], 32)
+        self.assertEqual(self.probe("quick_ownership", "1.5")["orders"]["passed"], 250)

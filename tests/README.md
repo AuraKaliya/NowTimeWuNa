@@ -17,6 +17,8 @@
 
 ## 分层按需测试
 
+同窗输入虚拟化专项用 `.\Test.ps1 -Feature PointerLab -MaxLevel 2`。只使用项目已有的 Qt 离屏平台和自建场景，输入为合成事件，验证双指针、用户接管、交错顺序、合成预编辑及共享拖动状态的反例。专项通过表示观测与对照符合实验预期。Qt Graphics View 原生双拖动的失败须单独报告，勿将其计作可操作。方法和边界见[输入实验说明](../tools/pointer_lab/实验说明.md)。
+
 从仓库根目录使用 [Test.ps1](../Test.ps1)。开发时由[测试技能](../.agents/skills/nowtime-testing/SKILL.md)根据用户目标和风险选测。统一入口调用现有 unittest、专项流程及原始业务判据。旧的分类、独立流程和整库复核继续保留。
 
 ```powershell

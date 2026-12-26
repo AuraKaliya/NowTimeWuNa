@@ -50,6 +50,12 @@
       "PRO-04", "HALT-*"],
     "cases": ["WATCH-001"]
   },
+  "PointerLab": {
+    "title": "同窗输入虚拟化实验与共享状态反例",
+    "skills": ["nowtime-background", "nowtime-desktop"],
+    "paths": ["tools/pointer_lab/*", "tests/desktop/test_pointer_lab.py"],
+    "l2": ["tests.desktop.test_pointer_lab"]
+  },
   "VirtualMouse": {
     "title": "虚拟鼠标、后台操作和实际生效",
     "skills": ["nowtime-background", "nowtime-desktop"],
