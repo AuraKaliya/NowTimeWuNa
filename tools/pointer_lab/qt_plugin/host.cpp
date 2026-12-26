@@ -11,6 +11,7 @@
 #include <QTextLayout>
 #include <QInputMethodEvent>
 #include <cstdio>
+#include "model_cases.h"
 
 // 根据原生文档光标查询测试位置，避免依赖字体宽度或固定像素。
 template<typename Editor>
@@ -134,7 +135,9 @@ int main(int argc, char **argv) {
         cases.append(observe<QPlainTextEdit>(mode));
     }
     QJsonObject output{{"qt", qVersion()}, {"platform", app.platformName()},
-                       {"scale", app.devicePixelRatio()}, {"cases", cases}};
+                       {"scale", app.devicePixelRatio()}, {"cases", cases}, {"models", Models::trials()},
+                       {"reversals", Models::reversals()}, {"refreshes", Models::refreshes()},
+                       {"drags", Models::drags()}, {"lifetimes", Models::lifetimes()}};
     puts(QJsonDocument(output).toJson(QJsonDocument::Compact).constData());
     return 0;
 }

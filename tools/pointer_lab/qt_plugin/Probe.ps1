@@ -32,6 +32,82 @@ function Build-InputExperiment([string]$part) {
     } finally { Pop-Location }
 }
 
+# Cross-check the full matrix for both classes. The host provides observations, not expected modes.
+function Test-ModelObservations($data, [bool]$enabled) {
+    $changes = 'normal','sort','draft','unrelated','nested','history'
+    $modes = $changes + @('target_draft','selected','takeover','aba','locked','readonly','redo','macro',
+        'veto','outside','ordinary','broad','hidden_draft','late_draft','late_takeover','late_hide','late_name',
+        'replace','motion','escape','number','withdraw','late_stop','detached_redo','limit','ambiguous')
+    if ($data.models.Count -ne 64 -or $data.drags.Count -ne 6 -or $data.lifetimes.Count -ne 10 -or
+        $data.refreshes.Count -ne 8 -or $data.reversals.Count -ne 12) { throw 'Incomplete model observations.' }
+    foreach ($editor in 'QTableView','QTreeView') {
+        $cells = @($data.models | Where-Object editor -eq $editor)
+        $drags = @($data.drags | Where-Object editor -eq $editor)
+        $life = @($data.lifetimes | Where-Object editor -eq $editor)
+        $refresh = @($data.refreshes | Where-Object editor -eq $editor)
+        $reentry = @($data.reversals | Where-Object editor -eq $editor)
+        $variants = $refresh | ForEach-Object { [int]$_.sorted * 2 + [int]$_.hidden }
+        $pumps = $reentry | ForEach-Object { $_.pump + [int]$_.undo }
+        if (($cells.mode | Sort-Object) -join ',' -ne (($modes | Sort-Object) -join ',') -or
+            ($drags.order | Sort-Object) -join ',' -ne 'control,peer_first,user_first' -or
+            ($life.mode | Sort-Object) -join ',' -ne 'held,proxy,rebind,reset,view' -or
+            ($variants | Sort-Object) -join ',' -ne '0,1,2,3' -or
+            ($pumps | Sort-Object) -join ',' -ne 'loop0,loop1,poll0,poll1,wait0,wait1') { throw "Incomplete variants for $editor." }
+
+        foreach ($row in $cells) {
+            $mode = $row.mode
+            $native = -not $enabled -or $mode -in 'outside','ordinary'
+            $change = $enabled -and $mode -in $changes
+            $attempt = $enabled -and $mode -in 'history','nested','veto'
+            $history = if ($change -and $mode -eq 'history') { '3,2,1,0,1,2,3' } else { '' }
+            if (-not ($row.ready -and $row.staged -and $row.queued -and $row.type -and $row.released -and
+                       $row.history -and $row.others) -or $row.foreign -ne 0 -or $row.marked -ne $change -or
+                $row.untouched -eq $change -or $row.notices -ne [int]$change -or $row.privateEditor -ne $change -or
+                $row.attempts -ne [int]$attempt -or $row.pressed -ne [int]$native -or $row.ups -ne [int]$native -or
+                $row.moves -ne [int]($native -and $mode -in 'motion','withdraw') -or
+                $row.native -ne ($native -and $mode -ne 'motion') -or $row.stable -eq $native -or
+                (-not $native -and -not $row.draftSafe) -or ($mode -eq 'sort' -and -not $row.remapped) -or
+                ($enabled -and $mode -in 'draft','target_draft' -and -not $row.userCommit) -or
+                ($enabled -and $mode -eq 'draft' -and -not $row.typed) -or
+                $row.stopped -ne ($enabled -and $mode -eq 'late_stop') -or
+                $row.nested -ne ($enabled -and $mode -eq 'nested') -or ($row.indices -join ',') -ne $history) {
+                throw ("Cell mismatch [$enabled] " + ($row | ConvertTo-Json -Compress))
+            }
+        }
+
+        # Each run contains a user-only drag. Require six identical samples, including intermediate signals.
+        $reference = ($drags | Where-Object order -eq 'control').trace
+        if (($reference -split '\|').Count -ne 6) { throw "Incomplete drag trace for $editor." }
+        foreach ($row in $drags) {
+            $change = $enabled -and $row.order -ne 'control'
+            $pair = $enabled -or $row.order -eq 'control'
+            if (-not $row.others -or $row.marked -ne $change -or $row.changes -ne [int]$change -or
+                $row.held -ne ($enabled -and $row.order -eq 'peer_first') -or
+                $row.pair -ne $pair -or ($row.trace -ceq $reference) -ne $pair) {
+                throw ("Drag mismatch " + ($row | ConvertTo-Json -Compress))
+            }
+        }
+        foreach ($row in $life) {
+            if (-not ($row.safe -and $row.other) -or $row.level -ne 1 -or $row.fresh -ne $enabled -or $row.row -ne [int](-not $enabled)) {
+                throw ("Lifetime mismatch " + ($row | ConvertTo-Json -Compress))
+            }
+        }
+        # A deliberately broad native refresh loses the draft in the sorted projection, even if hidden.
+        foreach ($row in $refresh) {
+            if (-not ($row.ready -and $row.unchanged) -or $row.lost -ne $row.sorted -or
+                $row.preserved -eq $row.sorted -or $row.first -ne [int](-not $row.sorted) -or
+                $row.last -ne (2 + [int]$row.sorted) -or $row.user -ne [int]$row.sorted) {
+                throw ("Refresh mismatch " + ($row | ConvertTo-Json -Compress))
+            }
+        }
+        foreach ($row in $reentry) {
+            if (-not $row.history -or $row.pumps -ne 1 -or $row.attempts -ne 1 -or $row.reentered -ne 0) {
+                throw ("Undo reentry mismatch " + ($row | ConvertTo-Json -Compress))
+            }
+        }
+    }
+}
+
 # The host is unaware of the expected result. Evaluate its native observations here.
 function Test-InputExperiment([string]$spec) {
     $raw = if ($spec) { & $exe -plugin $spec } else { & $exe }
@@ -52,6 +128,7 @@ function Test-InputExperiment([string]$spec) {
             throw ("Input experiment mismatch [$spec] " + ($case | ConvertTo-Json -Compress))
         }
     }
+    Test-ModelObservations $data $enabled
     return $data
 }
 
@@ -94,10 +171,21 @@ try {
     $plain = Test-InputExperiment ''
     $denied = Test-InputExperiment 'nowtime-lab5:other'
     $active = Test-InputExperiment 'nowtime-lab5:trial'
+    foreach ($editor in 'QTableView','QTreeView') {
+        $raw = ($plain.drags | Where-Object { $_.editor -eq $editor -and $_.order -eq 'control' }).trace
+        foreach ($group in $denied,$active) {
+            $reference = ($group.drags | Where-Object { $_.editor -eq $editor -and $_.order -eq 'control' }).trace
+            if ($raw -cne $reference) { throw "Native drag control changed for $editor." }
+        }
+    }
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $sha) { throw 'Host changed during trial.' }
     [pscustomobject]@{ verified = $true; qt = $active.qt; platform = $active.platform; scale = $active.scale
         host_sha256 = $sha; controls = @{ baseline = $plain.cases; refused = $denied.cases }
-        enabled = $active.cases } | ConvertTo-Json -Depth 7 -Compress
+        enabled = $active.cases; models = @{ baseline = $plain.models; refused = $denied.models; enabled = $active.models }
+        lifetimes = @{ baseline = $plain.lifetimes; refused = $denied.lifetimes; enabled = $active.lifetimes }
+        refreshes = @{ baseline = $plain.refreshes; refused = $denied.refreshes; enabled = $active.refreshes }
+        reversals = @{ baseline = $plain.reversals; refused = $denied.reversals; enabled = $active.reversals }
+        drags = @{ baseline = $plain.drags; refused = $denied.drags; enabled = $active.drags } } | ConvertTo-Json -Depth 7 -Compress
 } finally {
     Pop-Location
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }

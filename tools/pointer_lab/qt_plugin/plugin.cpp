@@ -1,9 +1,15 @@
-// Qt 5 公共启动插件。身份核对通过后只消费自有离屏夹具明确合成的双击。
+// Qt 5 公共启动插件。身份核对通过后只消费自有离屏夹具明确合成的输入。
 #include <QApplication>
+#include <QAbstractItemView>
+#include <QTimer>
+#include <QThread>
+#include <QAbstractEventDispatcher>
+#include "model_tool.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QGenericPlugin>
 #include <QMouseEvent>
+#include <QKeyEvent>
 #include <QPlainTextEdit>
 #include <QScopedValueRollback>
 #include <QTextEdit>
@@ -26,7 +32,53 @@ static bool matchesFixture() {
 }
 
 class SecondCursor final : public QObject {
-    bool busy = false;
+    bool busy = false, waiting = false;
+    std::unique_ptr<CellGesture> gesture;
+    QMetaObject::Connection idle, turn;
+    QTimer expiry;
+    QPointer<QObject> capturedPort;
+    quint64 cancellation = 0;
+
+    void disarm() {
+        disconnect(idle);
+        idle = {};
+        disconnect(turn);
+        turn = {};
+        expiry.stop();
+        waiting = false;
+    }
+
+    void cancel() {
+        ++cancellation;
+        disarm();
+        gesture.reset();
+    }
+
+    // 普通零延时回调可能在用户的 undo、redo 或 push 尚未返回时执行。
+    // 手动推进 WaitForMoreEvents 也会在原循环深度发出 aboutToBlock，所以再等一次
+    // Qt 的延迟销毁。只销毁插件自己的空对象，绝不主动冲刷宿主事件或删除队列。
+    void defer() {
+        auto *dispatcher = QAbstractEventDispatcher::instance();
+        if (!dispatcher) return cancel();
+        waiting = true;
+        expiry.start(1000);
+        idle = connect(dispatcher, &QAbstractEventDispatcher::aboutToBlock, this, [this] {
+            if (QThread::currentThread()->loopLevel() != 1) return cancel();
+            disconnect(idle);
+            idle = {};
+            auto *boundary = new QObject(this);
+            turn = connect(boundary, &QObject::destroyed, this, [this] {
+                const bool inTime = expiry.remainingTime() > 0;
+                disarm();
+                QScopedValueRollback<bool> guard(busy, true);
+                auto pending = std::move(gesture);
+                if (pending && inTime && !QCoreApplication::closingDown()
+                    && QThread::currentThread()->loopLevel() == 1)
+                    pending->commit();
+            });
+            boundary->deleteLater();
+        });
+    }
 
     // 使用内置文本引擎校正用户选区的偏移。拒绝改写用户已选范围和已有重做分支。
     template<typename Editor> bool mark(Editor *editor, QMouseEvent *event) {
@@ -62,9 +114,73 @@ class SecondCursor final : public QObject {
 
     // 只在自有封闭夹具里识别测试来源和获准视口，其他事件一律交还原生分发。
     bool eventFilter(QObject *receiver, QEvent *event) override {
-        if (event->type() != QEvent::MouseButtonDblClick || event->spontaneous())
+        const auto type = event->type();
+        if (type == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            cancel();
             return false;
-        auto *mouse = static_cast<QMouseEvent *>(event);
+        }
+        if (event->spontaneous()) return false;
+        if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
+            || type == QEvent::MouseMove || type == QEvent::MouseButtonDblClick) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            // 本插件已经消费过按下时，视口中途注销也不能把剩余的移动与释放交给主端。
+            // 只跟踪夹具中唯一的第二路鼠标。未标记的主端输入仍按原路径分发。
+            const bool secondary = mouse->source() == Qt::MouseEventSynthesizedByApplication;
+            const bool left = mouse->button() == Qt::LeftButton;
+            auto *view = qobject_cast<QAbstractItemView *>(receiver->parent());
+            const bool registered = view && view->viewport() == receiver && view->objectName() == "trial";
+            if (secondary && capturedPort && (type == QEvent::MouseMove ||
+                    (left && type == QEvent::MouseButtonRelease))) {
+                const bool abandoned = receiver != capturedPort || !registered;
+                if (type == QEvent::MouseButtonRelease) capturedPort.clear();
+                if (abandoned) {
+                    cancel();
+                    return true;
+                }
+            }
+            if (secondary && left && type == QEvent::MouseButtonPress) {
+                if (capturedPort && !registered) cancel();
+                capturedPort = registered ? receiver : nullptr;
+            }
+            if (!registered || !secondary) {
+                if (type != QEvent::MouseButtonDblClick) return false;
+                return textClick(receiver, mouse);
+            }
+            // 只支持单击。移动出起点后即使又回到原格，也不得提交，或把拖选漏给用户视口。
+            if (type == QEvent::MouseMove) {
+                if (gesture && !gesture->matches(view, mouse->pos())) cancel();
+                return true;
+            }
+            if (mouse->button() != Qt::LeftButton) return false;
+            if (type == QEvent::MouseButtonDblClick) {
+                cancel();
+                return true;
+            }
+            if (busy || waiting) return true;
+            if (mouse->modifiers() != Qt::NoModifier || (type == QEvent::MouseButtonPress
+                    ? mouse->buttons() != Qt::LeftButton : mouse->buttons() != Qt::NoButton)) {
+                gesture.reset();
+                return true;
+            }
+            if (type == QEvent::MouseButtonPress) {
+                // 重复按下没有配对释放时放弃两段，不把上一手势的释放绑定到新对象。
+                QScopedValueRollback<bool> guard(busy, true);
+                if (gesture && gesture->detached()) gesture.reset();
+                if (gesture) gesture.reset();
+                else gesture = std::make_unique<CellGesture>(view, mouse->pos(), cancellation);
+            } else if (gesture) {
+                if (!gesture->matches(view, mouse->pos())) {
+                    gesture.reset();
+                    return true;
+                }
+                defer();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool textClick(QObject *receiver, QMouseEvent *mouse) {
         if (mouse->source() != Qt::MouseEventSynthesizedByApplication ||
                 mouse->button() != Qt::LeftButton || mouse->buttons() != Qt::LeftButton ||
                 mouse->modifiers() != Qt::NoModifier)
@@ -80,7 +196,11 @@ class SecondCursor final : public QObject {
     }
 
 public:
-    SecondCursor() { qApp->installEventFilter(this); }
+    SecondCursor() {
+        expiry.setSingleShot(true);
+        connect(&expiry, &QTimer::timeout, this, [this] { cancel(); });
+        qApp->installEventFilter(this);
+    }
 };
 
 class InputPlugin final : public QGenericPlugin {
