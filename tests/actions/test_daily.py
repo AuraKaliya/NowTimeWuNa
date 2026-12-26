@@ -79,6 +79,16 @@ class DailyTests(TestCase):
         room.signal.emit.assert_called_with(job, "result", "已核实目标状态。AX-439")
         self.assertIs(self.model.call_args.args[0], self.provider)
 
+    def test_hide_writes_until_read(self):
+        """对订单或报告，缺少源读数的候选写入不能先出现在菜单中。"""
+        words = "在报告里筛选失败项，查甲组和乙组的两个错误编号，然后在写字板记录。"
+        grant = daily.Grant(self.session, self.frame, words, self.stop)
+        choices = [NS(app="网页"), NS(app="写字板"), NS(app="文件")]
+        states = {"网页": {}, "写字板": {}, "文件": {}}
+        self.assertEqual(grant.planning_choices(states, choices, []), choices[:1])
+        with patch.object(grant, "_ready", return_value=None):
+            self.assertEqual(grant.planning_choices(states, choices, []), choices)
+
     def test_previous_owner(self):
         """用户切入又离开同一个窗口，停止原指令。"""
         status = Activity(True, entered=((9, self.frame.created+.1),))

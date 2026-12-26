@@ -178,6 +178,8 @@ class Workflow(StructuredRequests):
         current = self.see(stop)
         for step in range(self.limit + 1):
             states, choices = current
+            if self.execution:
+                choices = self.guard.planning_choices(states, choices, self.trace)
             data = {"用户原话": words, "现场": states, "已生效历史": self.trace,
                     "菜单": {i: [c.app, c.label] for i, c in enumerate(choices, 1)}}
             for attempt in range(2):

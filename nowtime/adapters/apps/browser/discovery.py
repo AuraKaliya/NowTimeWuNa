@@ -41,6 +41,21 @@ class ReportScope:
             return ()
         return (items[len(self.read)],)
 
+    def progress(self, menu):
+        """明确筛选项在列表和详情中的不同作用，不把访问动作当作已取得业务结果。"""
+        left = self.count - len(self.read)
+        if not left:
+            route = "已按要求打开详情。用各次详情的可见读数核对结果。"
+        elif not menu:
+            route = "缺少符合条件的唯一链接，不得猜测或写入。"
+        elif self.filtered:
+            route = "筛选后的记录列表。可继续打开原话中的下一条详情。"
+        elif self.read:
+            route = "当前为详情。再次选择失败筛选项将返回列表，以便继续查阅其它记录。"
+        else:
+            route = "尚未筛选。先进入失败项列表。"
+        return {"已打开详情": list(self.read), "待查数": left, "浏览位置": route}
+
     def applied(self, item):
         """只记录已由真实浏览器确认的操作，业务层另行核验详情内容和错误编号。"""
         if self.active:
@@ -84,8 +99,11 @@ class WebSurface:
             self.epoch += 1
             self.view = view
             self.menu = {f"{i.kind}:{self.epoch}:{n}": i for n, i in enumerate(self.report.items(view), 1)}
-        return {"可见内容": list(view.lines),
-                "actions": [{"id": key, "label": i.label} for key, i in self.menu.items()]}
+        result = {"可见内容": list(view.lines),
+                  "actions": [{"id": key, "label": i.label} for key, i in self.menu.items()]}
+        if self.report.active:
+            result["报告进度"] = self.report.progress(self.menu)
+        return result
 
     def authorize(self, key, value):
         """检索文字必须来自用户原话，禁止截断编号、拼接、覆盖或粘贴页面内容。"""

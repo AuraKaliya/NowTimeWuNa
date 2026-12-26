@@ -98,7 +98,11 @@ class ReportScopeTests(TestCase):
             choice, = scope.items(view)
             self.assertEqual(choice.name, "夏季补货" if scope.read else "冬季配送")
             scope.applied(choice)
+            if len(scope.read) == 1:
+                self.assertEqual(scope.progress(filters)["待查数"], 1)
+                self.assertIn("返回列表", scope.progress(filters)["浏览位置"])
         self.assertEqual(scope.items(view), ())
+        self.assertEqual(scope.progress(())["待查数"], 0)
 
     def test_private_fragment_excluded(self):
         """长数字不能靠链接标题绕过隐私检查，缺项不能先查错对象。"""

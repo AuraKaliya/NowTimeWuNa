@@ -79,6 +79,15 @@ class Grant:
             raise Takeover("检测到用户操作或输入归属不明，已让出窗口。")
         s.collaboration.guard_windows(self.targets, self.ctx.action_id if self.ctx else None)
 
+    def planning_choices(self, states, choices, trace):
+        """未取得原话要求的全部来源前，不向模型提供尚未授权的目标写入。"""
+        if "网页" in states and {"写字板", "文件"} & states.keys():
+            try:
+                self._ready(states, trace)
+            except ValueError:
+                return [c for c in choices if c.app not in ("写字板", "文件")]
+        return choices
+
     def authorize(self, choice, value, states, trace):
         """软件层验证菜单，业务层独立核实跨应用来源、顺序和写许可。"""
         port = self.ports[choice.app]
