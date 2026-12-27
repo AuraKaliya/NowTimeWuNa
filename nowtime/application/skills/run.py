@@ -89,8 +89,8 @@ def start(owner, skill, original, question):
         raise DesktopError("当前任务尚未结束。")
     snap = current(owner)
     cap = skill.match(snap)
-    if cap != original:
-        raise DesktopError("预览后现场已改变，请重新预演。")
+    if cap != original or skill.generic and snap.activity.blocks(snap.hwnd, original.since):
+        raise DesktopError("预览后现场或输入状态已改变，请重新预演。")
     checklist = None
     if skill.display or skill.generic:
         from dataclasses import replace

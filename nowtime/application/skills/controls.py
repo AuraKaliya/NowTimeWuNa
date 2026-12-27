@@ -1,6 +1,6 @@
 """从同一软件的可读状态提炼目标。运行前重绑，运行中保护同窗其它已知状态。"""
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 import re
 
 from nowtime.application.actions import worklist
@@ -104,6 +104,7 @@ class Scope:
     title: str
     fixed: tuple
     values: tuple
+    since: float = field(compare=False, repr=False)
 
 
 def capture(snap):
@@ -120,7 +121,7 @@ def capture(snap):
         if node.role in FIELDS or node.selected is not None:
             guard = getattr(node, FIELDS[node.role]) if node.role in FIELDS and node.name not in targets else None
             fixed.append((node.name, node.role, node.runtime_id, node.enabled, node.blocked, node.selected, guard))
-    return Scope(app, snap.title, tuple(sorted(fixed, key=repr)), tuple(sorted(targets.items())))
+    return Scope(app, snap.title, tuple(sorted(fixed, key=repr)), tuple(sorted(targets.items())), snap.created)
 
 
 def changes(before, after):
@@ -128,7 +129,10 @@ def changes(before, after):
     if replace(after, values=before.values) != before:
         raise DesktopError("窗口、控件身份、可用范围或受保护状态已变化。")
     prior = dict(before.values)
-    return {name: value for name, value in after.values if prior[name] != value}
+    current = dict(after.values)
+    if prior.keys() != current.keys():
+        raise DesktopError("控件可读范围已变化，不能核实每项原始状态。")
+    return {name: value for name, value in current.items() if prior[name] != value}
 
 
 def learn(before, snap, items):
@@ -167,7 +171,7 @@ def bind(steps, snap):
 
 @dataclass(frozen=True)
 class Bound:
-    """只容许当前步骤及其前置目标发生计划内变化。"""
+    """只容许计划中的目标变为本轮要求的值，顺序由任务依赖控制。"""
 
     goal: worklist.StateGoal
     scope: Scope

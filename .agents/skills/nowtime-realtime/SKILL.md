@@ -35,6 +35,10 @@ delegation.Analysis 只读。前台补充问题不应终止独立分析，替换
 - 只有完整的本地短语才能当作停止命令。“停一下，改成另一个”仍是有效新指令。共享继续时不可带入过时控件编号。按 Esc 或结束共享后新任务不得读到旧画面或上下文。整屏的 Session.deferred 仅用于还没发出的操作。恢复时核对代次、原批准方式与最新目标。已提交的操作只核对结果，不能因缺帧重放。复测 tests/actions/test_monitor_recovery.py。
 - 自动导航需要明确授权、白名单和现场复核。用户接管焦点或鼠标时不要强行重试。风险动作保持拦截。只有已通过校验的操作才可进入工作线程。
 
+## 专业技能的连续核验
+
+测试通用示范时，保持窗口、标签、角色和运行编号不变，只让第二个控件从可读变未知，再从未知恢复。示范前后、选取第一步和真正提交前都要核对整组可读目标集合及受保护状态。任何缺口都应停下，不得根据其余项猜测、发出前一步或在恢复后自行重试。另测用户在预演后短暂进入又离开窗口，旧预演必须失效。覆盖见 tests/actions/test_software.py 与 tests/actions/test_skills.py。
+
 ## 验收与记录
 
 运行 `build\venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -t . -p test_realtime.py -v`。再运行 `build\venv\Scripts\python.exe -X utf8 -m tests.realtime.flows.realtime_flow`。后者只观察自建 Win32 窗口，拦截网络、录放音、鼠标位移和按键注入。模拟前台与命中位置，通过子窗口真实句柄验证 TogglePattern 调用，并检查每次重新采样看到的状态。专用桌面空闲时可另加 `--foreground` 测试真实命中路径。持续观察吞吐、旧任务收到停止信号的时间、离线双讲检测时间与实际交谈响应时间要分别报告。

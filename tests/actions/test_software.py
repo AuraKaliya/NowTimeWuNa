@@ -187,3 +187,31 @@ class GenericLessons(TestCase):
             library.combine(one, one)
         with self.assertRaises(DesktopError):
             library.combine(one, replace(two, steps=(replace(two.steps[0], build="0"*64),)))
+
+    def test_unknown_sibling_blocks_whole_group_in_both_directions(self):
+        """即使目标标识、数目和布局一样，未读到状态也不能视为保留成功。"""
+        f = palette()
+        slider, toggle, other = f.snapshot.controls
+        missing = replace(f.snapshot, controls=(slider, replace(toggle, checked=None), other))
+        for before, after in ((f.snapshot, missing), (missing, f.snapshot)):
+            with self.assertRaises(DesktopError):
+                teaching.Lesson(before).observe(after)
+        skill = learn()
+        task = controls.goals(skill.steps, f, skill.match(f.snapshot))
+        self.assertIsNone(task.choose(replace(f, version=2, snapshot=missing)))
+        self.assertIsNone(task.choose(replace(f, version=3)))
+        self.assertFalse(task.complete)
+
+    def test_recheck_partial_or_newly_unknown_before_write(self):
+        f = palette()
+        skill = learn()
+        task = controls.goals(skill.steps, f, skill.match(f.snapshot))
+        planned = task.choose(f)
+        self.assertIsNotNone(planned)
+        session = Mock(worklist=task)
+        session.closed.is_set.return_value = False
+        slider, toggle, other = f.snapshot.controls
+        for change in (dict(coverage="部分"), dict(controls=(slider, replace(toggle, checked=None), other))):
+            session.feed.latest.return_value = replace(f, version=2, snapshot=replace(f.snapshot, **change))
+            with self.assertRaises(DesktopError):
+                task.validate(session, planned)

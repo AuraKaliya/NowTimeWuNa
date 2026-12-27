@@ -322,3 +322,16 @@ class Workflows(TestCase):
         self.c.on_message(self.c.generation, "result", "已受理")
         self.assertIn("待核实", review.summary(self.c.cfg, saved))
         self.assertIn("0/1", review.summary(self.c.cfg, saved))
+
+    def test_generic_preview_invalidated_by_brief_takeover(self):
+        from tests.actions.test_software import learn, palette
+        f = palette()
+        skill = learn()
+        original = skill.match(f.snapshot)
+        at = f.created + .12
+        focus = Activity(True, entered=((f.snapshot.hwnd, f.created + .04),))
+        self.feed.latest.return_value = replace(f, created=at, snapshot=replace(f.snapshot, activity=focus, created=at))
+        with self.assertRaises(DesktopError):
+            run.start(self.c, skill, original, "运行本次")
+        self.assertIsNone(self.c.pending)
+        self.assertIsNone(self.s.worklist)
