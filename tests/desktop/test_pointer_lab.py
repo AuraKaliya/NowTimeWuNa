@@ -463,6 +463,71 @@ class PointerLab(TestCase):
                 self.assertEqual(sample["status"], "rolled_back")
                 self.assertEqual(sample["after"], sample["before"])
 
+    def test_handle_context(self):
+        """两组偏移全交错，保持主端按住、继续和释放。松手不补一次移动。"""
+        d = self.probe("handle_context_probe")
+        self.assertEqual([x["variant"] for x in d["groups"]], [0, 1])
+        for group in d["groups"]:
+            self.assertEqual(group["passed"], dict(normal=250, both=250, resumed=55, cancel1=250,
+                                                   cancel2=250, cancel3=250, cancel4=250))
+        self.assertIn("fusion", {s["style"].lower() for s in d["styles"]})
+        for style in d["styles"]:
+            self.assertEqual(len({tuple(t["layout"]) for t in style["layouts"]}), 8)
+            for t in style["layouts"]:
+                self.assertEqual(t["native"], t["actual"])
+                self.assertEqual(len(t["orders"]), 3)
+        self.assertEqual(len(d["releases"]), 12)
+        for t in d["releases"]:
+            self.assertEqual(t["native"], t["projected"][-1]["value"])
+        self.assertEqual(len(d["rejected"]), 20)
+        self.assertEqual(d["rejected"]["covered"], "miss")
+
+    def test_value_publication(self):
+        """无原生事务时区分完整发布、冲突、同步联动和范围外副作用。"""
+        d = self.probe("value_publication_probe")
+        run = d["continuous"]
+        self.assertEqual((run["frames"], run["changes"], len(run["observations"])), (16, 20, 60))
+        self.assertTrue(all(actual == stored for _, actual, stored in run["observations"]))
+        self.assertEqual(d["nested"]["reentrant"][0][1], "busy")
+        self.assertEqual(d["guards"]["noopNotifications"], 0)
+        self.assertEqual(d["split"], [[43, 0], [43, 1]])
+        self.assertEqual({c["case"]: c["status"] for c in d["links"]},
+                         dict(overwrite="unknown", restore="unknown", undo="unknown", outside="committed"))
+        self.assertEqual({c["case"]: c["status"] for c in d["conflicts"]},
+                         dict(cancel="cancelled", change="conflict", restore="conflict",
+                              undo_change="conflict", undo_restore="conflict"))
+        self.assertEqual({c["case"]: c["status"] for c in d["invalidated"]},
+                         dict(replace="blocked", resize="blocked", deleted="blocked"))
+
+    def test_discovered_context(self):
+        """校准决定工具路径，真实映射约束作品身份。普通原生行和单记录分别验收。"""
+        d = self.probe("discovered_context_probe")
+        self.assertEqual(d["calibrated"], 2)
+        self.assertGreaterEqual(d["reused"], 1498)
+        for name, route, checks in (("QDial", "borrow", [4, 4, None]), ("QSlider", "style", [4, 0, 4])):
+            run = d["matrix"][name]
+            self.assertEqual(run["counts"], {"publish": 250, route: 500, "cancel": 250, "original_frames": 2500,
+                                             "original_commit": 125, "original_cancel": 125})
+            self.assertEqual(len(run["samples"]), 4)
+            for s in run["samples"]:
+                self.assertEqual(s["finding"], dict(checks=checks, route=route, reason="candidate"))
+                self.assertEqual(len(s["trace"]), 10)
+                primary, secondary = s["primary"], s["secondary"]
+                self.assertEqual(s["afterPeerUndo"][0][secondary], 700)
+                self.assertEqual(s["afterPeerUndo"][0][primary], s["trace"][-1]["owner"][0])
+                self.assertEqual(s["final"][0][primary], 250)
+                self.assertEqual(s["final"][1][secondary], 0 if s["cancel"] else 2)
+        self.assertEqual(d["guards"], dict(readonly="no_ticket", wrong="scope", same="scope",
+                         changed_back="blocked", proxy="mapping", late_proxy="blocked", range="blocked",
+                         unmapped="mapping", tracking="unsupported", noisy="uncertain", blocked="blocked",
+                         callback="committed", overlap="blocked", outside="blocked", cancel="blocked",
+                         undo="conflict", borrowing="permission"))
+        self.assertEqual(d["editors"], dict(view="mapping", proxy_view="mapping", unowned="mapping",
+                                           late_view="blocked", late_unowned="blocked"))
+        self.assertEqual(d["revoked"], dict(close=0, cancel=0, change=0))
+        self.assertEqual(d["originals"], dict(stale="stale", pending="blocked", undo="blocked",
+                                             conflict="conflict", silent="blocked"))
+
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
         self.assertEqual(self.probe("quick_probe", "1.5")["independent"]["passed"], 64)
