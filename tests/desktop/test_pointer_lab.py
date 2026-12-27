@@ -142,6 +142,34 @@ class PointerLab(TestCase):
             self.assertTrue(result["linked"] and result["preedit"])
             self.assertTrue(result["shared_history"] and result["nested_merged"])
 
+    def test_native_vector_document(self):
+        """同一路径两处连续变化，原生历史仅按实际松手顺序分笔，检查离线导出和保存点。"""
+        data = self.probe("vector_probe")
+        self.assertEqual((data["scale"], data["orders"], data["both_active"]), (1, 250, 240))
+        self.assertEqual(set(data["guards"]), {"curve", "polygon"})
+        for cases in data["guards"].values():
+            self.assertEqual(set(cases), {
+                "cold.absent", "cold.multiple", "cold.macro", "cold.pressed", "cold.active",
+                "takeover.pending", "takeover.captured", "cross", "burst", "branch", "prior", "series",
+                "startup", "export", "lost.user_write", "lost.aba", "lost.geometry", "lost.macro",
+                "lost.save", "lost.stack", "replay.linked", "replay.transient", "hit.overlap",
+                "hit.cover", "checkpoint.ok", "checkpoint.short", "checkpoint.error",
+                "checkpoint.changed", "checkpoint.bypass",
+            })
+        self.assertEqual(len(data["examples"]), 16)
+        for trace in data["examples"]:
+            frames = trace["frames"]
+            self.assertEqual(len(frames), 15)
+            self.assertTrue(trace["both_active"] and any(sum(f["active"]) == 2 for f in frames))
+            self.assertEqual([f["settled"] for f in frames], [True]+[False]*9+[True]*5)
+            self.assertEqual([f["step"] for f in frames[-5:]], [2, 1, 0, 1, 2])
+            paths = [f["path"] for f in frames]
+            self.assertEqual(sum(a != b for a, b in zip(paths, paths[1:11])), 6)
+            self.assertEqual(paths[12], paths[0])
+            self.assertEqual(paths[11], paths[13])
+            self.assertNotIn(paths[11], (paths[0], paths[10]))
+            self.assertEqual(paths[14], paths[10])
+
     def test_shared_interaction_lifecycle(self):
         """两类工具共用上下文。检查连续动作、归属变化、延迟回调及移除后用户能否继续。"""
         report = self.probe("interaction_probe")
