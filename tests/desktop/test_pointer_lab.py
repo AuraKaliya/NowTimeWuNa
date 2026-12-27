@@ -21,6 +21,8 @@ class PointerLab(TestCase):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software",
                    QT_QUICK_BACKEND="software", QML_DISABLE_DISK_CACHE="1", QT_SCALE_FACTOR=scale,
                    TEMP=str(temp), TMP=str(temp))
+        if module == "contact_probe":
+            env["QML_NO_TOUCH_COMPRESSION"] = "1"
         if module == "nested_probe":
             # 旋转下局部脏区的抗锯齿边缘可能有一阶色差。全帧重绘后逐像素核对。
             env["QSG_SOFTWARE_RENDERER_FORCE_PARTIAL_UPDATES"] = "0"
@@ -344,6 +346,57 @@ class PointerLab(TestCase):
             "unrelated": "committed", "last_check": "region", "destination": "region",
             "redraw": "region", "paint": "region", "blocked": "silent",
         })
+
+    def test_single_drag_handler(self):
+        """单处理器切换可出现像素完全正确却已经丢失另一端抓取的情况。"""
+        rows = self.probe("singleton_probe")["rows"]
+        self.assertEqual({(r["mode"], r["offset"]) for r in rows},
+                         {(mode, off) for mode in ("switch", "restore", "persistent") for off in (True, False)})
+        for row in rows:
+            counts = row["passed"]
+            self.assertEqual(len(row["serial"]), 2)
+            self.assertEqual((counts["orders"], counts["both"], counts["all"]), (250, 0, 0))
+            self.assertEqual((counts["hadGrab"], counts["keptGrab"]), (32, 0))
+            self.assertEqual(counts["pixels"], 0 if row["offset"] else 140)
+
+    def test_group_boundaries(self):
+        """第二路结束以后，紧邻的主端续写也要可分开撤销。"""
+        results = self.probe("edit_boundary_probe")["results"]
+        self.assertEqual(set(results), {"QPlainTextEdit", "QTextEdit"})
+        for row in results.values():
+            self.assertEqual((len(row["trials"]), len(row["denied"])), (11, 15))
+            self.assertTrue(all(d["peerKeys"] == 0 and d["status"] == "blocked" for d in row["denied"]))
+            self.assertEqual(row["cold"][0]["snapshot"], row["cold"][1]["snapshot"])
+            self.assertFalse(any(x["accepted"] for x in row["cold"]))
+            self.assertEqual(row["reentry"]["continued"], "AYpC")
+            self.assertEqual(row["reentry"]["status"], "unknown")
+            frames = row["trials"][0]["frames"]
+            self.assertEqual([f["text"] for f in frames if f["action"] == "undo"], ["Ap", "A", ""])
+            self.assertEqual([f["text"] for f in frames if f["action"] == "redo"], ["A", "Ap", "ApCD"])
+            self.assertEqual(row["controls"][1]["frames"][0]["text"], "A")
+            self.assertEqual(len(row["keyboard"]), 7)
+            for sample in row["keyboard"]:
+                self.assertEqual((sample["mergedUndo"], sample["undo"]), ("A", "Ap"))
+                self.assertEqual(sample["replay"][-1], sample["branch"])
+            self.assertEqual([d["status"] for d in row["cursorGuards"]], ["blocked"] * 5)
+            self.assertEqual(row["shortcuts"]["splits"], 0)
+            self.assertEqual([d["status"] for d in row["deliveryFaults"]], ["unknown"] * 3)
+            self.assertTrue(all(d["continued"] == "ApC" for d in row["deliveryFaults"]))
+
+    def test_contact_comparison(self):
+        """常规测试只验证重复移动对照。原生 Stationary 需另跑同版 SDK 专项。"""
+        data = self.probe("contact_probe")
+        self.assertFalse(data["strict"])
+        self.assertEqual(data["counts"], {"orders": 500, "frames": 5000, "dual": 3360, "two_grabs": 2860,
+                                           "extra_update": 3360})
+        self.assertEqual(len(data["examples"]), 8)
+        self.assertEqual((data["mixed"][4]["held"], data["mixed"][4]["active"]), (1, []))
+        self.assertEqual(data["ranges"][1][4]["pressed"], [False, True])
+        self.assertEqual([row[0] for row in data["ownership"][4:6]], ["TouchEnd", "TouchBegin"])
+        self.assertEqual({k: x["receipts"] for k, x in data["faults"].items()},
+                         {"modifier": 0, "release_shift": 1, "opacity": 1, "capacity": 1,
+                          "external": 1, "restored": 1, "nested": 2, "linked": 2,
+                          "missing": 0, "repeated": 2})
 
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
