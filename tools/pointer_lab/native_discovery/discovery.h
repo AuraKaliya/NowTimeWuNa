@@ -7,9 +7,9 @@
 
 namespace discovery {
 
-// 点查只报告该控件的映射。全量查询另查可观察的视图、组合框与持久编辑器。
+// 保留既有枚举编号。索引控件按 Qt 持久标志分开，任一类都可能持有未提交的草稿。
 enum Query { All = 1, PointFresh, PointReuse };
-enum Route { Mapped = 1, Current, Selected, Persistent, Combo, UnderPointer };
+enum Route { Mapped = 1, Current, Selected, Persistent, Combo, UnderPointer, IndexWidget };
 
 struct Link {
     Route path;
@@ -39,6 +39,11 @@ struct Snapshot {
     bool sawLimit = false;
     // 即使从启动时观察，也不把本次清单当作应用内部所有关联的证明。
     bool allBindingsKnown = false;
+    // 只计已知未检查的树分支和局部根，不猜测其内含多少编辑器。
+    int omittedBranches = 0;
+    int restrictedRoots = 0;
+    int excludedViews = 0;
+    int popupLists = 0;
 };
 
 // 两个组件同一 Qt 和 MSVC 配置。只传标量查询请求，结果归观察模块，下一次查询前有效。

@@ -3,20 +3,34 @@
 #include <QAbstractItemView>
 #include <QAbstractProxyModel>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDataWidgetMapper>
+#include <QDial>
 #include <QEvent>
 #include <QHeaderView>
 #include <QIdentityProxyModel>
 #include <QItemSelectionModel>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListView>
+#include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSet>
 #include <QScopedValueRollback>
+#include <QSlider>
 #include <QSortFilterProxyModel>
+#include <QSpinBox>
 #include <QStandardItemModel>
 #include <QStringListModel>
+#include <QTableView>
+#include <QTextEdit>
 #include <QThread>
 #include <QTransposeProxyModel>
+#include <QTreeView>
 #include <QWindow>
+#include <algorithm>
+#include <typeinfo>
 
 namespace {
 using namespace discovery;
@@ -28,12 +42,17 @@ constexpr int maxProxies = 8;
 
 // 只允许本轮明确加载模块的独立软件离屏宿主。模块不检查进程外的任何窗口。
 bool withinExperiment() {
-    return qgetenv("NOWTIME_NATIVE_FIXTURE") == "23"
+    return
+#if defined(NOWTIME_NATIVE_PLUGIN)
+        qgetenv("NOWTIME_NATIVE_FIXTURE") == "24" && QByteArray(qVersion()) == "5.15.2"
+        && qgetenv("NOWTIME_NATIVE_PHASE") == "generic"
+#else
+        qgetenv("NOWTIME_NATIVE_FIXTURE") == "23" && QByteArray(qVersion()) == "6.12.1"
+#endif
         && qgetenv("QT_QPA_PLATFORM") == "offscreen"
         && qgetenv("QSG_RHI_BACKEND") == "software"
         && qgetenv("QT_QUICK_BACKEND") == "software"
-        && QByteArray(qVersion()) == "6.12.1"
-        && QThread::isMainThread() && QCoreApplication::instance();
+        && QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread();
 }
 
 // 保留见证，不在构造期间调用模型、委托或映射查询。
@@ -49,8 +68,14 @@ class Observer final : public QObject {
     int childEvents = 0;
     bool overflow = false;
     bool treePartial = false;
+    int treeSkipped = 0;
     bool reading = false;
     Snapshot out;
+
+    void prune() {
+        const auto expired = [](const Entry &e) { return e.mapper.isNull(); };
+        known.erase(std::remove_if(known.begin(), known.end(), expired), known.end());
+    }
 
     void remember(QDataWidgetMapper *mapper, bool witness) {
         for (auto &entry : known) {
@@ -59,12 +84,12 @@ class Observer final : public QObject {
                 return;
             }
         }
-        if (known.size() == maxObjects) known.removeIf([](const Entry &e){ return e.mapper.isNull(); });
+        if (known.size() == maxObjects) prune();
         if (known.size() == maxObjects) {
             overflow = true;
             return;
         }
-        known.append({mapper, witness});
+        known.append(Entry{mapper, witness});
     }
 
     // 只看 Qt 定义的父子关系事件。不能从 ChildAdded 的 child() 推断完整类型。
@@ -73,7 +98,7 @@ class Observer final : public QObject {
         if (type == QEvent::ChildAdded || type == QEvent::ChildRemoved || type == QEvent::ParentChange) {
             dirty = true;
             if (type == QEvent::ChildAdded) {
-                if (auto *mapper = qobject_cast<QDataWidgetMapper *>(receiver)) {
+                if (auto *mapper = dynamic_cast<QDataWidgetMapper *>(receiver)) {
                     ++childEvents;
                     remember(mapper, true);
                 }
@@ -87,6 +112,7 @@ class Observer final : public QObject {
         dirty = false;
         out.rebuilt = true;
         treePartial = false;
+        treeSkipped = 0;
         QList<QObject *> stack;
         QSet<QObject *> seen;
         auto add = [&](QObject *object) {
@@ -104,35 +130,47 @@ class Observer final : public QObject {
         while (!stack.isEmpty()) {
             auto *obj = stack.takeLast();
             if (obj->thread() != thread()) {
-                ++out.skippedObjects;
+                ++treeSkipped;
                 continue;
             }
             ++out.visited;
-            if (auto *m = qobject_cast<QDataWidgetMapper *>(obj)) remember(m, false);
+            if (auto *m = dynamic_cast<QDataWidgetMapper *>(obj)) remember(m, false);
             for (auto *child : obj->children()) add(child);
         }
     }
 
+    // 没有另写 Q_OBJECT 的子类可能沿用基类元对象。先核实整条原生类型链，
+    // 再允许 index、rowCount、mapToSource 等虚方法触及下游模型。
+    bool inspectable(const QAbstractItemModel *model) const {
+        for (int depth = 0; model && depth <= maxProxies; ++depth) {
+            if (model->thread() != thread() || model->signalsBlocked()) return false;
+            const auto &kind = typeid(*model);
+            if (kind == typeid(QStandardItemModel) || kind == typeid(QStringListModel)) return true;
+            if (kind != typeid(QIdentityProxyModel) && kind != typeid(QSortFilterProxyModel)
+                && kind != typeid(QTransposeProxyModel)) return false;
+            model = static_cast<const QAbstractProxyModel *>(model)->sourceModel();
+        }
+        return false;
+    }
+
+    bool inspectable(QAbstractItemView *view) const {
+        const auto &kind = typeid(*view);
+        return (kind == typeid(QTableView) || kind == typeid(QTreeView) || kind == typeid(QListView))
+            && inspectable(view->model());
+    }
+
     // 使用标准代理提供的双向索引进行逐层核对。源对象和原始行列必须同时成立。
     bool trace(Link &link, QModelIndex index) {
-        QSet<const QAbstractItemModel *> visited;
-        if (!index.isValid()) return false;
+        if (!index.isValid() || !inspectable(index.model())) return false;
         link.projected = index;
         while (index.isValid()) {
             auto *model = index.model();
-            if (!model || model->thread() != thread() || model->signalsBlocked()
-                || visited.contains(model) || visited.size() > maxProxies) return false;
-            visited.insert(model);
             link.chain.append(model);
-            auto *meta = model->metaObject();
-            if (meta == &QStandardItemModel::staticMetaObject || meta == &QStringListModel::staticMetaObject) {
+            auto *proxy = dynamic_cast<const QAbstractProxyModel *>(model);
+            if (!proxy) {
                 link.source = index;
                 return true;
             }
-            if (meta != &QIdentityProxyModel::staticMetaObject && meta != &QSortFilterProxyModel::staticMetaObject
-                && meta != &QTransposeProxyModel::staticMetaObject) return false;
-            auto *proxy = qobject_cast<const QAbstractProxyModel *>(model);
-            if (!proxy || !proxy->sourceModel()) return false;
             auto previous = proxy->mapToSource(index);
             if (!previous.isValid() || previous.model() != proxy->sourceModel()
                 || proxy->mapFromSource(previous) != index) return false;
@@ -152,26 +190,39 @@ class Observer final : public QObject {
         out.links.append(std::move(link));
     }
 
-    void mappings(QWidget *w) {
-        for (const auto &entry : known) {
+    // 自动属性映射会查询控件的虚 metaObject()。只对已验证的标准部件读取映射属性。
+    bool inspectableEditor(QWidget *w) const {
+        const auto &kind = typeid(*w);
+        return kind == typeid(QSlider) || kind == typeid(QDial) || kind == typeid(QScrollBar)
+            || kind == typeid(QSpinBox) || kind == typeid(QDoubleSpinBox) || kind == typeid(QCheckBox)
+            || kind == typeid(QComboBox) || kind == typeid(QLineEdit) || kind == typeid(QLabel)
+            || kind == typeid(QPlainTextEdit) || kind == typeid(QTextEdit);
+    }
+
+    void mappings(QWidget *w, bool outside = false) {
+        for (int i = 0; !dirty && i < out.knownMappers; ++i) {
             if (out.mapperChecks >= maxChecks) {
                 out.sawLimit = true;
                 return;
             }
             ++out.mapperChecks;
-            auto *m = entry.mapper.data();
-            if (!m || m->thread() != thread() || m->metaObject() != &QDataWidgetMapper::staticMetaObject) {
+            auto *m = known.at(i).mapper.data();
+            if (!m || m->thread() != thread() || typeid(*m) != typeid(QDataWidgetMapper)) {
                 ++out.skippedObjects;
                 continue;
             }
             const int section = m->mappedSection(w);
             if (section < 0) continue;
-            const int current = m->currentIndex();
-            auto *model = m->model();
-            if (m->signalsBlocked() || !model || model->thread() != thread() || current < 0) {
+            if (outside || !inspectableEditor(w)) {
                 ++out.unresolved;
                 continue;
             }
+            auto *model = m->model();
+            if (m->signalsBlocked() || !inspectable(model) || m->currentIndex() < 0) {
+                ++out.unresolved;
+                continue;
+            }
+            const int current = m->currentIndex();
             const bool horizontal = m->orientation() == Qt::Horizontal;
             auto index = model->index(horizontal ? current : section, horizontal ? section : current, m->rootIndex());
             record(Mapped, w, m, index, m->mappedPropertyName(w));
@@ -179,21 +230,56 @@ class Observer final : public QObject {
     }
 
     void combo(QComboBox *box) {
+        // 借用的模型销毁后，先读 model() 会让 Qt 在原组合框里新建默认模型。
+        if (typeid(*box) != typeid(QComboBox) || box->currentIndex() < 0) {
+            ++out.unresolved;
+            return;
+        }
         auto *m = box->model();
-        if (!m || m->thread() != thread() || box->currentIndex() < 0) {
+        if (!inspectable(m)) {
             ++out.unresolved;
             return;
         }
         record(Combo, box, box, m->index(box->currentIndex(), box->modelColumn(), box->rootModelIndex()));
     }
 
-    // 当前项、选区和正在编辑的单元格是三种不同的证据。只读本层，不触发取回更多数据。
-    void view(QAbstractItemView *v) {
-        auto *model = v->model();
-        if (!model || model->thread() != thread()) {
-            ++out.skippedObjects;
+    // 未显示的独立控件也可能持有同源草稿，即使系统窗口清单里只有主窗。
+    // 只查有无映射。未映射的独立滑块等不会阻断，根窗口之外的视图不展开。
+    void outsideRoot(QWidget *w) {
+        mappings(w, true);
+        if (dynamic_cast<QHeaderView *>(w)) return;
+        auto *view = dynamic_cast<QAbstractItemView *>(w);
+        if (!view && !dynamic_cast<QComboBox *>(w)) return;
+        auto *parent = w->window()->parentWidget();
+        // 未显示的组合框弹出列表只记录归属，不探测其内部编辑器，也不假定原生私有类型。
+        if (dynamic_cast<QListView *>(view) && parent && typeid(*parent) == typeid(QComboBox)
+            && w->window()->windowType() == Qt::Popup && !w->isVisible()) {
+            ++out.popupLists;
             return;
         }
+        ++out.excludedViews;
+        out.sawLimit = true;
+    }
+
+    // 普通临时编辑器可能既非当前项也不在选区内。持久标志只是描述，不能用作查询前提。
+    void indexWidget(QAbstractItemView *v, const QModelIndex &index) {
+        if (!index.isValid()) {
+            ++out.unresolved;
+            return;
+        }
+        auto *editor = v->indexWidget(index);
+        const bool persistent = v->isPersistentEditorOpen(index);
+        if (editor) record(persistent ? Persistent : IndexWidget, editor, v, index);
+        else if (persistent) ++out.unresolved;
+    }
+
+    // 当前项、选区和正在编辑的单元格是三种不同的证据。只读本层，不触发取回更多数据。
+    void view(QAbstractItemView *v) {
+        if (!inspectable(v)) {
+            ++out.unresolved;
+            return;
+        }
+        auto *model = v->model();
         const auto current = v->currentIndex();
         if (current.isValid()) record(Current, v, v, current);
         if (auto *selection = v->selectionModel()) {
@@ -217,6 +303,10 @@ class Observer final : public QObject {
             }
         }
         auto root = v->rootIndex();
+        if (root.isValid()) {
+            ++out.restrictedRoots;
+            out.sawLimit = true;
+        }
         const int rows = model->rowCount(root), cols = model->columnCount(root);
         const qint64 count = qint64(rows) * cols;
         const int n = int(qMin<qint64>(count, maxCells - out.checkedCells));
@@ -228,9 +318,12 @@ class Observer final : public QObject {
         for (int i = 0; i < n; ++i) {
             ++out.checkedCells;
             auto index = model->index(i / cols, i % cols, root);
-            if (!v->isPersistentEditorOpen(index)) continue;
-            if (auto *editor = v->indexWidget(index)) record(Persistent, editor, v, index);
-            else ++out.unresolved;
+            indexWidget(v, index);
+            if (index.isValid() && typeid(*v) == typeid(QTreeView)
+                && (model->hasChildren(index) || model->canFetchMore(index))) {
+                ++out.omittedBranches;
+                out.sawLimit = true;
+            }
         }
     }
 
@@ -239,13 +332,20 @@ class Observer final : public QObject {
         if (!hit) return;
         mappings(hit);
         for (auto *w = hit; w && w != root; w = w->parentWidget()) {
-            if (auto *box = qobject_cast<QComboBox *>(w)) combo(box);
-            if (auto *v = qobject_cast<QAbstractItemView *>(w); v && !qobject_cast<QHeaderView *>(w)) {
+            if (auto *box = dynamic_cast<QComboBox *>(w)) combo(box);
+            if (auto *v = dynamic_cast<QAbstractItemView *>(w); v && !dynamic_cast<QHeaderView *>(w)) {
+                if (!inspectable(v)) {
+                    ++out.unresolved;
+                    continue;
+                }
                 auto *viewport = v->viewport();
                 const QPoint local = viewport->mapFrom(root, point);
                 if (!viewport->rect().contains(local)) continue;
                 auto index = v->indexAt(local);
-                if (index.isValid()) record(UnderPointer, v, v, index);
+                if (index.isValid()) {
+                    record(UnderPointer, v, v, index);
+                    indexWidget(v, index);
+                }
             }
         }
     }
@@ -263,7 +363,7 @@ public:
         QWidget *root = QApplication::activeWindow();
         if (!root || !root->isVisible() || root->windowHandle() != QApplication::focusWindow()) return nullptr;
         QScopedValueRollback<bool> lock(reading, true);
-        known.removeIf([](const Entry &e){ return e.mapper.isNull(); });
+        prune();
         out = {};
         out.startup = startup;
         out.childEvents = childEvents;
@@ -271,45 +371,66 @@ public:
         selected = 0;
         if (dirty || mode != PointReuse) refresh();
         out.sawLimit |= treePartial;
+        out.skippedObjects = treeSkipped;
         out.knownMappers = int(known.size());
         for (const auto &entry : known) out.liveWitnesses += entry.witness;
         if (mode == All) {
             int examined = 0;
             for (auto *w : QApplication::allWidgets()) {
-                if (examined++ >= maxObjects) {
+                if (dirty || examined++ >= maxObjects) {
                     out.sawLimit = true;
                     break;
                 }
-                if (w->window() != root) continue;
+                if (w->window() != root) {
+                    outsideRoot(w);
+                    continue;
+                }
                 mappings(w);
-                if (auto *box = qobject_cast<QComboBox *>(w)) combo(box);
-                if (auto *v = qobject_cast<QAbstractItemView *>(w); v && !qobject_cast<QHeaderView *>(v)) view(v);
+                if (auto *box = dynamic_cast<QComboBox *>(w)) combo(box);
+                if (auto *v = dynamic_cast<QAbstractItemView *>(w); v && !dynamic_cast<QHeaderView *>(v)) view(v);
             }
         } else if (mode == PointFresh || mode == PointReuse) {
             if (!root->rect().contains(x, y)) return nullptr;
             at(root, QPoint(x, y));
         } else return nullptr;
+        // 枚举过程中发生了父子关系变更，不能把不同时间点的关系作为一次完整观察。
+        if (dirty) out.sawLimit = true;
         return &out;
     }
 };
 
 QPointer<Observer> observer;
 
+#if !defined(NOWTIME_NATIVE_PLUGIN)
 // 启动组先加载已编译扩展，Qt 构造应用时自动登记。晚接入组只能显式调用公开入口。
 void startup() {
     if (withinExperiment() && qgetenv("NOWTIME_NATIVE_PHASE") == "startup" && observer.isNull())
         observer = new Observer(true);
 }
 Q_COREAPP_STARTUP_FUNCTION(startup)
+#endif
 } // namespace
 
-extern "C" Q_DECL_EXPORT bool attachDiscovery() {
-    if (!withinExperiment() || qgetenv("NOWTIME_NATIVE_PHASE") != "late" || observer
-        || QGuiApplication::platformName() != "offscreen") return false;
+// Qt 5 通用插件只公开标准插件入口。Qt 6 独立对照模块由宿主按 C 符号显式接入。
+#if defined(NOWTIME_NATIVE_PLUGIN)
+#  define OBSERVATION_API
+#else
+#  define OBSERVATION_API Q_DECL_EXPORT
+#endif
+
+extern "C" OBSERVATION_API bool attachDiscovery() {
+    if (!withinExperiment() || observer || QGuiApplication::platformName() != "offscreen") return false;
+#if defined(NOWTIME_NATIVE_PLUGIN)
+    // 专用 Qt 5 通用插件在自有窗口和业务模型创建前调用此入口。
+    observer = new Observer(true);
+#else
+    if (qgetenv("NOWTIME_NATIVE_PHASE") != "late") return false;
     observer = new Observer(false);
+#endif
     return true;
 }
 
-extern "C" Q_DECL_EXPORT const discovery::Snapshot *readDiscovery(int mode, int x, int y) {
+extern "C" OBSERVATION_API const discovery::Snapshot *readDiscovery(int mode, int x, int y) {
     return observer ? observer->query(mode, x, y) : nullptr;
 }
+#undef OBSERVATION_API

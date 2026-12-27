@@ -4,12 +4,14 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QScreen>
+#include <QScrollBar>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLabel>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibrary>
+#include <QTreeView>
 #include <QWindow>
 #include <algorithm>
 #include <cstdio>
@@ -55,6 +57,7 @@ const char *kind(Route path) {
     case Persistent: return "editor";
     case Combo: return "combo";
     case UnderPointer: return "point";
+    case IndexWidget: return "indexWidget";
     }
     return "unknown";
 }
@@ -72,6 +75,8 @@ QJsonObject summary(const Snapshot &s) {
     return {{"startup",s.startup},{"mapperChecks",s.mapperChecks},{"childAdded",s.childEvents},{"liveWitnesses",s.liveWitnesses},
             {"knownMappers",s.knownMappers},{"visited",s.visited},{"unresolved",s.unresolved},
             {"skippedObjects",s.skippedObjects},{"checkedCells",s.checkedCells},{"omittedCells",s.omittedCells},
+            {"omittedBranches",s.omittedBranches},{"restrictedRoots",s.restrictedRoots},
+            {"excludedViews",s.excludedViews},{"popupLists",s.popupLists},
             {"selectionPartial",s.omittedSelections>0},{"bounded",s.sawLimit},
             {"allBindingsKnown",s.allBindingsKnown},{"links",links}};
 }
@@ -108,6 +113,42 @@ QPoint cellPoint(QTableView &view, const QModelIndex &index) {
     require(view.viewport()->rect().contains(p), "cell is not visible");
     return view.viewport()->mapTo(view.window(),p);
 }
+
+// 刻意不加 Q_OBJECT。两者沿用基类的元对象，调用虚方法仍然会进入子类。
+struct CustomModel final : QStandardItemModel {
+    CustomModel(): QStandardItemModel(3, 2) {}
+    mutable int calls = 0;
+    QModelIndex index(int row, int col, const QModelIndex &parent = {}) const override {
+        ++calls;
+        return QStandardItemModel::index(row, col, parent);
+    }
+    int rowCount(const QModelIndex &parent = {}) const override {
+        ++calls;
+        return QStandardItemModel::rowCount(parent);
+    }
+    bool canFetchMore(const QModelIndex &parent) const override {
+        ++calls;
+        return QStandardItemModel::canFetchMore(parent);
+    }
+};
+
+struct CustomView final : QTableView {
+    using QTableView::QTableView;
+    mutable int calls = 0;
+    QModelIndex indexAt(const QPoint &point) const override {
+        ++calls;
+        return QTableView::indexAt(point);
+    }
+};
+
+struct CustomSlider final : QSlider {
+    using QSlider::QSlider;
+    mutable int calls = 0;
+    const QMetaObject *metaObject() const override {
+        ++calls;
+        return QSlider::metaObject();
+    }
+};
 
 // 除了主动的测试时点，本程序与被测表单完全分离，不截取原生信号或输入。
 class Experiment {
@@ -221,6 +262,163 @@ class Experiment {
         report["timings"] = results;
     }
 
+    void transientEditor() {
+        // 普通编辑器可打开在当前项与选区以外。另一同源控件恰好映射到它的草稿。
+        QStandardItemModel model(3,2);
+        const auto cell = model.index(1,1);
+        model.setData(cell,111);
+        QIdentityProxyModel proxy;
+        proxy.setSourceModel(&model);
+        QSlider slider(Qt::Horizontal, &f.root);
+        slider.setRange(0,999);
+        QDataWidgetMapper mapper;
+        mapper.setModel(&model);
+        mapper.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+        mapper.addMapping(&slider,1);
+        mapper.setCurrentIndex(1);
+        QTableView table(&f.root);
+        table.setGeometry(24,30,365,194);
+        table.setModel(&proxy);
+        table.show();
+        table.setCurrentIndex(proxy.index(2,0));
+        table.clearSelection();
+        const auto projected = proxy.mapFromSource(cell);
+        table.edit(projected);
+        QApplication::processEvents();
+        auto *draft = qobject_cast<QSpinBox *>(table.indexWidget(projected));
+        require(draft && draft->hasFocus() && !table.isPersistentEditorOpen(projected)
+                && table.currentIndex()!=projected && !table.selectionModel()->hasSelection(), "no ordinary editor");
+        draft->setValue(851);
+        int changed = 0;
+        QObject::connect(&model,&QAbstractItemModel::dataChanged,&table,[&changed]{++changed;});
+        const auto &all = query(All);
+        require(has(all,IndexWidget,draft,&table,cell,2) && has(all,Mapped,&slider,&mapper,cell,1)
+                && !has(all,Persistent,draft,&table,cell,2), "ordinary editor missing");
+        const auto &point = query(PointReuse,center(*draft));
+        require(has(point,UnderPointer,&table,&table,cell,2) && has(point,IndexWidget,draft,&table,cell,2)
+                && !changed && draft->hasFocus() && draft->value()==851 && slider.value()==111
+                && cell.data().toInt()==111, "ordinary draft changed or not detected");
+        // 单独的反向对照。只在此临时模型主动改一次，展示若漏检会怎样覆盖仍持焦的用户草稿。
+        require(model.setData(cell,543) && changed==1 && draft->hasFocus() && draft->value()==543
+                && slider.value()==543, "source write did not reproduce interference");
+        report["ordinaryEditor"] = QJsonObject{{"transient",true},{"sameSource",true},{"observerChanges",0},
+            {"focusPreserved",true},{"unsubmitted",851},{"controlAfterSourceEdit",draft->value()}};
+    }
+
+    void lostComboModel() {
+        QComboBox box(&f.root);
+        box.setGeometry(26,35,190,45);
+        {
+            QStandardItemModel external(1,1);
+            box.setModel(&external);
+            box.show();
+        }
+        auto models = [&box] { return int(box.findChildren<QStandardItemModel *>().size()); };
+        require(box.currentIndex()<0 && !models(), "external combo model still present");
+        require(query(All).unresolved>0 && query(PointReuse,center(box)).unresolved>0 && !models(),
+                "observation created a replacement model");
+        // 只在观察结束后由验收器显式调用有副作用的 getter。
+        require(box.model() && models()==1, "combo lazy creation control missing");
+        report["comboLostModel"] = QJsonObject{{"afterObserver",0},{"afterDirectGetter",models()}};
+    }
+
+    void unknownVirtuals() {
+        CustomSlider field(&f.root);
+        QDataWidgetMapper editor;
+        editor.setModel(&f.alternative);
+        editor.addMapping(&field,1);
+        editor.toFirst();
+        CustomModel foreign;
+        QIdentityProxyModel proxy;
+        proxy.setSourceModel(&foreign);
+        QSlider slider(&f.root);
+        QDataWidgetMapper mapper;
+        mapper.setModel(&proxy);
+        mapper.addMapping(&slider,1);
+        mapper.toFirst();
+        QComboBox box(&f.root);
+        box.setModel(&foreign);
+        QTableView table(&f.root);
+        table.setModel(&foreign);
+        CustomView custom(&f.root);
+        custom.setModel(&f.alternative);
+        custom.setGeometry(16,22,417,193);
+        custom.show();
+        QApplication::processEvents();
+        require(foreign.metaObject()==&QStandardItemModel::staticMetaObject
+                && custom.metaObject()==&QTableView::staticMetaObject, "meta-object control missing");
+        const auto point = center(*custom.viewport());
+        foreign.calls = custom.calls = field.calls = 0;
+        const int unresolved = query(All).unresolved;
+        require(unresolved>=5 && query(PointFresh,point).unresolved>0
+                && !foreign.calls && !custom.calls && !field.calls,
+                "unknown virtual dispatch during discovery");
+        foreign.index(0,0);
+        custom.indexAt(QPoint(2,2));
+        editor.mappedPropertyName(&field);
+        require(foreign.calls && custom.calls && field.calls, "virtual method controls inactive");
+        report["customVirtuals"] = QJsonObject{{"observerCalls",0},{"unresolved",unresolved},
+            {"modelControl",foreign.calls},{"viewControl",custom.calls},{"widgetControl",field.calls}};
+    }
+
+    void hiddenUsers() {
+        // 没有原生窗口的滑块也可能持有未提交草稿。无绑定的私有工具仍可独立存在。
+        QSlider hidden;
+        QDial dial;
+        QScrollBar bar;
+        hidden.setRange(0,999);
+        const auto &idle = query(All);
+        require(!idle.sawLimit && !idle.unresolved && QGuiApplication::allWindows().size()==1,
+                "an unbound hidden tool blocked observation");
+        QDataWidgetMapper mapper;
+        mapper.setModel(&f.alternative);
+        mapper.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+        mapper.addMapping(&hidden,1);
+        mapper.setCurrentIndex(5);
+        hidden.setValue(870);
+        require(query(All).unresolved>0 && hidden.value()==870
+                && f.alternative.index(5,1).data().toInt()==700, "hidden mapping not protected");
+        mapper.clearMapping();
+        require(!query(All).unresolved, "silent unmap retained");
+        QTableView table;
+        table.setModel(&f.alternative);
+        const auto &outside = query(All);
+        require(outside.sawLimit && outside.excludedViews>0 && QGuiApplication::allWindows().size()==1,
+                "hidden view omitted silently");
+        report["hiddenUsers"] = QJsonObject{{"unboundAllowed",true},{"mappedUnresolved",true},
+            {"draft",hidden.value()},{"excludedViews",outside.excludedViews}};
+    }
+
+    void nestedView() {
+        // 树的下一层即使已经展开也不属于本次全量扫描。局部点查可以独立恢复这条关系。
+        QStandardItemModel model(2,1);
+        auto *parent = new QStandardItem("parent");
+        auto *child = new QStandardItem;
+        child->setData(17, Qt::EditRole);
+        parent->appendRow(child);
+        model.setItem(0,0,parent);
+        QTreeView tree(&f.root);
+        tree.setGeometry(25,20,367,192);
+        tree.setModel(&model);
+        tree.show();
+        tree.expand(parent->index());
+        tree.openPersistentEditor(child->index());
+        QApplication::processEvents();
+        auto *draft = tree.indexWidget(child->index());
+        require(draft && !model.item(1,0), "tree fixture not sparse");
+        const auto &partial = query(All);
+        require(partial.sawLimit && partial.omittedBranches==1 && !model.item(1,0)
+                && !has(partial,Persistent,draft,&tree,child->index(),1), "tree omission hidden");
+        const auto &point = query(PointReuse,center(*draft));
+        require(has(point,UnderPointer,&tree,&tree,child->index(),1)
+                && has(point,Persistent,draft,&tree,child->index(),1), "nested point missed");
+        tree.setRootIndex(parent->index());
+        const auto &local = query(All);
+        require(local.sawLimit && local.restrictedRoots==1, "restricted root hidden");
+        report["nestedView"] = QJsonObject{{"omittedBranches",1},{"pointRecovered",true},
+            {"restrictedRoots",local.restrictedRoots},{"sparsePreserved",!model.item(1,0)}};
+    }
+
     void boundaries() {
         // 有持久索引控件不等于正处在可编辑事务中。不要把 Qt 的 open 标志当成写许可。
         auto decoration = f.projected(3,0);
@@ -317,7 +515,14 @@ public:
         }
         checkpoint();
         report["checkpoints"] = checkpoints;
-        if (read) boundaries();
+        if (read) {
+            boundaries();
+            transientEditor();
+            lostComboModel();
+            unknownVirtuals();
+            nestedView();
+            hiddenUsers();
+        }
         require(!changes,"source edited");
         report["sourceSignals"] = changes;
         return report;
