@@ -21,6 +21,9 @@ class PointerLab(TestCase):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software",
                    QT_QUICK_BACKEND="software", QML_DISABLE_DISK_CACHE="1", QT_SCALE_FACTOR=scale,
                    TEMP=str(temp), TMP=str(temp))
+        if module == "nested_probe":
+            # 旋转下局部脏区的抗锯齿边缘可能有一阶色差。全帧重绘后逐像素核对。
+            env["QSG_SOFTWARE_RENDERER_FORCE_PARTIAL_UPDATES"] = "0"
         result = subprocess.run([sys.executable, "-B", "-E", "-s", "-X", "utf8", "-m",
                                  "tools.pointer_lab." + module], cwd=_ROOT, env=env, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=40)
@@ -141,6 +144,45 @@ class PointerLab(TestCase):
                                                       "cancel", "redo", "outer", "hide"})
             self.assertTrue(result["linked"] and result["preedit"])
             self.assertTrue(result["shared_history"] and result["nested_merged"])
+
+    def test_discover_nested_canvas(self):
+        """在窗口坐标下区分两个内容相同的作品，对照原生工具、当前栈、回放与销毁前收尾。"""
+        data = self.probe("nested_probe", "1.25")
+        self.assertEqual((data["scale"], data["orders"], data["simultaneous"]), (1.25, 250, 240))
+        self.assertEqual(data["endings"], [["Close", True], ["DeferredDelete", True]])
+        self.assertEqual(set(data["guards"]["_refuse"]), {
+            "foreign_down", "overlay", "swap", "aba", "branch", "macro", "switch", "wrong",
+            "missing", "second", "reparent", "singular", "clip",
+        })
+        self.assertEqual(set(data["guards"]["_interfere"]), {
+            "late.clear", "late.push", "late.save", "linked", "outside", "takeover",
+            "zoom", "switch", "foreign", "move_parent",
+        })
+        self.assertEqual(len(data["examples"]), 16)
+        for row in data["examples"]:
+            frames = row["frames"]
+            self.assertEqual(len(frames), 15)
+            self.assertEqual({f["other"] for f in frames}, {frames[0]["path"]})
+            self.assertEqual(frames[0]["path"], frames[12]["path"])
+            self.assertNotEqual(frames[0]["path"], frames[10]["path"])
+            self.assertEqual(frames[10]["path"], frames[14]["path"])
+            self.assertEqual([f["step"] for f in frames[-5:]], [2, 1, 0, 1, 2])
+            self.assertEqual([f["clean"] for f in frames[-5:]], [False, False, True, False, False])
+
+    def test_observable_history_boundaries(self):
+        """可见变更和无通知的反例分开断言。保存仍要查看实际输出。"""
+        data = self.probe("boundary_probe")
+        self.assertEqual(len(data["macros"]["open"]), 3)
+        self.assertTrue(data["documents"]["stackOnlyUnchanged"])
+        self.assertFalse(data["documents"]["withGroupUnchanged"])
+        self.assertTrue(data["documents"]["blockedSwitchUnchanged"])
+        self.assertFalse(data["rebuild"]["rebindStaleAccepted"])
+        self.assertTrue(data["saves"]["autosave"]["unchanged"])
+        self.assertNotEqual(data["saves"]["idle"]["sinkBytes"], data["saves"]["autosave"]["sinkBytes"])
+        saved = data["deferred"]
+        self.assertEqual(saved["redo"], dict(clean=True, text=saved["saved"]))
+        self.assertFalse(saved["undo"]["clean"])
+        self.assertNotEqual(saved["undo"]["text"], saved["saved"])
 
     def test_native_vector_document(self):
         """同一路径两处连续变化，原生历史仅按实际松手顺序分笔，检查离线导出和保存点。"""

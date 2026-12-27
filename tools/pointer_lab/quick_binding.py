@@ -1,6 +1,7 @@
 """纯离屏 Qt Quick 的通用手势绑定。只观察已有原生处理器；不读取作品名称、路径、图形类型或验收真值。"""
 
 from dataclasses import dataclass
+from math import isclose
 import os
 import weakref
 
@@ -24,9 +25,17 @@ def _xy(item):
     return item.position().toTuple()
 
 
-def _offset(original, press, point):
-    """仅作结果核对，实际拖动全部交由 Qt Quick。"""
-    return tuple(a+b-c for a, b, c in zip(original, point, press, strict=True))
+def _same(a, b):
+    """只给变换后这一项的浮点逆映射留舍入误差，其它项保持精确比较。"""
+    return isclose(a, b, abs_tol=1e-7, rel_tol=0)
+
+
+def idle_handler(handler):
+    """未越过拖动阈值的被动抓取也属于用户。"""
+    context = qmlContext(handler)
+    return (not handler.property("active")
+            and QQmlProperty(handler, "centroid.id", context).read() == -1
+            and QQmlProperty(handler, "centroid.pressedButtons", context).read() == Qt.NoButton)
 
 
 @dataclass
@@ -75,12 +84,14 @@ class _NativeDrag:
         """原生捕获后允许越过其它手柄，初始按下和松手须核实。"""
         if len(point) != 2 or not self.port.inside(point) or state["owner"] == self.index:
             return None
+        if self.port.scene and not self.port.scene.inside(self.index, point, self.start, self.origin):
+            return None
         if phase == "down" and self.port.hit(point) != self.index:
             return None
         if phase == "up" and point != self.last:
             return None
         self.last = point
-        return Plan(point, _offset(self.origin, self.start, point))
+        return Plan(point, self.port.prediction(self.index, self.origin, self.start, point))
 
     def confirm(self, before, after, phase, expected):
         """核实只有本节点产生允许的位移，原生工具确实接收、获得和交还抓取。"""
@@ -95,6 +106,10 @@ class _NativeDrag:
                 return False
             self.acquired |= after["captured"]
             positions[self.index] = expected if self.acquired else self.origin
+        actual = after["positions"][self.index]
+        if actual is None or not all(_same(a, b) for a, b in zip(actual, positions[self.index], strict=True)):
+            return False
+        positions[self.index] = actual
         return tuple(positions) == after["positions"]
 
 
@@ -119,30 +134,30 @@ class QuickCanvas(QObject):
             raise ValueError("缺少唯一的授权历史栈")
         return cls(window, stacks[0])
 
-    def __init__(self, window, stack):
+    def __init__(self, window, stack, *, scene=None):
         super().__init__()
-        self.window = window
+        self.window, self.scene = window, scene
         self.items, self.handlers = [], []
         root = window.contentItem()
-        for item in root.childItems():
+        for item in (root.childItems() if scene is None else scene.targets):
             hits = [c for c in item.children() if c.inherits("QQuickDragHandler")]
             if not hits:
                 continue
             if len(hits) != 1 or hits[0].property("target") is not item or hits[0].property("active"):
                 raise ValueError("拖动归属无法核实")
-            context = qmlContext(hits[0])
-            if (QQmlProperty(hits[0], "centroid.id", context).read() != -1
-                    or QQmlProperty(hits[0], "centroid.pressedButtons", context).read() != Qt.NoButton):
+            if not idle_handler(hits[0]):
                 raise ValueError("接入前已有按下或无法证实空闲")
             self.items.append(item)
             self.handlers.append(hits[0])
         # 不接受未登记的后代处理器或只检查到最上层的多重命中。
         all_handlers = [c for c in self.window.findChildren(QObject) if c.inherits("QQuickPointerHandler")]
-        if not self.items or set(all_handlers) != set(self.handlers):
+        if not self.items or (scene is None and set(all_handlers) != set(self.handlers)):
             raise ValueError("存在其它输入处理器或没有可操作工具")
         self.extent = window.size()
         self.sizes = [item.size() for item in self.items]
         previous = [obj for obj in window.children() if isinstance(obj, MotionHistory)]
+        if scene is not None:
+            previous = [obj for obj in previous if obj.stack is stack]
         if previous and (len(previous) != 1 or previous[0].stack is not stack):
             raise ValueError("原有历史归属已改变")
         self.history = previous[0] if previous else MotionHistory(window, stack)
@@ -176,10 +191,20 @@ class QuickCanvas(QObject):
         """输入坐标限于本窗口当前逻辑尺寸。"""
         return len(point) == 2 and 0 <= point[0] < self.extent.width() and 0 <= point[1] < self.extent.height()
 
+    def prediction(self, index, original, press, point):
+        """使用父级坐标系的位移作独立预测。投递仍保留窗口坐标。"""
+        if self.scene is not None:
+            parent = self.items[index].parentItem()
+            press = parent.mapFromScene(QPointF(*press)).toTuple()
+            point = parent.mapFromScene(QPointF(*point)).toTuple()
+        return tuple(a+(b-c) for a, b, c in zip(original, point, press, strict=True))
+
     def hit(self, point):
         """核对整组可见节点。只检查 childAt 会漏掉下层同时被动捕获。"""
         if not self.inside(point):
             return None
+        if self.scene is not None:
+            return self.scene.hit(point)
         p = QPointF(*point)
         hits = [i for i, item in enumerate(self.items) if item.contains(item.mapFromScene(p))]
         if len(hits) != 1 or self.window.contentItem().childAt(*point) is not self.items[hits[0]]:
@@ -187,11 +212,14 @@ class QuickCanvas(QObject):
         return hits[0]
 
     def _ready(self, *, user=False):
-        """限直系、无额外变换的节点。静态装饰可存在，其他处理器不能悄然加入。"""
+        """默认仅限直属节点。多作品时还要验证视觉路径、活动历史和整组工具。"""
         if (self.invalid or not isValid(self) or not isValid(self.window) or not self.history.writable(user=user)
-                or [c for c in self.window.children() if type(c) is QUndoStack] != [self.history.stack]
                 or self.window.size() != self.extent or not self.window.isVisible()
                 or QGuiApplication.focusWindow() is not self.window):
+            return False
+        if self.scene is not None:
+            return self.scene.valid()
+        if [c for c in self.window.children() if type(c) is QUndoStack] != [self.history.stack]:
             return False
         root = self.window.contentItem()
         if set(c for c in self.window.findChildren(QObject) if c.inherits("QQuickPointerHandler")) != set(self.handlers):
@@ -230,7 +258,9 @@ class QuickCanvas(QObject):
         if self.frame is not None:
             drag, seen = self.frame
             if (item is self.items[drag.index] and axis not in seen and drag.active
-                    and _xy(item)[axis] == _offset(drag.origin, drag.start, drag.last)[axis]):
+                    and (self.scene is None or self.scene.valid())
+                    and _same(_xy(item)[axis],
+                              self.prediction(drag.index, drag.origin, drag.start, drag.last)[axis])):
                 seen.add(axis)
                 return
         self.history.damage()
@@ -265,7 +295,8 @@ class QuickCanvas(QObject):
             self.pending[side] = None
             self.frame = None
             item = self.items[drag.index]
-            if not self.invalid and not drag.active and point.state() == QEventPoint.Released:
+            if (not self.invalid and not drag.active and point.state() == QEventPoint.Released
+                    and (self.scene is None or self.scene.valid())):
                 self.history.commit(item, drag.origin, "peer" if side else "user")
             else:
                 self.history.live.discard(item)
@@ -329,6 +360,9 @@ class QuickCanvas(QObject):
 
     def _send(self, phase, p):
         """事件只给获准的离屏根窗口，不把目标对象交给原生命中流程。"""
+        closing = self.pending[1] if phase == "up" else None
+        if closing:
+            before, written = self.history.shape(), self.history.writes
         self.stamp += 30
         point = QPointF(*p)
         event = QMouseEvent(_PHASE[phase], point, point, self.window.mapToGlobal(point.toPoint()),
@@ -341,12 +375,31 @@ class QuickCanvas(QObject):
         finally:
             self.dispatching = False
             self.frame = None
+        if closing and not self._confirmed_release(closing, before, written):
+            self.invalid = True
+            self.history.damage()
         drag = self.pending[1]
         expected = self.handlers[drag.index] if drag and drag.active else None
         if (event.exclusiveGrabber(event.point(0)) is not expected
                 or self.grabbers != ({self.handlers[drag.index]} if drag else set())
                 or (phase == "up") != (drag is None)):
             self.invalid = True
+
+    def _confirmed_release(self, drag, before, written):
+        """晚于抓取通知的宿主回调可能已经清栈、追加命令或改变保存点。等整次事件返回再核账。"""
+        history = self.history
+        item = self.items[drag.index]
+        if before is None or not isValid(item) or history.failed or self.pending[1]:
+            return False
+        if _xy(item) == drag.origin:
+            return history.writes == written and before == history.shape()
+        index, count, clean, _, _, serial = before
+        if (index != count or history.writes != written+1 or not history.receipt
+                or history.shape() != (index+1, count+1, clean, True, False, serial+1)):
+            return False
+        cmd, undone = history.receipt
+        return (not undone and isValid(cmd) and history.stack.command(index) is cmd and cmd.item is item
+                and cmd.before == drag.origin and cmd.after == _xy(item))
 
     def _snapshot(self):
         """只读取可观察事实。画布位置与文档是否可稳定保存分开报告。"""
@@ -451,6 +504,8 @@ class QuickCanvas(QObject):
         if any(self.pending) or self.grabbers:
             raise RuntimeError("原生手势尚未交还")
         self.history.receipt = self.history.observer = None
+        if self.scene is not None:
+            self.scene.close()
         self.window.removeEventFilter(self)
         self.deleteLater()
         QGuiApplication.sendPostedEvents(self, QEvent.DeferredDelete)

@@ -22,7 +22,7 @@ _STROKE = "#2468b4"
 _SVG = "http://www.w3.org/2000/svg"
 
 
-def _qml(kind, variant):
+def _body(kind, variant):
     """只描述原生图元及其关系。手柄的按下、捕获和位移交给空配置的 DragHandler。"""
     tiles = []
     edge = (24, 32)[variant]
@@ -37,10 +37,6 @@ def _qml(kind, variant):
     else:
         route = '"M " + ' + ' + " L " + '.join(pairs) + ' + " Z"'
     return f"""
-        import QtQuick
-        import QtQuick.Shapes
-        Window {{
-            width: 768; height: 512; color: "white"
             Shape {{
                 anchors.fill: parent; antialiasing: true
                 ShapePath {{
@@ -51,6 +47,17 @@ def _qml(kind, variant):
                 }}
             }}
             {' '.join(tiles)}
+    """
+
+
+def _qml(kind, variant):
+    """单作品夹具与嵌套夹具使用同样的画布主体。"""
+    return f"""
+        import QtQuick
+        import QtQuick.Shapes
+        Window {{
+            width: 768; height: 512; color: "white"
+            {_body(kind, variant)}
         }}
     """.encode()
 

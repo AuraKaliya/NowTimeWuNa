@@ -7,6 +7,16 @@ from PySide6.QtGui import QUndoCommand
 from shiboken6 import isValid
 
 
+def _ancestry(item):
+    """从实际视觉父链核对作品身份。相同位置、名称和尺寸不能代替同一个对象。"""
+    result = []
+    while item is not None and isValid(item):
+        item = item.parentItem()
+        if item is not None:
+            result.append(item)
+    return tuple(result)
+
+
 class _Move(QUndoCommand):
     """原生处理器已经落下首次位移。以后只回放本项，不恢复整幅画布。"""
 
@@ -14,6 +24,8 @@ class _Move(QUndoCommand):
         super().__init__("移动图形节点")
         self.journal, self.item = journal, item
         self.before, self.after = before, after
+        self.parents = _ancestry(item)
+        self.scope = journal.stack.parent()
         self.source, self.first = source, True
 
     def _apply(self, old, new):
@@ -21,7 +33,8 @@ class _Move(QUndoCommand):
         journal, item = self.journal, self.item
         # 本端放弃后续写入不能废掉用户仍可使用的其他已确认命令。
         if (not isValid(item) or not isValid(journal.window)
-                or item.parentItem() is not journal.window.contentItem()
+                or not isValid(journal.stack) or journal.stack.parent() is not self.scope
+                or item.window() is not journal.window or _ancestry(item) != self.parents
                 or item.position().toTuple() != old or journal.playing or item in journal.live):
             journal.damage()
             return
@@ -109,7 +122,7 @@ class MotionHistory(QObject):
         """只有用户当前生成的新动作可以主动分叉原先的重做历史。"""
         state = self.shape()
         return (state is not None and not self.failed and not self.publishing and self.playing is None
-                and not self.stack.signalsBlocked() and not self.stack.undoLimit()
+                and self.stack.isActive() and not self.stack.signalsBlocked() and not self.stack.undoLimit()
                 and bool(state[0]) == state[3] and (state[0] < state[1]) == state[4]
                 and (user or not state[4]))
 
