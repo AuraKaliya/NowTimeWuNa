@@ -29,7 +29,10 @@ def quick(self, facts, text):
     """菜单操作绑定打开菜单时的共享。只读回查不会打断执行、清空草稿或发送模型请求。"""
     if (self.closing or not self.session or self.session.collaboration is not facts
             or self.session.closed.is_set() or text not in (
-                "查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "切换本次提前滚动")):
+                "查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "切换本次提前滚动")):
+        return
+    if text == "专业技能库":
+        self.open_skills()
         return
     if text == "切换本次提前滚动":
         if self.near or self.busy or self.working or self.pending:
@@ -39,6 +42,12 @@ def quick(self, facts, text):
         return
     if answer := local_answer(self, text):
         self.panel.add(answer, "hint")
+
+
+def _skill_request(owner, text):
+    """仅在正式指令中提供本地技能检索入口。"""
+    from nowtime.application.skills.requests import handle
+    return handle(owner, text)
 
 
 def direct(self, text):
@@ -71,6 +80,8 @@ def direct(self, text):
         self.refresh()
     elif self.native.call:
         self.native.typed(text)
+    elif self.session and self.session.options.autonomous and _skill_request(self, text):
+        return
     elif self.deep and self.deep.analysis and self.deep.analysis.handle(text):
         return
     else:
@@ -112,6 +123,7 @@ def cancel(self):
         self.session.visual_mark = None
         self.session.deferred = None
         self.session.worklist = None
+        self.session.skill_run = None
         self.session.review = None
     self.commands.generation += 1
     if self.deep:
@@ -260,7 +272,14 @@ def on_message(self, token, kind, value):
             return
         self.working = False
         if self.session and self.session.options.autonomous:
-            self.session.candidate = routines.verified(item, result)
+            from nowtime.application.skills.library import History
+            from nowtime.application.skills.run import Run, completed
+            history = getattr(self.session, "skill_history", None)
+            self.session.candidate = (history.record(item, result) if isinstance(history, History)
+                                      else routines.verified(item, result))
+            if isinstance(getattr(self.session, "skill_run", None), Run):
+                completed(self, item, result)
+                return
         if self.session and self.session.worklist:
             task = self.session.worklist
             if not task.plan or item.action_id != task.plan.action_id:

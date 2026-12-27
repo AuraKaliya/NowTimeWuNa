@@ -85,6 +85,9 @@ def execute(c, automatic):
     )
     dispatcher = resolve("actions")
     task = session.worklist if virtual else None
+    from nowtime.application.skills.run import Run
+    run = getattr(session, "skill_run", None)
+    skill = run if virtual and isinstance(run, Run) else None
     try:
         dispatcher.describe(item.snapshot, item.action)
         snapshot = item.snapshot
@@ -95,6 +98,8 @@ def execute(c, automatic):
             snapshot = frame.snapshot
         if virtual:
             session.collaboration.guard(item)
+            if skill:
+                skill.validate(session, snapshot)
             if task:
                 task.validate(session, item)
         handler, request = dispatcher.bind(ActionRequest(item, virtual, automatic, exact_toggle), snapshot)
@@ -141,6 +146,8 @@ def execute(c, automatic):
             raise DesktopError("共享已结束或缺少可核对的新画面。")
         facts.guard(item)
         handler.bind(request, frame.snapshot)
+        if skill:
+            skill.validate(session, frame.snapshot)
         if task:
             task.validate(session, item)
 

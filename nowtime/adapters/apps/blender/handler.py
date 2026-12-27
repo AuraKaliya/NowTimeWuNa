@@ -152,6 +152,8 @@ class Blender:
     name = "Blender"
     knowledge = PACK
     local_commands = tuple(modeling.NAMES) + tuple(transforms.NAMES)
+    revise = staticmethod(modeling.revise)
+    suggest_parameters = staticmethod(modeling.suggest_parameters)
     reusable = tuple(modeling.NAMES) + (READ, CHECK)
     commands = {**{key: "创建" + name for key, name in modeling.NAMES.items()},
                 **transforms.NAMES, transforms.SELECTION: "检查选中物体",

@@ -724,6 +724,34 @@ class Companion(QObject):
         except providers.ProviderError:
             pass
 
+    def open_skills(self, suggested=None):
+        """只在任务空闲时审阅。关闭对话框后再次绑定当前授权，丢弃期间排队的旧语音。"""
+        from nowtime.ui.skills import SkillDialog
+        from nowtime.application.skills import run
+
+        s = self.session
+        if (not s or self.native.call or self.busy or self.pending or self.working or self.near or self.modal
+                or not self.action_fence.released.is_set() or s.navigation.attempt):
+            self.panel.add("请在实时协作或本机转写的任务空闲时打开技能库。", "hint")
+            return
+        s.silence()
+        self.supersede_voice()
+        dlg = self.modal = SkillDialog(self, suggested)
+        s.reviewing = True
+        try:
+            accepted = dlg.exec()
+        finally:
+            s.reviewing = False
+            self.modal = None
+            self.supersede_voice()
+            dlg.deleteLater()
+        if accepted and self.session is s and not s.closed.is_set():
+            try:
+                question = "执行已审阅的技能" + (dlg.ready.name or "草案")
+                run.start(self, dlg.ready, dlg.original, question)
+            except desktop.DesktopError as exc:
+                self.panel.add(str(exc), "alert")
+
     def preferences(self):
         if self.modal or self.working:
             return

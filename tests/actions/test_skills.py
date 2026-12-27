@@ -1,0 +1,144 @@
+"""用实际会话、临时偏好、插件能力、命令绑定和动作账本覆盖可复用技能。"""
+
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from nowtime.adapters.settings import Settings
+from nowtime.application import coordination
+from nowtime.application.actions import dispatch
+from nowtime.application.ports.actions import ActionResult
+from nowtime.application.session import ActionFence, Options, Session
+from nowtime.application.skills import library, requests, run
+from nowtime.core.observation import Activity, DesktopError
+from tests.apps.test_modeling import scene
+from tests.support.session_frames import SRC
+
+
+class Workflows(TestCase):
+    def setUp(self):
+        self.feed = Mock()
+        self.s = Session(Options(SRC, autonomous=True, operate=True), Mock(), lambda *_: self.feed)
+        self.addCleanup(self.s.close)
+        self.base = self.feed.latest.return_value = scene()
+        self.original = self.base.snapshot.capabilities[0]
+        self.c = c = Mock(session=self.s, cfg=Settings(), stop=Event(), busy=False, closing=False, pending=None,
+                          steps=[], near=False, modal=None, working=False, deep=None, generation=2, listening=True,
+                          action_fence=ActionFence(), reply=None, input_hidden=False)
+        c.prefs_path = Path(self.enterContext(TemporaryDirectory())) / "preferences.json"
+        c.native.call = None
+        c.commands.generation = 1
+        c.on_message.side_effect = lambda *args: coordination.on_message(c, *args)
+        c.work.side_effect = lambda func, **_: func(c.stop, lambda k,v: c.on_message(c.generation, k, v))
+        c.cancel.side_effect = lambda: coordination.cancel(c)
+        self.enterContext(patch.object(coordination, "schedule"))
+        self.read = self.remember("检查 Blender 视口")
+        self.build = self.remember("建圆柱体，半径3厘米，高5厘米")
+        self.skill = library.Skill("雕塑基座", (self.read, self.build))
+
+    def remember(self, words):
+        plan = self.s.resolve_local(self.base, words)
+        status = "已受理" if plan.action["type"] in self.original.writes else "未发出"
+        return self.s.skill_history.record(plan, ActionResult(plan.action_id, status, "已满足", "隐私原话"))
+
+    def test_versions_and_local_search(self):
+        self.assertEqual(self.s.skill_history.steps, self.skill.steps)
+        saved = library.change(self.c, None, self.skill)
+        with self.assertRaises(DesktopError):
+            library.change(self.c, None, self.skill)
+        other = library.change(self.c, None, replace(saved, name="穹顶底座"))
+        cfg = Settings.load(self.c.prefs_path)
+        self.assertEqual(library.search(cfg,"再做一个穹顶底座")[0], other)
+        self.assertEqual(len(library.search(cfg, "圆柱")), 2)
+        self.assertNotIn(self.original.identity, str(cfg.skills))
+        self.assertNotIn("隐私", str(cfg.skills))
+        newer = library.change(self.c, saved, replace(saved, name="新底座"))
+        self.assertEqual(newer.revision, 2)
+        with self.assertRaises(DesktopError):
+            library.change(self.c, saved, None)
+        with patch.object(library.settings, "save", side_effect=OSError()):
+            with self.assertRaises(DesktopError):
+                library.change(self.c, newer, None)
+        self.assertIn(newer, library.search(self.c.cfg))
+        library.change(self.c, newer, None)
+        self.assertEqual(library.search(self.c.cfg), (other,))
+
+    def test_preview_and_negation(self):
+        s = library.change(self.c, None, self.skill)
+        requests.handle(self.c, "再做一个同款，高度换成8厘米，原来的别动")
+        recent, proposed, _ = self.c.open_skills.call_args.args[0]
+        self.assertEqual(recent.steps, (self.build,))
+        self.assertEqual(proposed.steps[0].action["height"], 8.)
+        query = "照上次的雕塑基座再做一个，高度换成8厘米，原来的别动"
+        self.assertTrue(requests.handle(self.c, query))
+        first, preview, _ = self.c.open_skills.call_args.args[0]
+        self.assertEqual(first, s)
+        self.assertEqual(preview.steps[1].action["height"], 8.)
+        self.assertEqual(s.steps[1].action["height"], 5.)
+        self.c.open_skills.reset_mock()
+        for sentence in ("先别建同款", "如何使用技能雕塑基座？", "照上次，只告诉我步骤", "按上次改原来的"):
+            requests.handle(self.c,sentence)
+            self.assertIsNone(self.s.skill_run)
+        self.c.open_skills.assert_not_called()
+
+    def test_reuse_with_unit_changes_and_multiple_fields(self):
+        changed = self.skill.adjust(self.base.snapshot, "高度改为80毫米，直径10厘米")
+        self.assertEqual(changed.steps[1].action["height"], 8)
+        self.assertEqual(changed.steps[1].action["radius"], 5)
+        for text in ("高0", "执行脚本", "高度8，高度7", "顶点数3.5", "边长4"):
+            with self.assertRaises(DesktopError):
+                self.skill.adjust(self.base.snapshot, text)
+        for f in (scene(scale=1),scene(version=[5,3]),scene(ready=False)):
+            with self.assertRaises(DesktopError):
+                self.skill.match(f.snapshot)
+
+    def test_bad_data(self):
+        rows = [None, {}, dict(self.skill.export(), command="script"), dict(self.skill.export(), origin=[]),
+                dict(self.skill.export(), steps=[["fake"]]), dict(self.skill.export(), name="bad/path"),
+                dict(self.skill.export(), steps=self.skill.export()["steps"]*8)]
+        self.c.cfg.skills = rows
+        self.assertFalse(library.search(self.c.cfg))
+
+    def test_sequence_uses_fresh_frame_and_verified_receipts(self):
+        plugin = self.build.plugin()
+
+        def act(snap, cap, action, context):
+            context.before_write()
+            return context.accepted("目标尺寸已核实",verified=True)
+
+        with (patch.object(plugin, "apply", side_effect=lambda s,c,a,ctx:ctx.accepted("模式",verified=True)),
+              patch.object(plugin, "apply_local",side_effect=act) as write):
+            run.start(self.c,self.skill,self.original,"运行技能雕塑基座")
+            first = self.c.pending
+            dispatch.execute(self.c, True)
+            self.assertIsNone(self.c.pending)
+            run.advance(self.c, monotonic())
+            write.assert_not_called()
+            at = self.s.after + .01
+            self.feed.latest.return_value = replace(self.base,created=at,snapshot=replace(self.base.snapshot,created=at))
+            run.advance(self.c,monotonic())
+            self.assertNotEqual(self.c.pending.action_id, first.action_id)
+            dispatch.execute(self.c, True)
+            write.assert_called_once()
+            self.assertIsNone(self.s.skill_run)
+            self.assertIn("均已核实",self.c.panel.add.call_args.args[0])
+            self.assertFalse(self.s.collaboration.book.pending)
+
+    def test_takeover_before_next_step_and_no_blind_replay(self):
+        run.start(self.c,self.skill,self.original,"运行技能雕塑基座")
+        task = self.s.skill_run
+        with self.assertRaises(DesktopError):
+            task.validate(self.s, scene(identity="c"*24).snapshot)
+        with self.assertRaises(DesktopError):
+            task.validate(self.s, replace(self.base.snapshot,activity=Activity(False)))
+        item = self.c.pending
+        with self.assertRaises(DesktopError):
+            task.accept(item, ActionResult(item.action_id,"可能已发出","未核实"))
+        with self.assertRaises(DesktopError):
+            task.next_plan(self.s,self.base.snapshot)
+        self.c.cancel()
+        self.assertIsNone(self.s.skill_run)

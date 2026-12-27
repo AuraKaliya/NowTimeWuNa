@@ -1,0 +1,181 @@
+"""软件技能只含经过校验的命令和参数。运行时事实、窗口、原话和授权都留在会话内。"""
+
+from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
+import re
+import unicodedata
+
+from nowtime.application import routines
+from nowtime.application.ports import settings
+from nowtime.core.observation import DesktopError
+
+ORIGINS = ("操作", "示范", "编辑")
+LIMIT = 32
+STEPS = 8
+
+
+def normalize(text):
+    """开放名称和表达，忽略全半角、空格及标点。"""
+    return "".join(v for v in unicodedata.normalize("NFKC", text).casefold() if v.isalnum())
+
+
+def similarity(text, name, extra=""):
+    """名称精确引用优先，连续短语重叠只产生查找线索。"""
+    q, n, rich = map(normalize, (text, name, extra))
+    if not q or not n:
+        return 0
+    if n == q:
+        return 4
+    if n in q:
+        return 3
+    if q in n or q in rich:
+        return 2
+    tokens = {q[i:i+2] for i in range(len(q)-1)}
+    matches = sum(t in n or t in rich for t in tokens)
+    return (matches / max(1, len(tokens)) + SequenceMatcher(None, q, n).ratio() * .2) if matches else 0
+
+
+@dataclass(frozen=True)
+class Skill:
+    """同名修订只更新当前方案，执行中的快照不可被替换。"""
+
+    name: str
+    steps: tuple
+    origin: str = "操作"
+    revision: int = 1
+
+    @property
+    def provider(self):
+        return self.steps[0].plugin().name
+
+    def export(self):
+        return dict(name=self.name, steps=[s.export() for s in self.steps],
+                    origin=self.origin, revision=self.revision)
+
+    def description(self):
+        """展示真实数值和使用条件，明确新增和修改原件的差别。"""
+        items = [f"{i}. {step.describe()}" for i, step in enumerate(self.steps, 1)]
+        if self.steps[0].scale is not None:
+            items.append(f"尺寸为场景内部单位，每单位 {self.steps[0].scale:g} 米。")
+        return "\n".join(items)
+
+    def match(self, snap, *, available=True):
+        """预演、参数调整和每步执行都使用同一版本、单位和插件许可。"""
+        caps = [c for c in snap.capabilities if c.provider == self.provider]
+        if len(caps) != 1 or any(not step.matches(caps[0]) for step in self.steps):
+            raise DesktopError("软件、插件版本、场景单位或能力不匹配，未运行技能。")
+        cap = caps[0]
+        if available and (cap.paused or cap.yielded or any(
+                step.command not in cap.available(snap.activity) for step in self.steps)):
+            raise DesktopError("请先核对授权、后台状态与当前对象。")
+        return cap
+
+    def adjust(self, snap, changes, index=None):
+        """只改本次明确选中的步骤，原模板保持不变。"""
+        if not changes.strip():
+            return self
+        cap = self.match(snap, available=False)
+        choices = [i for i, step in enumerate(self.steps) if step.values]
+        if index is None and len(choices) != 1:
+            raise DesktopError("请在技能库中选择要修改的具体步骤。")
+        key = choices[0] if index is None else index
+        if key not in choices:
+            raise DesktopError("当前步骤没有可调参数。")
+        steps = list(self.steps)
+        old = steps[key]
+        revise = getattr(old.plugin(), "revise", None)
+        if not revise:
+            raise DesktopError("当前插件不支持更改参数。")
+        values = revise(old.action, cap, changes)
+        steps[key] = replace(old, values=tuple(values.items()))
+        changed = replace(self, steps=tuple(steps))
+        decode(replace(changed, name=self.name or "临时草案").export())
+        return changed
+
+
+def decode(entry):
+    """逐步复用受限参数协议，不允许来自存档的未知字段、混用范围或可执行脚本。"""
+    if not isinstance(entry, dict) or set(entry) != {"name", "steps", "origin", "revision"}:
+        raise DesktopError("技能格式无效。")
+    name, items, revision = entry["name"], entry["steps"], entry["revision"]
+    if (not isinstance(name, str) or not normalize(name) or name != name.strip() or len(name) > 40
+            or any(unicodedata.category(c).startswith("C") or c in '<>\\/|:「」' for c in name)
+            or not isinstance(items, list) or not 1 <= len(items) <= STEPS
+            or entry["origin"] not in ORIGINS or type(revision) is not int or not 1 <= revision <= 999999):
+        raise DesktopError("请用 1 至 40 个字符命名，最多八步，不使用路径或控制字符。")
+    steps = []
+    for raw in items:
+        current = routines.restore([raw])
+        if not current or current[0].export() != raw:
+            raise DesktopError("步骤或参数不受当前插件支持，请重新核对。")
+        item, = current
+        if steps and (steps[0].plugin() is not item.plugin() or steps[0].scale != item.scale
+                      or steps[0].version != item.version):
+            raise DesktopError("单个技能只能在同一软件版本和场景单位下使用。")
+        steps.append(item)
+    return Skill(name, tuple(steps), entry["origin"], revision)
+
+
+def entries(cfg):
+    """失效记录不参与检索，保存其它项目时原样保留，避免静默覆盖。"""
+    for entry in cfg.skills[:LIMIT]:
+        try:
+            yield decode(entry)
+        except (DesktopError, TypeError, ValueError, KeyError, OverflowError):
+            continue
+
+
+def search(cfg, text="", provider=None):
+    """匹配仅在本机进行，后台读取与执行均不接收历史指针。"""
+    ranked = []
+    for item in entries(cfg):
+        if provider and item.provider != provider:
+            continue
+        score = similarity(text, item.name, item.description()) if text else 1
+        if score:
+            ranked.append((score, item))
+    return tuple(item for _, item in sorted(ranked, key=lambda pair: -pair[0]))
+
+
+def change(owner, before, after):
+    """检查旧版本和名称冲突，写盘成功后才切换当前状态。"""
+    cfg = owner.cfg
+    items = list(cfg.skills)
+    if before is not None:
+        if items.count(before.export()) != 1:
+            raise DesktopError("技能已变更，请重新打开技能库。")
+        items.remove(before.export())
+    if after is not None:
+        after = decode(replace(after, revision=before.revision + 1 if before else 1).export())
+        if len(items) >= LIMIT:
+            raise DesktopError("技能库已满，请先删除不用的方案。")
+        if any(isinstance(k, dict) and isinstance(k.get("name"), str)
+               and normalize(k["name"]) == normalize(after.name) for k in items):
+            raise DesktopError("名称已存在。请另取名称或选择原技能后明确更新。")
+        items.insert(0, after.export())
+    try:
+        settings.save(replace(cfg, skills=items), owner.prefs_path)
+    except OSError as exc:
+        raise DesktopError("无法保存技能，仍使用原设置。") from exc
+    cfg.skills = items
+    return after
+
+
+class History:
+    """本次共享的连续成功步骤，用户在界面上选择要保存的末尾几步。"""
+
+    def __init__(self):
+        self.steps = ()
+        self.binding = None
+
+    def record(self, plan, result):
+        """中间混入不支持的动作、失败或换源时不拼接。"""
+        item = routines.verified(plan, result)
+        if not item:
+            self.steps, self.binding = (), None
+            return None
+        cap, = [c for c in plan.snapshot.capabilities if item.command in c.commands]
+        key = cap.provider, cap.identity, cap.version, cap.unit_scale
+        self.steps = ((self.steps if self.binding == key else ()) + (item,))[-STEPS:]
+        self.binding = key
+        return item

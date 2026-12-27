@@ -467,6 +467,8 @@ class DeepRoom:
             if value:
                 c.activity = ""
         elif kind in VoiceTurns.KINDS:
+            if self.s.reviewing is True:
+                return
             if kind == "onset":
                 self.s.navigation.reset()
                 c.link.preview()

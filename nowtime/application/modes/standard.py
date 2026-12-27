@@ -163,6 +163,10 @@ class LiveLink:
             c.deep.tick(now, frame)
             if not s.feed:
                 return
+        if s.skill_run and not c.pending:
+            from nowtime.application.skills.run import advance as advance_skill
+            advance_skill(c, now)
+            return
         if s.worklist is not None and not c.pending:
             advance(c, frame, now)
             return

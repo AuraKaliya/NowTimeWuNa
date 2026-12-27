@@ -157,6 +157,10 @@ class Session:
         self.session_id = uuid4().hex
         from nowtime.application.conversation.early import Navigation
         self.navigation = Navigation()
+        from nowtime.application.skills.library import History
+        self.skill_history = History()
+        self.reviewing = False
+        self.skill_run = None
         self.collaboration = Collaboration()
         self.routines = ()
         self.candidate = None
@@ -204,6 +208,9 @@ class Session:
     def close(self):
         self.closed.set()
         self.navigation.reset()
+        self.skill_history.steps = ()
+        self.skill_history.binding = None
+        self.skill_run = None
         self.collaboration.close()
         self.routines = ()
         self.candidate = None

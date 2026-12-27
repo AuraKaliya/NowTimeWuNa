@@ -84,10 +84,13 @@ def verified(plan, result):
             or result.effect != "已满足"):
         return None
     key = plan.action["type"]
+    if sum(key in c.commands for c in plan.snapshot.capabilities) != 1:
+        return None
     for cap in plan.snapshot.capabilities:
         if key in cap.commands:
             plugin = resolve("actions").objects.commands.get(key)
-            if key in getattr(plugin, "reusable", ()):
+            if (key in getattr(plugin, "reusable", ()) and cap.provider == plugin.name
+                    and (key not in cap.writes or result.submission == "已受理")):
                 values = {k: v for k, v in plan.action.items() if k != "type"}
                 valid = restore([[key, list(cap.version), plugin.knowledge.edition, cap.unit_scale, values]])
                 return valid[0] if valid else None

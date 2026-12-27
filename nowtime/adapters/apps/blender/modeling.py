@@ -86,6 +86,13 @@ def parse(text, capability):
         raise DesktopError("请在 Blender 5.x 的 3D 视口按 N，进入 NowTime，选择“共享并允许新增基础物体”。"
                            "请保持物体模式，退出局部视图和正在进行的操作，再共享该主窗口。")
     values = {CYLINDER: dict(radius=1, height=2, segments=32), CUBE: dict(size=2), SPHERE: dict(radius=1)}[key]
+    action = {"type": key, **parameters(values, tail, capability)}
+    spec(action)
+    return action
+
+
+def parameters(values, tail, capability):
+    """参数求值与复用共享同一尺寸、类型和重复检查。"""
     seen = set()
     while tail:
         item = _PARAMETER.match(tail.lstrip("，,、"))
@@ -105,6 +112,21 @@ def parse(text, capability):
             value = int(raw)
         value = internal_units(value, unit, capability)
         values[field] = value / 2 if param == "直径" else value
-    action = {"type": key, **values}
-    spec(action)
-    return action
+    return values
+
+
+def suggest_parameters(text):
+    """为可审阅草案抽取带字段的参数，禁止将猜测直接传给执行器。"""
+    words = re.sub(r"\s+", "", text)
+    words = re.sub(r"(换成|改为|改成|调整为|设为|变成)", "为", words)
+    words = re.sub(r"(\d+(?:\.\d+)?)(毫米|厘米|米|mm|cm|m)?[,，]?(?:不对|不|改为)[,，]?(?=\d)", "", words)
+    return "，".join(match[0] for match in _PARAMETER.finditer(words))
+
+
+def revise(action, capability, changes):
+    """编辑时可指定一部分数值，剩余值沿用经校验的原参数。"""
+    tail = re.sub(r"\s+", "", changes.strip().rstrip("。！!"))
+    tail = re.sub(r"(换成|改为|改成|调整为|设为|变成)", "为", tail)
+    changed = parameters({k: v for k, v in action.items() if k != "type"}, tail, capability)
+    spec({"type": action["type"], **changed})
+    return changed
