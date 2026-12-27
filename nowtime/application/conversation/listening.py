@@ -162,7 +162,7 @@ class ListeningPreview:
                 and frame.created > after and (frame.snapshot is None or s.observes(frame.snapshot))):
             if s.options.autonomous and frame.snapshot:
                 from nowtime.application.conversation.early import observation
-                summary = observation(s, frame, self.words, after) or ""
+                summary = observation(s, frame, self.words, after, cfg=getattr(owner, "cfg", None)) or ""
             hit = local_intent.mentioned(self.words, frame, after)
             if (not hit and owner.deep and owner.deep.local.reader and frame.image
                     and (not frame.snapshot or frame.snapshot.created > after)):

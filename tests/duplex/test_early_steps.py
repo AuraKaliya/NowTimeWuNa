@@ -50,6 +50,30 @@ class FirstStep(TestCase):
         self.owner.launch.assert_not_called()
         self.assertEqual(self.s.dialogue, [])
 
+    def test_live_evidence_and_candidate_are_withdrawn_on_correction(self):
+        from tests.actions.test_software import learn, palette
+        from nowtime.adapters.settings import Settings
+        live = ListeningPreview(self.s)
+        self.owner.cfg = Settings()
+        self.feed.latest.return_value = scene(project=dict(users=4, linked=3, modifiers=1, arrays=1, fixed=5))
+        live.revise(self.owner, "如果我改一下这里的网格")
+        self.assertIn("场景内引用 3 个", live.summary)
+        self.assertIn("阵列设置 5", live.summary)
+        self.feed.latest.return_value = scene()
+        live.tick(self.owner, monotonic())
+        self.assertNotIn("场景内引用", live.summary)
+        self.assertNotIn("阵列设置", live.summary)
+        self.feed.latest.return_value = palette()
+        self.owner.cfg.skills = [replace(learn(), name="素描").export()]
+        live.revise(self.owner, "沿用素描")
+        self.assertIn("待定稿", live.summary)
+        live.revise(self.owner, "不，先停下")
+        self.assertFalse(live.summary)
+        self.owner.launch.assert_not_called()
+        self.owner.open_skills.assert_not_called()
+        self.assertFalse(self.s.dialogue)
+        self.assertFalse(self.s.skill_run)
+
     def listen(self, words):
         """模拟两份先后到达的采样和稳定前缀。"""
         self.owner.voice_turns.stamp("partial", words)

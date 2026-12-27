@@ -234,6 +234,11 @@ class Blender:
 
     def live_summary(self, cap, words):
         """共享视口摘要来自本轮插件采样，只展示已经读取的部分。"""
+        if cap.project and re.search("网格|关联|共享|影响|阵列|独立|一起变", words):
+            users, linked, _, arrays, fixed = cap.project
+            count = f"场景内引用 {linked} 个" if linked is not None else "场景内引用数未知"
+            extra = f" · 阵列设置 {fixed} 份" if fixed else (" · 阵列数值待查" if arrays else "")
+            return f"网格用户数 {users} · {count}{extra}"
         if READ in cap.commands and (self.knowledge.select(cap, words) or "视口" in words or "场景" in words):
             return cap.state.split("。")[0]
         return ""

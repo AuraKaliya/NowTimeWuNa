@@ -18,6 +18,12 @@ def local_answer(self, text):
     session = self.session
     if not session or not session.options.autonomous:
         return None
+    if text.strip().rstrip("？?。") in ("查看工程关联", "分析当前工程", "查看关联影响"):
+        from nowtime.application.skills import discovery, run
+        try:
+            return discovery.notes(run.current(self)).text()
+        except DesktopError as exc:
+            return str(exc)
     if text.strip().rstrip("？?。") in ("当前软件能做什么", "查看软件能力"):
         frame = session.feed.latest(max_age=1.5)
         if not frame or not frame.snapshot or not session.owns(frame.snapshot):

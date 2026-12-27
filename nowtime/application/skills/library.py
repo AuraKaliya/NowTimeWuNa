@@ -190,6 +190,27 @@ def combine(first, second):
     return decode(draft.export())
 
 
+def mentioned(cfg, snap, words):
+    """收音中只预查点名的一项，不读教程、不执行、不把候选存入后续计划。"""
+    phrase = normalize(words)
+    hits = []
+    for entry in cfg.skills[:LIMIT]:
+        if isinstance(entry, dict) and isinstance(name := entry.get("name"), str) and 2 <= len(name) <= 40:
+            token = normalize(name)
+            if len(token) >= 2 and token in phrase:
+                hits.append(entry)
+    if len(hits) != 1:
+        return ""
+    try:
+        skill = decode(hits[0])
+        if skill.provider != subject(snap).provider:
+            return ""
+        skill.match(snap)
+    except (DesktopError, ValueError, OverflowError, KeyError, TypeError):
+        return ""
+    return f"候选「{skill.name}」 · {len(skill.steps)} 步 · 待定稿"
+
+
 def rank(item, text):
     """由专业模块提供候选的适用性线索。名称引用优先，不以检索结果授权动作。"""
     if not text:
