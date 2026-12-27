@@ -31,8 +31,44 @@ class PointerLab(TestCase):
                                 encoding="utf-8", errors="replace", timeout=40)
         self.assertEqual(result.returncode, 0, result.stderr[-1600:] or result.stdout[-900:])
         report = json.loads(result.stdout)
-        self.assertEqual(report["platform"], "sqlite" if module == "position_store_probe" else "offscreen")
+        storage = module in ("position_store_probe", "work_tx_probe")
+        self.assertEqual(report["platform"], "sqlite" if storage else "offscreen")
         return report
+
+    def test_work_transaction(self):
+        """核实跨表联动、未释放的读取、同值接管和整批回滚，不靠提交状态推断作品完整。"""
+        runs = self.probe("work_tx_probe")["runs"]
+        self.assertEqual(set(runs), {"delete", "wal"})
+        for run in runs.values():
+            checks = run["controls"]
+            self.assertEqual((len(run["trials"]), run["userWrites"]), (12, 192))
+            for reason, cases in (
+                    ("indirect", ("conditional_trigger", "anonymous_cascade", "same_column")),
+                    ("reader", ("open_reader", "cursor_reader", "undo_reader")),
+                    ("intent", ("same_value_intent", "cursor_intent", "undo_intent")),
+                    ("observation", ("observer_lost", "base_lost", "untracked_cursor", "custom_cursor"))):
+                for name in cases:
+                    row = checks[name]
+                    self.assertEqual((row["state"], row["reason"], row["attempts"]), ("refused", reason, 0), name)
+            for key in ("SQLITE_CONSTRAINT_CHECK", "SQLITE_CONSTRAINT_UNIQUE"):
+                self.assertEqual((checks[key]["state"], checks[key]["attempts"]), ("rolled_back", 2))
+            self.assertEqual(checks["postcommit_unavailable"]["state"], "uncertain")
+            for key in ("closed_reader", "unrelated_trigger", "other_row"):
+                self.assertEqual(checks[key]["state"], "verified")
+
+    def test_work_gestures(self):
+        """原端不松手期间，两份工具预演在同一作品内原子发布；接管后不得撤回旧票。"""
+        rows = self.probe("work_gesture_probe")["trials"]
+        self.assertEqual(len(rows), 24)
+        expected = {"revert": ["verified", "verified"], "linked": ["refused"],
+                    "takeover": ["refused"], "late": ["verified", "refused"]}
+        self.assertEqual({(r["tool"], r["swapped"], r["case"]) for r in rows},
+                         {(t, s, c) for t in ("QSlider", "QDial", "QScrollBar")
+                          for s in (True, False) for c in expected})
+        for row in rows:
+            self.assertEqual([x[0] for x in row["receipts"]], expected[row["case"]])
+            for snapshot, owner in zip(row["snapshots"], row["owner"][-3:], strict=True):
+                self.assertEqual((snapshot[0], snapshot[3]), (owner[0], 293))
 
     def test_pointer_devices(self):
         """两设备的交叉轨迹应保留真实的处理器状态，共用设备的反例须可复现。"""

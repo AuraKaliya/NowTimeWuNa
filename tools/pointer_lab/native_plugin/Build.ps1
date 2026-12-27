@@ -128,6 +128,8 @@ function Test-PublicHeaders([string[]]$Folders, [string]$Expected) {
 Test-PublicHeaders @('include\QtCore','include\QtGui','include\QtWidgets','mkspecs\win32-msvc') '384c060ad6c3fedc290651cda107016297ebc41bf194452acab17fd51cd74446'
 if ($gesture) {
     Test-PublicHeaders @('include\QtTest') '8a68277841e9117be902ee35f38eecb8929fcc5fe06edfedabfa36806a2c742b'
+    # 手势实验在单线程宿主内只读核对本版 Qt 的连接。拒绝混入其它版本的 SDK。
+    Test-PublicHeaders @('include\QtCore\5.15.2\QtCore\private') '301B95ADDD219042F1D04F3E9006D9C5F61B9BB8FB679AA6BB7485A39DD828FC'
 }
 
 # Reuse the exact host for plain and instrumented runs. Handle DLL dependencies separately.
@@ -156,6 +158,7 @@ foreach ($unit in 'host', 'plugin') {
     } else {
         if (-not $checkModule) { continue }
         $inputs += @("$src\discovery.h", "$PSScriptRoot\keys.json", "$PSScriptRoot\primary.h")
+        if ($gesture) { $inputs += "$PSScriptRoot\impact.h" }
         $sources = @("$PSScriptRoot\plugin.cpp", "$src\observer.cpp", "$PSScriptRoot\$handler.cpp")
         $product = $module
     }
@@ -201,7 +204,9 @@ if ($jobs.Count) {
             }
             if ($job.unit -eq 'plugin') {
                 $opts += @("/I$target", '/LD', '/DNOWTIME_NATIVE_PLUGIN')
-                if ($gesture) { $opts += '/DNOWTIME_GESTURE' }
+                if ($gesture) {
+                    $opts += @('/DNOWTIME_GESTURE', "/I$include\QtCore\5.15.2", "/I$include\QtCore\5.15.2\QtCore")
+                }
                 $log = & "$runtime\moc.exe" "-I$include" "-I$include\QtCore" "-I$include\QtGui" "-I$PSScriptRoot" "$PSScriptRoot\plugin.cpp" -o "$target\plugin.moc"
                 if ($LASTEXITCODE) { throw "Cannot generate plugin metadata $log" }
             } elseif ($gesture) {

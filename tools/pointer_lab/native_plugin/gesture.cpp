@@ -1,6 +1,7 @@
 // 第二路仅在启动者明确选择的自建离屏进程内工作，不查询或修改系统鼠标。
 #include "discovery.h"
 #include "primary.h"
+#include "impact.h"
 #include <QApplication>
 #include <QDataWidgetMapper>
 #include <QDial>
@@ -230,43 +231,53 @@ struct Connections : QObject {
 struct Subscriptions {
     struct Watch {
         QPointer<QStandardItemModel> model;
+        QPointer<QObject> owner;
         QMetaObject::Connection link;
     };
     QList<Watch> items;
-
-    int count(const QAbstractItemModel *model) const {
-        int total=0;
-        for (const auto &w:items)
-            if (w.model==model && w.link) ++total;
-        return total;
-    }
 };
 
-// 每个已发现映射器和直接代理各订阅一次。视图或未知回调不能加入这份允许集合。
-bool scoped(const Snapshot &all, const Link &link, const QAbstractSlider *target, bool watching,
-            QJsonArray &counts,const Subscriptions &ours) {
+// 从原始数据向每条已知同源分支核对实际投递。计数是快速否决条件，不能证明接收者。
+bool scoped(const Snapshot &all, const Link &link, const QAbstractSlider *target, const QObject *watcher,
+            const QMetaObject::Connection &shown,
+            QJsonArray &counts,const Subscriptions &ours,QJsonArray &checks,const QString &phase) {
     counts={};
-    for (int i=0; i<link.chain.size(); ++i) {
-        const auto *m=link.chain.at(i).data();
-        if (!m) return false;
-        QSet<const QObject *> users;
-        for (const auto &x:all.links) {
-            if (x.path!=Mapped || x.chain.isEmpty()) continue;
-            if (x.chain.first()==m) users.insert(x.owner.data());
-            for (int j=1; j<x.chain.size(); ++j) {
-                if (x.chain.at(j)==m) users.insert(x.chain.at(j-1).data());
-            }
+    impact::Graph graph;
+    const auto record=[&](QString reason) {
+        checks.append(QJsonObject{{"phase",phase},{"models",graph.from.size()},{"checked",graph.checked},
+                                  {"transpose",graph.transposes},{"reason",reason}});
+        return reason.isEmpty();
+    };
+    const auto *source=link.source.model();
+    if (!source || !graph.collect(all,source)) return record("scope");
+    // 只登记本批次仍存活的真实连接。取消、结束或已被断开的观察器不能抵扣额外回调。
+    for (const auto &w:ours.items) {
+        if (!w.link) continue;
+        if (!w.owner || !w.model) return record("watch");
+        if (w.model==source) {
+            graph.from[source].insert(w.owner.data(),impact::Role::Observer);
+            graph.observers.insert(w.owner.data(),w.link);
         }
-        const bool source = i==link.chain.size()-1;
-        const int expected=users.size()+int(source)+ours.count(m);
-        const int actual=Connections::count(m,SIGNAL(dataChanged(QModelIndex,QModelIndex,QVector<int>)));
-        counts.append(QJsonArray{actual,expected});
-        if (actual!=expected) return false;
-        if (source && Connections::count(m,SIGNAL(itemChanged(QStandardItem*)))) return false;
     }
+    static const int changed=QMetaObjectPrivate::signalIndex(QMetaMethod::fromSignal(&QAbstractItemModel::dataChanged));
+    static const int value=QMetaObjectPrivate::signalIndex(QMetaMethod::fromSignal(&QAbstractSlider::valueChanged));
+    for (auto it=graph.from.cbegin(); it!=graph.from.cend(); ++it) {
+        const int actual=Connections::count(it.key(),SIGNAL(dataChanged(QModelIndex,QModelIndex,QVector<int>)));
+        counts.append(QJsonArray{actual,it.value().size()});
+        if (actual!=it.value().size()) return record("count");
+        const QString reason=graph.inspect(it.key(),changed,it.value());
+        if (!reason.isEmpty()) return record(reason);
+    }
+    if (Connections::count(source,SIGNAL(itemChanged(QStandardItem*)))) return record("item");
     const int controls=Connections::count(target,SIGNAL(valueChanged(int)));
-    counts.append(QJsonArray{controls,int(watching)});
-    return controls==int(watching);
+    counts.append(QJsonArray{controls,int(watcher!=nullptr)});
+    if (controls!=int(watcher!=nullptr)) return record("control");
+    impact::Receivers expected;
+    if (watcher) {
+        expected.insert(watcher,impact::Role::Observer);
+        graph.observers.insert(watcher,shown);
+    }
+    return record(graph.inspect(target,value,expected));
 }
 
 // 每次全查时从真实目标格反向映射到所有同源代理，包括当前选择在别行的兄弟分支。
@@ -306,7 +317,8 @@ class Gesture final : public QObject {
     QTimer timer;
     QJsonArray frames;
     QJsonArray observations;
-    QJsonArray activity, counts, coverage;
+    QJsonArray activity, counts, coverage, impact;
+    impact::PaintScope paintScope;
     QMetaObject::Connection shown, notified;
     bool validatingWrite=false, observedAfterCall=false;
     int attempts=0;
@@ -347,7 +359,8 @@ class Gesture final : public QObject {
         if (target) target->removeEventFilter(this);
         QJsonObject result{{"kind","gesture"},{"status",validatingWrite ? "uncertain" : status},
                            {"phase",phase},{"frames",frames},{"writes",observations},{"counts",counts},{"attempts",attempts},
-                           {"observedAfterCall",observedAfterCall},{"coverage",coverage},
+                           {"observedAfterCall",observedAfterCall},{"coverage",coverage},{"impact",impact},
+                           {"applicationFilters",paintScope.applicationCount()},{"wholeWorkVerified",false},
                            {"overlap",overlap},{"published",published},{"primary",activity},
                            {"setupUs",double(setupUs)},{"movePeakUs",double(movePeakUs)},
                            {"writePeakUs",double(writePeakUs)}};
@@ -439,8 +452,10 @@ class Gesture final : public QObject {
                 }
                 if (!stablePath(other,approved)) return finish("dynamic");
             }
-            if ((!first && (!shown || !notified)) || !scoped(*s,*link,target,!first,counts,ours))
+            if ((!first && (!shown || !notified))
+                || !scoped(*s,*link,target,first ? nullptr : this,shown,counts,ours,impact,phase))
                 return finish("listener");
+            if (!paintScope.accept(target,mapper->itemDelegate(),this)) return finish("filter");
         }
         return true;
     }
@@ -527,7 +542,7 @@ class Gesture final : public QObject {
                            && first.column()<=permit.column && permit.column<=last.column())
                     invalidate("conflict");
             });
-        ours.items.append({model,notified});
+        ours.items.append({model,this,notified});
         const auto structure=[this] { invalidate("structure"); };
         for (const auto &node:bound.chain) {
             const auto *m=node.data();

@@ -23,8 +23,14 @@ def confirm(row, plain, scale, policy):
 
     require(host["scale"] == plain["scale"] == scale, "scale")
     require(peer["index"] == 0, "segment")
+    require(peer["wholeWorkVerified"] is False, "unjustified whole-work guarantee")
+    if policy != "reject":
+        grant = plain["start"] + plain["end"] + plain["source"] + [policy]
+        require(row["grant"] == "drag-" + "-".join(map(str, grant)), "grant")
+    if issue != 39:
+        require(host["replaced"] == plain["replaced"], "replaced")
     for key in ("kind", "initial", "reference", "start", "end", "tool", "source",
-                "buttons", "grab", "focus", "held", "replaced", "editor", "peers"):
+                "buttons", "grab", "focus", "held", "paintWrites", "editor", "peers", "draft"):
         require(host[key] == plain[key], key)
     require(not host["grab"] and not host["buttons"], "stuck")
     require(host["appEvents"][0] >= 2 and host["appEvents"][1] == 0, "private mouse leaked")
@@ -41,10 +47,8 @@ def confirm(row, plain, scale, policy):
         require(all(x[0] == x[1] == x[5] for x in samples), "user commit")
     else:
         require(host["held"] == [[1000, False, False, False, 1]]*3, "arrow hold")
-    if issue != 19:
+    if issue != 53:
         require(host["outside"] == plain["outside"], "collateral")
-    if issue != 20:
-        require(host["draft"] == plain["draft"], "draft")
     ref = plain["reference"]
     require(len(ref) == 14 and all(step[2] for step in ref[:-1]) and not ref[-1][2], "reference")
     r, c = host["source"]
@@ -52,17 +56,27 @@ def confirm(row, plain, scale, policy):
     actual = [x["value"] for x in host["journal"]]
     expected = deepcopy(plain["grid"])
     status, attempts = peer["status"], peer["attempts"]
-    if issue in (19, 20):
-        # 故意换掉一条原生订阅。单列为未解决反例，不算安全通过。
-        require(host["replaced"], "not replaced")
-        if issue == 19:
-            require(host["outside"] != plain["outside"] and status == "reversed"
-                    and attempts == 2 and host["grid"] == expected, "hidden signal")
-            return "collateral_change"
-        expected[r][c] = new
-        require(status == "uncertain" and attempts == 1 and peer["observedAfterCall"]
-                and host["grid"] == expected and host["draft"] == 887, "post write")
-        return "uncertain_after_write"
+    if attempts:
+        stages = [s["phase"] for s in peer["impact"] if not s["reason"]]
+        require(stages[:4] == ["prepare", "recheck", "publish", "publish"], "missing preflight")
+        if attempts == 2:
+            require(stages[4:] == ["undo", "undo"], "missing reverse preflight")
+        require(all(s["checked"] > 0 and s["models"] > 0 for s in peer["impact"] if not s["reason"]),
+                "empty preflight")
+    if issue in (19, 20, 37, 38, 39, 40, 42, 43, 44, 45, 47, 48, 52):
+        # 替换可发生在首次发现前、手势中或第一次提交后。不能以回调数量相同推断安全。
+        if issue not in (40, 52):
+            require(host["replaced"], "missing replacement")
+        phase = {38: "publish", 39: "undo"}.get(issue, "prepare")
+        reason = {19: "receiver", 20: "receiver", 40: "count"}.get(issue, "delivery")
+        require(status == "listener" and peer["phase"] == phase
+                and peer["impact"][-1]["reason"] == reason, "effect inspection")
+        require(attempts == int(issue == 39), "stale delivery")
+    if issue in (49, 50, 51):
+        require(status == "filter" and not attempts and not host["paintWrites"], "paint")
+        require(peer["phase"] == ("publish" if issue == 51 else "prepare"), "filter timing")
+    if issue in (40, 41, 45):
+        require(host["draft"] == 912 and peer["impact"][-1]["models"] >= 2, "sibling")
     if issue in (35, 36):
         require(host["draft"] == 909 and status == "structure" and not attempts, "stale mapping")
     if 30 <= issue <= 34:
@@ -85,7 +99,7 @@ def confirm(row, plain, scale, policy):
         reason = {21: "dynamic", 22: "dynamic", 23: "item_changed", 24: "item_changed", 25: "occluded",
                   26: "occluded", 27: "occluded", 28: "nested", 29: "exiting"}
         require(status == reason[issue], "reason")
-    if policy == "reject" or issue not in (0, 5, 9, 15, 22, 24, 27, 29, 30, 31):
+    if policy == "reject" or issue not in (0, 5, 9, 15, 22, 24, 27, 29, 30, 31, 39, 41, 46, 53):
         require(not attempts and not peer["published"] and not peer["writes"], "unexpected write")
         require(host["grid"] == expected and host["journal"] == plain["journal"], "unplanned change")
         require(status not in ("uncertain", "observed", "reversed", "cancelled"), "unearned")
@@ -102,7 +116,7 @@ def confirm(row, plain, scale, policy):
     active = [p for p in peer["primary"] if p[2] and p[-1] == 1]
     require(len(active) == peer["overlap"] and len({p[0] for p in active}) >= 4, "overlap")
     require(all(x["focus"] and x["buttons"] == 1 and x["user"][2] for x in host["journal"]), "owner")
-    if issue in (22, 24, 27, 29):
+    if issue in (22, 24, 27, 29, 39):
         require(peer["phase"] == ("committed" if issue == 29 else "undo") and attempts == 1
                 and actual == [new] and peer["published"], "late conflict")
         expected[r][c] = new
@@ -134,6 +148,11 @@ def confirm(row, plain, scale, policy):
         if issue == 15 and entry["value"] == new:
             image[r][3-c] = plain["grid"][r][3-c]
         require(entry["grid"] == image, "preserved")
+    if issue == 53:
+        # 无任何相关信号或过滤器的宿主轮询，保留真实失败，不能计入撤回成功。
+        require(plain["outside"] == 293 and host["outside"] == 499 and result == "reversed",
+                "polling counterexample")
+        return "collateral_change"
     return result
 
 
@@ -142,7 +161,12 @@ def validate(data):
     check(data["platform"] == "offscreen", "platform")
     plain = dict(zip(data["scenes"], data["baselines"], strict=True))
     rows = data["reports"]
-    check(len(rows) == 95 and len(plain) == 61, "coverage")
+    check(len(rows) == 112 and len(plain) == len(data["scenes"]) == 78, "coverage")
+    check(set(plain) == {r["scene"] for r in rows}, "missing run")
+    check({i//100 for i in plain if i >= 3700} == set(range(37,54)), "effect controls")
+    required = Counter((i, policy) for i in plain for policy in ((0, 1, 2) if i < 100 else (1,)))
+    check(Counter((r["scene"], int(r["grant"].split("-")[-1])) for r in rows[:-4]) == required,
+          "missing policy")
     for i, report in enumerate(rows):
         policy = "reject" if i >= len(rows)-4 else int(report["grant"].split("-")[-1])
         report["outcome"] = confirm(report, plain[report["scene"]], float(data["scale"]), policy)

@@ -67,6 +67,21 @@ public:
     }
 };
 
+// 普通重绘也能引起跨模型行为。该测试不在 dataChanged 或 valueChanged 上增加订阅。
+class PaintListener final : public QObject {
+public:
+    QAbstractSlider *target=nullptr;
+    QStandardItemModel *other=nullptr;
+    int hits=0;
+    bool eventFilter(QObject *,QEvent *event) override {
+        if (event->type()==QEvent::Paint && target->value()!=680) {
+            ++hits;
+            other->setData(other->index(0,0),498);
+        }
+        return false;
+    }
+};
+
 // 同一数据结构随机换位，普通值故意重复。右侧工具可经两层代理绑定到底层格。
 struct Form {
     int shape, layout, issue, row, col;
@@ -75,8 +90,10 @@ struct Form {
     QAbstractSlider *secondary;
     QStandardItemModel source{4,3};
     QSortFilterProxyModel order;
+    QStandardItemModel decoy{4,3};
     QTransposeProxyModel turn;
     QIdentityProxyModel identity;
+    QIdentityProxyModel sibling;
     QDataWidgetMapper left, right, extra;
     QJsonArray journal;
     QPoint a, from, to;
@@ -88,6 +105,7 @@ struct Form {
     std::unique_ptr<QSlider> hidden;
     QPointer<QSpinBox> editor;
     QStandardItemModel external{1,1};
+    PaintListener paint;
 
     Form(int scene, bool reference) :
         shape(scene%10), layout((scene/10)%10), issue(reference ? 0 : scene/100),
@@ -146,7 +164,18 @@ struct Form {
             dest = order.mapFromSource(dest);
             auto *last = layout == 1 ? static_cast<QAbstractProxyModel *>(&identity)
                                      : static_cast<QAbstractProxyModel *>(&turn);
-            last->setSourceModel(&order);
+            if (issue==52) {
+                // 保留另一来源的整套有效票据，当前投影则改由同上下文的其它函数转发。
+                turn.setSourceModel(&decoy);
+                turn.QAbstractProxyModel::setSourceModel(&order);
+                QObject::connect(&order,&QAbstractItemModel::dataChanged,&turn,
+                    [this](const QModelIndex &a,const QModelIndex &b,const QVector<int> &roles) {
+                        const auto at=order.mapToSource(a);
+                        if (at.row()==row && at.column()==col)
+                            external.setData(external.index(0,0),488);
+                        emit turn.dataChanged(turn.mapFromSource(a),turn.mapFromSource(b),roles);
+                    });
+            } else last->setSourceModel(&order);
             dest = last->mapFromSource(dest);
         }
         right.setModel(const_cast<QAbstractItemModel *>(dest.model()));
@@ -154,7 +183,30 @@ struct Form {
         if (layout==2) right.setOrientation(Qt::Vertical);
         right.addMapping(secondary,layout == 2 ? dest.row() : dest.column());
         right.setCurrentIndex(layout == 2 ? dest.column() : dest.row());
+        if (issue==40 || issue==41 || issue==45) {
+            // 另一组编辑器显示不同的一格，但它所在的代理仍然收到原件所有变化。
+            hidden.reset(new QSlider(Qt::Horizontal,&root));
+            hidden->setRange(0,1000);
+            sibling.setSourceModel(&source);
+            extra.setModel(&sibling);
+            extra.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+            extra.addMapping(hidden.get(),3-col);
+            extra.setCurrentIndex(row);
+            hidden->setValue(912);
+        }
         if (issue>=30 && issue<=34) buildPeers();
+        if (issue==46)
+            QObject::connect(&external,&QStandardItemModel::dataChanged,&root,[] {});
+        if (issue==47)
+            replaced=QObject::disconnect(&order,SIGNAL(headerDataChanged(Qt::Orientation,int,int)),&turn,nullptr);
+        if (issue==48) {
+            replaced=QObject::disconnect(&source,SIGNAL(dataChanged(QModelIndex,QModelIndex,QVector<int>)),&left,nullptr);
+            QObject::connect(&source,SIGNAL(dataChanged(QModelIndex,QModelIndex,QVector<int>)),&left,SLOT(toLast()));
+        }
+        paint.target=secondary;
+        paint.other=&external;
+        if (issue==49) secondary->installEventFilter(&paint);
+        if (issue==50) root.installEventFilter(&paint);
         root.show();
         root.activateWindow();
         primary.setFocus();
@@ -245,12 +297,33 @@ struct Form {
         order.setFilterRegularExpression("^(?:"+literals.join('|')+")$");
     }
 
+    // 只改变宿主的订阅，不把新订阅或外部模型注册到插件。接收对象可以完全相同。
+    void substitute() {
+        QAbstractItemModel *sender=&source;
+        QObject *receiver=&left;
+        if (issue==40 || issue==45) { sender=&sibling; receiver=&extra; }
+        if (issue==43) { sender=&order; receiver=&turn; }
+        if (issue==44) receiver=&source;
+        if (issue!=40)
+            replaced=QObject::disconnect(sender,SIGNAL(dataChanged(QModelIndex,QModelIndex,QVector<int>)),receiver,nullptr);
+        QObject::connect(sender,&QAbstractItemModel::dataChanged,receiver,
+            [this](const QModelIndex &at) {
+                const auto original=at.model()==&order ? order.mapToSource(at) : at;
+                if (original.row()==row && original.column()==col)
+                    external.setData(external.index(0,0),463);
+            },issue==42 ? Qt::QueuedConnection : Qt::AutoConnection);
+    }
+
     // 所有注入的冲突仅由验收端制造，不传入观察器，用户自己的动作也可在禁用插件时复验。
     void interrupt() {
         if (changed) return;
         changed = true;
         auto index = source.index(row,col);
-        if (issue==1) {
+        if (issue==51) {
+            qApp->installEventFilter(&paint);
+        } else if (issue==38) {
+            substitute();
+        } else if (issue==1) {
             source.setData(index,409);
             source.setData(index,680);
         } else if (issue==2) {
@@ -341,6 +414,7 @@ struct Form {
         const auto original = grid();
         // 直接读原件生成验收轨迹。正常组不额外订阅模型信号，不给接入器加例外。
         // 一条既有订阅换成另一条，其数量不变。检验监听计数无法证明的作用域。
+        if (issue==37 || issue==40 || (issue>=42 && issue<=45)) substitute();
         if (issue==19 || issue==20) {
             replaced=QObject::disconnect(&source,SIGNAL(dataChanged(QModelIndex,QModelIndex,QVector<int>)),&left,nullptr);
             QObject::connect(&source,&QStandardItemModel::dataChanged,&root,
@@ -370,6 +444,8 @@ struct Form {
         int last=source.index(row,col).data().toInt();
         auto observe=[&] {
             const int value=source.index(row,col).data().toInt();
+            // 独立轮询无需任何信号或目标事件过滤。专门保留为观察范围之外的对照。
+            if (issue==53 && value!=680) external.setData(external.index(0,0),499);
             if (value==last) return;
             last=value;
             journal.append(QJsonObject{{"cell",QJsonArray{row,col}},{"value",value},{"tick",tick},
@@ -382,6 +458,7 @@ struct Form {
             if (issue==22) restrictExisting();
             if (issue==24) replaceItem();
             if (issue==27) cover(to);
+            if (issue==39) substitute();
         };
         QTimer timer;
         timer.setTimerType(Qt::PreciseTimer);
@@ -440,12 +517,14 @@ struct Form {
         QTimer::singleShot(3000,&app,&QCoreApplication::quit);
         app.exec();
         app.removeEventFilter(&events);
+        if (issue==51) app.removeEventFilter(&paint);
         observe();
         const auto *other = hidden ? static_cast<QWidget *>(hidden.get()) : extra.mappedWidgetAt(col);
         const QJsonObject result{{"kind","host"},{"tool",secondary->metaObject()->className()},
             {"source",QJsonArray{row,col}},{"scale",root.devicePixelRatioF()},{"initial",original},
             {"start",point(from)},{"end",point(to)},{"reference",reference},{"samples",samples},
             {"journal",journal},{"grid",grid()},{"target",state(*secondary)},{"focus",primary.hasFocus()},
+            {"paintWrites",paint.hits},
             {"draft",other ? other->property("value").toInt() : -1},
             {"peers",peerState()},{"appEvents",QJsonArray{events.physical,events.privateEvents}},
             {"held",held},{"replaced",replaced},{"editor",editor ? editor->value() : -1},{"outside",external.index(0,0).data().toInt()},
@@ -463,7 +542,9 @@ int main(int argc, char **argv) {
         || !qgetenv("QT_QPA_GENERIC_PLUGINS").isEmpty() || QByteArray(qVersion())!="5.15.2") return 2;
     bool ok=false;
     int scene=qgetenv("NOWTIME_LAB_SCENE").toInt(&ok);
-    if (!ok || scene<0 || scene%10>4 || (scene/10)%10>2 || scene>3624 || (scene/100==36 && (scene%10+(scene/10)%10)%3==0) || (scene/100==18 && scene%10!=2)) return 3;
+    if (!ok || scene<0 || scene%10>4 || (scene/10)%10>2 || scene>5324
+        || ((scene/100==43 || scene/100==47 || scene/100==52) && (scene/10)%10!=2)
+        || (scene/100==36 && (scene%10+(scene/10)%10)%3==0) || (scene/100==18 && scene%10!=2)) return 3;
     QCoreApplication::setAttribute(Qt::AA_UseSoftwareOpenGL);
     QApplication app(argc,argv);
     if (app.platformName()!="offscreen") return 4;
