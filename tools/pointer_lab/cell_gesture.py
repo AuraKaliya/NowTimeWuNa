@@ -8,9 +8,10 @@ from PySide6.QtGui import QStandardItem
 from shiboken6 import isValid
 
 from .async_tool import AsyncTool
-from .cell_binding import check_target, resolve
+from .cell_binding import _DATA, _UPDATE, check_target, initial_target
 from .cell_store import Refused, require
-from .form_context import _GestureGuard, _input_state, _others, inspect_point
+from .form_context import _GestureGuard, _hit, _input_state, _others, _tool_status
+from .row_revision import RowRevision
 
 
 def _plain_item(index):
@@ -26,14 +27,12 @@ class CellGesture(_GestureGuard):
     """绑定真实源的一笔手势。调用方分别给出获准的控件和实际存储对象。"""
 
     def __init__(self, point, *, tool, authorized, process, work=None):
-        candidate = inspect_point(point)
+        candidate = _hit(point, _tool_status)
         require(candidate is not None and candidate.tool is tool and type(process) is AsyncTool, "scope")
-        relation = resolve(tool, work)
-        index = check_target(tool, relation, authorized, work)
-        self._version = self._item = None
+        relation, index = initial_target(tool, authorized, work)
+        self._revision = self._item = None
         if work is not None:
-            self._version, key = work.baseline(relation.cell, candidate.initial)
-            require(key == index.model().primaryKey().fieldName(0), "key")
+            self._revision = RowRevision(work, index.model(), relation.cell, candidate.initial)
         else:
             self._item = _plain_item(index)
         self.binding = relation
@@ -46,6 +45,11 @@ class CellGesture(_GestureGuard):
         source = relation.source()
         self._monitor = source.dataChanged.connect(self._notice)
         self._watches.append(self._monitor)
+        self._update = None
+        if self._revision is not None:
+            self._update = source.beforeUpdate.connect(self._before_update)
+            self._watches.append(self._update)
+            self._receivers = source.receivers(_DATA)
         self._watches.extend(signal.connect(self._interrupt) for signal in
                              (source.destroyed, source.modelAboutToBeReset, source.layoutAboutToBeChanged,
                               source.rowsAboutToBeInserted, source.rowsAboutToBeRemoved, source.rowsAboutToBeMoved,
@@ -54,11 +58,30 @@ class CellGesture(_GestureGuard):
                               relation.mapper().destroyed))
         self._watches.extend(node().destroyed.connect(self._interrupt) for node in relation.chain[:-1])
 
+    def _observe(self, method, *args):
+        """两次通知之间可能有接管或重入。原端继续，无法解释的状态只让本笔失效。"""
+        try:
+            source = self.binding.source()
+            require(self._monitor and self._update and source.receivers(_UPDATE) == 1
+                    and source.receivers(_DATA) == self._receivers, "update_hook")
+            method(source, *args)
+        except (Refused, RuntimeError, OSError, sqlite3.Error) as exc:
+            self._stop(str(exc) if isinstance(exc, Refused) else "unproven_change")
+
+    def _before_update(self, row, record):
+        """原端执行写入前再核一遍连接和实际待写字段，不允许额外回调夹入。"""
+        if self._expected is not None:
+            self._interrupt()
+        elif self._revision is not None:
+            self._observe(self._revision.about_to_update, row, record)
+
     def _notice(self, first, last, roles):
         """看到目标改动就停止旧操作。发布期间只能出现已批准的那次更新。"""
         row, col = self.binding.indices[-1]
         if self._expected is None:
-            if first.row() <= row <= last.row() and (self._work or first.column() <= col <= last.column()):
+            if self._revision is not None:
+                self._observe(self._revision.observe, first, last)
+            elif first.row() <= row <= last.row() and first.column() <= col <= last.column():
                 self._interrupt()
             return
         self._notices += 1
@@ -73,7 +96,7 @@ class CellGesture(_GestureGuard):
                 if link:
                     QObject.disconnect(link)
             self._watches.clear()
-            self._item = self.preview = None
+            self._item = self._revision = self.preview = None
         super()._stop(reason)
 
     def _eligibility(self, widget):
@@ -82,9 +105,10 @@ class CellGesture(_GestureGuard):
             return "ready"
         try:
             require(all(self._watches), "detached")
-            index = check_target(widget, self.binding, self._permit, self._work, self._links, self._monitor)
+            index = check_target(widget, self.binding, self._permit, self._work, self._links,
+                                 self._monitor, self._update)
             if self._work:
-                require(self._work.version() == self._version, "external_change")
+                self._revision.check(index.model())
             else:
                 require(_plain_item(index) is self._item, "item_replaced")
             return "ready"
@@ -161,7 +185,7 @@ class CellGesture(_GestureGuard):
 
     def undo(self, ticket):
         """只能用原票撤销本次真实写入，再次检查来源、可见版本和影响范围。"""
-        if (self._busy or ticket is None or ticket is not self._undo or not self._valid()):
+        if self._busy or ticket is None or ticket is not self._undo or not self._valid():
             return "blocked"
         self._undo = None
         if self._publish(self.origin.initial):
@@ -170,6 +194,7 @@ class CellGesture(_GestureGuard):
 
     def _publish(self, value):
         """不写控件。原件更新后必须由原生映射刷新视图，再分别核对可见值和实际工作对象。"""
+        # 两个调用点均已执行 _valid。到写入前不经过事件循环或回调，事务锁内还会复查原件。
         w, root = self.tool, self.origin.root
         if not w.minimum() <= value <= w.maximum() or value == self._current:
             self._stop("unchanged" if value == self._current else "range")
@@ -183,11 +208,11 @@ class CellGesture(_GestureGuard):
         try:
             source = self.binding.source()
             row, col = self.binding.indices[-1]
-            if not self._valid():
-                return False
             old, self._current = self._current, value
             if self._work:
-                stored, self._version = self._work.publish(source, self.binding.cell, old, value, self._version)
+                revision = self._revision
+                stored, _ = self._work.publish(source, self.binding.cell, old, value, revision.version,
+                                               revision=revision)
                 attempted = True
                 require(stored == "stored" and source.selectRow(row), "uncertain")
             else:

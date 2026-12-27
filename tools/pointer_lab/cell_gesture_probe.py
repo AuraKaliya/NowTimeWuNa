@@ -157,6 +157,12 @@ def _drive(pool, sql, layout, kind, variant, cancel):
         capture = [list(row) for row in _ROWS]
         trace = []
 
+        def persist(i):
+            """用户原端仍按住时，真实提交另一行。原模型刷新也不能打断输入状态。"""
+            _check(model.setData(model.index(1, 1), a.value()), "原端写入失败")
+            capture[1][1] = a.value()
+            _check(_state(a) == sa[i] and a.hasFocus(), "原端状态偏离单路")
+
         def observe(phase):
             """逐步核对源数据、界面值和用户的按住状态。"""
             rows = _read(model, work)
@@ -172,16 +178,14 @@ def _drive(pool, sql, layout, kind, variant, cancel):
             _wait(lambda:gesture.preview == sb[1][0] or gesture.status != "preview")
             _check(gesture.preview == sb[1][0], ("预演", gesture.status, gesture.preview))
             _check(_primary(a, "move", pa[1]) == sa[1], "主端未保持")
-            if not sql:
-                # 普通模型可按精确通知范围区分正在变动的另一行。
-                _check(model.setData(model.index(1, 1), a.value()), "原端写入失败")
-                capture[1][1] = a.value()
+            persist(1)
             observe("overlap")
             _check(gesture.move(t, pb[2]) and gesture.move(t, pb[3]) and gesture.finish(t, pb[4]), "终点未入队")
             _check(gesture.status == "pending", "排队被误报完成")
             if cancel:
                 _check(gesture.cancel(t), "已排队的松手无法取消")
             _check(_primary(a, "move", pa[2]) == sa[2], "主端未续拖")
+            persist(2)
             _wait(lambda:gesture.status != "pending")
             expected = "cancelled" if cancel else "file_verified" if sql else "cell_verified"
             _check(gesture.status == expected, (expected, gesture.status))
@@ -192,6 +196,7 @@ def _drive(pool, sql, layout, kind, variant, cancel):
             right.revert()
             _check(b.value() == capture[0][1+variant], "刷新原映射后结果丢失")
             _check(_primary(a, "move", pa[3]) == sa[3], "主端无法继续")
+            persist(3)
             if not cancel:
                 _check(gesture.undo(t) == "reversed", ("无法独立撤回", gesture.status))
                 capture[0][1+variant] = 700

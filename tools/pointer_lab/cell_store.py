@@ -86,7 +86,11 @@ class WorkFile:
         require(self.db is not None and self._live() and db.isOpen() and db.driverName() == "QSQLITE",
                 "file_scope")
         require(_scalar(db, "PRAGMA busy_timeout") == 0, "would_wait")
+        # 必须读取实际写连接。关闭回滚日志时 rollback 返回成功也可能已经丢失其它行。
+        require(_scalar(db, "PRAGMA main.journal_mode") in ("wal", "delete", "persist", "truncate"),
+                "journal_unsafe")
         require(not _scalar(db, "PRAGMA query_only") and "QSQLITE_OPEN_READONLY" not in db.connectOptions(), "read_only")
+        require(_scalar(db, "PRAGMA ignore_check_constraints") == 0, "constraints_disabled")
         require(not db.driver().subscribedToNotifications(), "notifications")
         q = QSqlQuery(db)
         require(q.exec("PRAGMA database_list") and q.next() and q.value(1) == "main", "file_scope")
@@ -142,7 +146,7 @@ class WorkFile:
                 and version == self.version(), "source_stale")
         return version, names[pk]
 
-    def publish(self, source, cell, expected, new, version):
+    def publish(self, source, cell, expected, new, version, *, revision=None):
         """原 Qt 连接短事务更新。独立连接只读，不能越过宿主的真实只读限制。"""
         require(type(expected) is int and type(new) is int and -(2**31) <= new < 2**31
                 and expected != new, "unchanged")
@@ -157,11 +161,16 @@ class WorkFile:
             require(version == self.version(), "external_change")
             pk, column, names = self._schema(cell)
             before = self._snapshot(self.db, cell.table, names[pk])
+            if revision is not None:
+                require(revision.cell == cell and revision.work is self, "scope")
+                revision.locked(db, version, before)
             wanted = [r[:column]+(new,)+r[column+1:] if r[pk] == cell.key else r for r in before]
             require([r[column] for r in before if r[pk] == cell.key] == [expected], "conflict")
             table, field, key = map(_identifier, (cell.table, cell.field, names[pk]))
             count = _scalar(db, "SELECT total_changes()")
-            require(q.prepare(f"UPDATE main.{table} SET {field}=? WHERE {key}=? AND {field}=?"), "prepare")
+            # 覆盖列定义的 ON CONFLICT REPLACE，不能为了写一格而替换另一条记录。
+            require(q.prepare(f"UPDATE OR ABORT main.{table} SET {field}=? WHERE {key}=? AND {field}=?"),
+                    "prepare")
             for val in (new, cell.key, expected):
                 q.addBindValue(val)
             require(q.exec() and q.numRowsAffected() == 1
@@ -179,6 +188,8 @@ class WorkFile:
             with closing(self._connect("ro")) as check:
                 require(current != version and self._snapshot(check, cell.table, names[pk]) == wanted
                         and self.version() == current, "uncertain")
+            if revision is not None:
+                revision.committed(db, current, wanted)
             return "stored", current
         except (OSError, RuntimeError, sqlite3.Error, Refused) as exc:
             if committed:

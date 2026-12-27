@@ -7,16 +7,17 @@ from PySide6.QtCore import (QIdentityProxyModel, QModelIndex, QSortFilterProxyMo
                             Qt, SIGNAL)
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtSql import QSqlQueryModel, QSqlTableModel
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDataWidgetMapper, QStyledItemDelegate)
+from PySide6.QtWidgets import QApplication, QDataWidgetMapper, QStyledItemDelegate
 from shiboken6 import isValid
 
-from .binding_inventory import inventory
+from .binding_inventory import inventory, native_users
 from .cell_store import Cell, Refused, WorkFile, require
 from .form_context import _root, _tool_status, _TOOLS
 
 
 _PROXIES = (QIdentityProxyModel, QSortFilterProxyModel, QTransposeProxyModel)
 _DATA = SIGNAL("dataChanged(QModelIndex,QModelIndex,QList<int>)")
+_UPDATE = SIGNAL("beforeUpdate(int,QSqlRecord&)")
 
 
 @dataclass(frozen=True, eq=False)
@@ -106,7 +107,7 @@ def _resolve(widget, work, scan):
     return Binding(ref(m), tuple(map(ref, chain)), indices, m.orientation() == Qt.Vertical, cell)
 
 
-def _dependencies(scan, chain, indices, work):
+def _dependencies(scan, users, chain, indices, work):
     """不能以观察到的通知数量白名单化新路径。只核对通往同一源的那条链。"""
     src = chain[-1]
     for p in scan.proxies:
@@ -120,10 +121,8 @@ def _dependencies(scan, chain, indices, work):
             require(type(obj) is QSqlTableModel, "unknown_query")
             if work.matches(obj):
                 require(obj.tableName().casefold() != src.tableName().casefold(), "shared_table")
-    for view in QApplication.allWidgets():
-        if isinstance(view, QAbstractItemView):
-            model = QAbstractItemView.model(view)
-            require(model not in chain, "view")
+    require(all(model not in chain for _, model in users.links), "view")
+    require(not users.incomplete, "unknown_view")
     for model, (_, field) in zip(chain, indices, strict=True):
         if type(model) is QSortFilterProxyModel:
             require(not model.filterRegularExpression().pattern() and model.sortColumn() != field,
@@ -160,13 +159,25 @@ def _editors(scan, chain, indices, wide, monitor):
         require(model.receivers(_DATA) == expected, "listener")
 
 
-def check_target(widget, expected, authorized, work=None, links=None, monitor=None):
+def check_target(widget, expected, authorized, work=None, links=None, monitor=None, update=None):
     """预演与提交各核一次。真实源须与调用方原有授权准确相同。"""
+    return _checked(widget, expected, authorized, work, links, monitor, update)[1]
+
+
+def initial_target(widget, authorized, work):
+    """初始化时一次核实定位和授权，返回同一次发现的绑定与原始索引。"""
+    return _checked(widget, None, authorized, work, None, None, None)
+
+
+def _checked(widget, expected, authorized, work, links, monitor, update):
+    """仅在当前同步检查内共享对象清单，下一次入口重新枚举。"""
     status = _tool_status(widget, links)
     require(status == "ready", status)
+    # 先读标准部件的已有模型，首次拿到的原生包装也必须进入这次清单。
+    users = native_users()
     scan = inventory()
     current = _resolve(widget, work, scan)
-    require(current.same(expected), "rebound")
+    require(expected is None or current.same(expected), "rebound")
     source = current.source()
     row, column = current.indices[-1]
     index = source.index(row, column)
@@ -177,15 +188,16 @@ def check_target(widget, expected, authorized, work=None, links=None, monitor=No
         require(type(authorized) is Cell and type(authorized.key) is int and type(authorized.table) is str
                 and type(authorized.field) is str and current.cell == authorized, "scope")
         # 若宿主借 beforeUpdate 校验或改变值，不能用数据库直写绕开该处理。
-        require(not source.receivers(SIGNAL("beforeUpdate(int,QSqlRecord&)")), "update_hook")
+        require((update is None or bool(update)) and source.receivers(_UPDATE) == int(update is not None),
+                "update_hook")
         require(not source.isDirty() and not source.filter() and not source.canFetchMore(QModelIndex())
                 and source.editStrategy() == source.EditStrategy.OnFieldChange, "model_pending")
     require(index.flags() & Qt.ItemIsEditable and index.flags() & Qt.ItemIsEnabled, "readonly")
     chain = tuple(item() for item in current.chain)
     require(all(m is not None and isValid(m) for m in chain), "detached")
-    _dependencies(scan, chain, current.indices, work)
+    _dependencies(scan, users, chain, current.indices, work)
     _editors(scan, chain, current.indices, work is not None, monitor)
     for model, (r, c) in zip(chain, current.indices, strict=True):
         value = model.index(r, c).data(Qt.EditRole)
         require(type(value) is int and value == widget.value(), "draft")
-    return index
+    return current, index

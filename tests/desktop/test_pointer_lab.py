@@ -583,6 +583,10 @@ class PointerLab(TestCase):
         self.assertTrue(all(d["affinity"].values()))
         self.assertEqual([v[1] for v in d["limits"]], [False, True, True, True])
         self.assertEqual((d["nativeOnly"]["modelsBefore"], d["nativeOnly"]["modelsAfter"]), (0, 1))
+        self.assertEqual((d["views"]["sourceTrees"], d["views"]["proxyTables"]), (2, 1))
+        self.assertEqual(d["views"]["widgets"].count("QHeaderView"), 4)
+        self.assertTrue(all(v["incomplete"] and not v["duringScan"] for v in d["combos"]))
+        self.assertEqual(d["unknownUsers"], dict(incomplete=True, calls=[]))
 
     def test_async_tool(self):
         """按需复用工具，允许取消已投递的松手。指标只实测，不写机器相关的耗时阈值。"""
@@ -619,7 +623,9 @@ class PointerLab(TestCase):
             self.assertEqual(start["peer"], 700)
             self.assertEqual(end["peer"], end["rows"][0][col])
             self.assertEqual(end["peer"] == 700, item["status"] == "cancelled")
-            self.assertTrue(undo["user"][2])
+            for sample in (start, end, undo):
+                self.assertTrue(sample["user"][2])
+                self.assertEqual(sample["rows"][1][1], sample["user"][0])
             self.assertEqual(undo["rows"][0], [7, 700, 700])
             self.assertEqual(last["user"], [last["rows"][1][1], last["rows"][1][1], False])
         self.assertEqual(d["guards"], dict(
@@ -630,6 +636,36 @@ class PointerLab(TestCase):
             queued_cancel="cancelled", lock="store_unavailable", changed="external_change",
             sql_undo="external_change", late_alias="shared_table", unknown_source="ambiguous",
             undo="interrupted", owner_draft="coupled"))
+
+    def test_row_revision(self):
+        """用户改变同记录其它字段或其它行时可继续，接管和无法核对的历史不能写入和撤回。"""
+        d = self.probe("row_revision_probe")
+        self.assertEqual(d["stale"], "source_stale")
+        self.assertEqual(len(d["matrix"]), 18)
+        for case in d["matrix"]:
+            col = 1+case["variant"]
+            trace = case["trace"]
+            self.assertEqual(len(trace), 12)
+            self.assertTrue(all(row[0][col] == 700 for row in trace[:6]))
+            self.assertNotEqual(trace[6][0][col], 700)
+            self.assertTrue(all(row[0][col] == trace[6][0][col] for row in trace[6:10]))
+            self.assertEqual(trace[-2], trace[-1])
+            self.assertEqual(trace[-1][0][col], 700)
+            self.assertEqual(trace[-1][0][3-col], 884)
+            self.assertEqual(trace[-1][1:], [[38, 211, 670], [95, 783, 103]])
+        self.assertEqual(len(d["conflicts"]), 2)
+        self.assertEqual(d["rollback"], dict(off="journal_unsafe", memory="journal_unsafe",
+                                             delete="write_rejected", wal="write_rejected",
+                                             ignore_check="constraints_disabled"))
+        for results in d["conflicts"]:
+            self.assertEqual(len(results), 14)
+            self.assertEqual(results["reopen"], "external_change")
+            self.assertEqual(results["during_edit"], "update_hook")
+            self.assertEqual(results["during_update"], "update_hook")
+            self.assertEqual(results["takeover"], "interrupted")
+            self.assertTrue(all(results[k] == "external_change"
+                                for k in ("external_aba", "hidden", "muted", "rollback")))
+        self.assertEqual(d["stats"]["starts"], d["stats"]["exits"])
 
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""

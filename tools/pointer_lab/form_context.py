@@ -115,13 +115,18 @@ class Candidate:
 
 def inspect_point(point):
     """按当前几何命中已有控件。无需传入控件名称、模型、派生 Application 或登记表。"""
+    return _hit(point, _admissible)
+
+
+def _hit(point, inspect):
+    """复用几何命中。数据源路径直接核对真实映射，避免先按无映射表单重复扫描。"""
     root = _root()
     if not root or type(point) is not QPoint or not root.rect().contains(point):
         return None
     w = root.childAt(point)
     if type(w) not in _TOOLS:
         return None
-    return Candidate(root, w, QPoint(point), w.value(), _signature(w), _admissible(w))
+    return Candidate(root, w, QPoint(point), w.value(), _signature(w), inspect(w))
 
 
 def _input_state():

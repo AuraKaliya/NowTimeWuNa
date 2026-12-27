@@ -9,16 +9,16 @@ import json
 import os
 import weakref
 
-from PySide6.QtCore import (QConcatenateTablesProxyModel, QEvent, QIdentityProxyModel, QObject,
-                            QSortFilterProxyModel, QStringListModel, QThread, QTimer,
+from PySide6.QtCore import (QAbstractItemModel, QConcatenateTablesProxyModel, QEvent, QIdentityProxyModel,
+                            QObject, QSortFilterProxyModel, QStringListModel, QThread, QTimer,
                             QTransposeProxyModel, Qt, qVersion)
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtSql import QSqlDatabase, QSqlQueryModel, QSqlRelationalTableModel, QSqlTableModel
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication, QComboBox, QDataWidgetMapper, QSlider
+from PySide6.QtWidgets import QApplication, QComboBox, QDataWidgetMapper, QSlider, QTableView, QTreeView
 from shiboken6 import Shiboken
 
-from .binding_inventory import inventory
+from .binding_inventory import inventory, native_users
 
 
 def _check(ok, reason):
@@ -222,18 +222,111 @@ def _affinity():
 
 
 def _native_only():
-    """已有原生数据但尚未取过其模型包装时，与显式取得包装后对照。"""
+    """已有原生数据但尚未取过其模型包装时，与查询有当前项的标准部件后对照。"""
     combo = QComboBox()
     combo.addItem("synthetic")
     before = inventory()
     _check(combo.count() == 1 and not before.models and not before.incomplete, "未形成原生模型不可见的条件")
-    wrapped = combo.model()
+    consumers = native_users()
     after = inventory()
-    _check(type(wrapped) is QStandardItemModel and _same(after.models, (wrapped,)), "取包装后未能发现")
+    wrapped, = [m for w, m in consumers.links if w is combo]
+    _check(type(wrapped) is QStandardItemModel and _same(after.models, (wrapped,))
+           and wrapped is combo.model(), "取包装后未能发现")
     result = dict(items=combo.count(), modelsBefore=len(before.models), incompleteBefore=before.incomplete,
-                  modelsAfter=len(after.models), actual=type(wrapped).__name__)
+                  modelsAfter=len(after.models), actual=type(wrapped).__name__, incompleteUsers=consumers.incomplete)
     _dispose(combo)
     return result
+
+
+def _empty_combo(mode):
+    """无当前项时不调用组合框的模型 getter。另在本次夹具末尾实测原生 getter 是否产生变动。"""
+    combo = QComboBox()
+    external = QStandardItemModel(1, 1)
+    if mode != "empty":
+        combo.setModel(external)
+        if mode == "deleted":
+            _dispose(external)
+        else:
+            combo.setCurrentIndex(-1)
+    _check(combo.currentIndex() == -1, "需要无当前选择的合成组合框")
+    events = []
+
+    class Audit(QObject):
+        def eventFilter(self, obj, event):
+            """核对本件发生的子项变化，不拦截事件。"""
+            if event.type() in (QEvent.ChildAdded, QEvent.ChildRemoved):
+                events.append(event.type().name)
+            return False
+
+    def children():
+        """仅在验收侧核对已有原生子模型身份。"""
+        return QObject.findChildren(combo, QAbstractItemModel, options=Qt.FindDirectChildrenOnly)
+
+    audit = Audit()
+    combo.installEventFilter(audit)
+    before = children()
+    users = native_users()
+    _check(users.incomplete and not any(w is combo for w, _ in users.links)
+           and _same(before, children()) and not events, "预检错误地补建了模型或猜测了关系")
+    result = dict(mode=mode, initialChildren=len(before), duringScan=events[:], incomplete=users.incomplete)
+    # 故意在独立对照中调用生产路径应避开的公开 getter，随后直接销毁本件。
+    direct = QComboBox.model(combo)
+    result.update(afterGetter=events[:], resultingChildren=len(children()))
+    if mode == "deleted":
+        _check(not before and events == ["ChildAdded"] and direct.parent() is combo, "未观察到懒创建反例")
+    else:
+        _check(not events, "普通无选择对照有额外变动")
+    combo.removeEventFilter(audit)
+    _dispose(audit, combo, external)
+    return result
+
+
+def _views():
+    """同一来源由两个独立树和一张经代理转发的表使用，不能合并掉任何视图。"""
+    source = QStandardItemModel(3, 2)
+    proxy = QIdentityProxyModel()
+    proxy.setSourceModel(source)
+    a, b, table = QTreeView(), QTreeView(), QTableView()
+    a.setModel(source)
+    b.setModel(source)
+    table.setModel(proxy)
+    users = native_users()
+    wanted = ((a, source), (b, source), (table, proxy))
+    _check(not users.incomplete and all(any(w is obj and m is model for w, m in users.links)
+                                      for obj, model in wanted), "没有保留两个树和代理后的表")
+    types = sorted(type(w).__name__ for w, _ in users.links)
+    _dispose(a, b, table, proxy, source)
+    _check(not native_users().links, "已销毁视图被保留")
+    return dict(widgets=types, sourceTrees=2, proxyTables=1)
+
+
+def _unknown_users():
+    """未知控件不调用其模型或选择方法。"""
+    calls = []
+
+    class SpecialTree(QTreeView):
+        def model(self):
+            """自定义方法不属于清单契约。"""
+            calls.append("tree")
+            return super().model()
+
+    class SpecialCombo(QComboBox):
+        def currentIndex(self):
+            """自定义选择逻辑不应被调用。"""
+            calls.append("selection")
+            return super().currentIndex()
+
+        def model(self):
+            """自定义模型入口不应被调用。"""
+            calls.append("combo")
+            return super().model()
+
+    tree, combo = SpecialTree(), SpecialCombo()
+    calls.clear()
+    users = native_users()
+    _check(users.incomplete and not calls and not users.links, "调用了未知控件的逻辑")
+    _dispose(tree, combo)
+    return dict(incomplete=users.incomplete, calls=calls[:])
 
 
 def _cost():
@@ -267,7 +360,8 @@ def main():
     _check(app.platformName() == "offscreen" and not QSqlDatabase.connectionNames(), "离屏条件不满足")
     result = dict(platform=app.platformName(), qt=qVersion(), relations=_relations(), models=_model_types(),
                   lifetime=_lifetime(), limits=_limits(), affinity=_affinity(), nativeOnly=_native_only(),
-                  cost=_cost())
+                  combos=[_empty_combo(mode) for mode in ("empty", "unselected", "deleted")],
+                  views=_views(), unknownUsers=_unknown_users(), cost=_cost())
     _check(not app.allWindows() and not app.allWidgets() and not QSqlDatabase.connectionNames(),
            "出现未预期的窗口、控件或数据库连接")
     print(json.dumps(result, allow_nan=False))
