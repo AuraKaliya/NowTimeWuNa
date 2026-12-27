@@ -211,7 +211,7 @@ public:
     // 宿主可能在按住期间关闭，不能把旧的半次点击带给重建的视图。
     bool detached() const override { return !origin || !viewport; }
 
-    bool sample(QAbstractScrollArea *view, QPoint p) override {
+    bool sample(QWidget *view, QPoint p) override {
         return !revoked && origin == view && start == p;
     }
 

@@ -8,29 +8,16 @@ $build = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..\..\build").Path
 $target = "$build\pointer-lab-plugin"
 $qmake = "$QtRoot\bin\qmake.exe"
 $exe = "$target\pointer_lab_fixture.exe"
-foreach ($entry in $build,$target,"$target\host","$target\plugin","$target\generic","$build\tmp") {
+foreach ($entry in $build,$target,"$build\tmp") {
     if ((Test-Path -LiteralPath $entry) -and ((Get-Item -LiteralPath $entry -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Unexpected linked build path.'
     }
     $null = New-Item -ItemType Directory -Path $entry -Force
 }
-if ((Get-ChildItem -LiteralPath $target -Force -Recurse -Attributes ReparsePoint) -or
-    (Get-ChildItem -LiteralPath $target -Filter 'Qt5*.dll' -Recurse)) { throw 'Unexpected build tree.' }
+. "$PSScriptRoot\Build-InputPair.ps1"
 $finder = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $finder -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'Visual Studio with x64 C++ is required.' }
-
-# Reuse independent qmake caches for the unchanged application and plug-in.
-function Build-InputExperiment([string]$part) {
-    Push-Location -LiteralPath "$target\$part"
-    try {
-        $config = if ($part -eq 'plugin') { 'CONFIG+=experiment_plugin' } else { 'CONFIG-=experiment_plugin' }
-        $log = & $qmake "$PSScriptRoot\lab.pro" $config 2>&1
-        if ($LASTEXITCODE) { throw ($log -join [Environment]::NewLine) }
-        $log = & nmake.exe /NOLOGO 2>&1
-        if ($LASTEXITCODE) { throw ($log -join [Environment]::NewLine) }
-    } finally { Pop-Location }
-}
 
 # Cross-check the full matrix for both classes. The host provides observations, not expected modes.
 function Test-ModelObservations($data, [bool]$enabled) {
@@ -209,15 +196,7 @@ try {
     $env:Path = "$QtRoot\bin;$env:Path"
     if ((& $qmake -query QT_VERSION) -ne '5.15.2') { throw 'Expected Qt 5.15.2.' }
     if ([IO.Path]::GetFullPath((& $qmake -query QT_INSTALL_BINS)) -ne "$QtRoot\bin") { throw 'Qt SDK mismatch.' }
-    Build-InputExperiment 'host'
-    $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    $hex = [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($exe.Replace('\','/'))).Replace('-','')
-    $binding = '#define FIXTURE_PATH "' + $hex + '"' + [Environment]::NewLine + '#define FIXTURE_SHA "' + $sha + '"'
-    $header = "$target\plugin\fixture.h"
-    if (-not (Test-Path -LiteralPath $header) -or [IO.File]::ReadAllText($header) -cne $binding) {
-        [IO.File]::WriteAllText($header, $binding, [Text.Encoding]::ASCII)
-    }
-    Build-InputExperiment 'plugin'
+    $sha = Build-InputPair $qmake "$PSScriptRoot\lab.pro" $exe
     $plain = Test-InputExperiment ''
     $denied = Test-InputExperiment 'nowtime-lab5:other'
     $active = Test-InputExperiment 'nowtime-lab5:trial'

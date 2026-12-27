@@ -107,9 +107,27 @@ class FormEdit final : public QObject {
     int index = -1, tool = -1, changes = 0;
     const QUndoCommand *record = nullptr;
 
+    // 缺省固定历史。仅显式登记的拖动可在释放前接纳一笔已观测的主端独立移动。
+    QPointer<QWidget> primary;
+    QRect primaryBefore;
+    const QUndoCommand *previous = nullptr;
+    int saved = -1;
+    bool primaryMoved = false;
+
+    bool independentStep(int next) const {
+        return primary && primaryMoved && state == Prepared && next == index + 1 && stack
+            && stack->index() == next && idleTip() && stack->cleanIndex() == saved
+            && (!index || stack->command(index - 1) == previous) && current()
+            && form->cursor()->current() == primary && form->cursor()->isWidgetSelected(primary)
+            && primary->parentWidget() == container && form->isManaged(primary)
+            && primary->geometry().size() == primaryBefore.size() && primary->geometry() != primaryBefore
+            && target->geometry() == before;
+    }
+
     // 只在绑定视图、表单、工具和自由定位容器都仍有效时操作。
     bool current() const {
-        return form && target && container && stack && form->isVisible() && target->isVisible()
+        return form && target && container && stack && !form->signalsBlocked() && !target->signalsBlocked()
+            && !form->core()->formWindowManager()->signalsBlocked() && form->isVisible() && target->isVisible()
             && form->core()->formWindowManager()->activeFormWindow() == form
             && form->commandHistory() == stack && form->mainContainer() == container
             && target->parentWidget() == container && !container->layout() && target->isEnabled()
@@ -121,6 +139,7 @@ class FormEdit final : public QObject {
 
     // 对实际按下、控件移动和销毁保持敏感。不能把外部改回相同位置视作旧授权。
     bool eventFilter(QObject *obj, QEvent *event) override {
+        if (obj == primary && event->type() == QEvent::Move) primaryMoved = true;
         if (obj == target) {
             const auto type = event->type();
             if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick ||
@@ -170,15 +189,24 @@ public:
         index = stack->index();
         state = Prepared;
         widget->installEventFilter(this);
-        connect(stack, &QUndoStack::indexChanged, this, [this] {
+        connect(stack, &QUndoStack::indexChanged, this, [this](int next) {
             if (writing) ++changes;
-            else revoke();
+            else if (independentStep(next)) {
+                index = next;
+                freeze();
+            } else revoke();
         });
         connect(window, &Window::selectionChanged, this, [this] {
             if (!current()) revoke();
         });
         connect(window->core()->formWindowManager(), &QDesignerFormWindowManagerInterface::activeFormWindowChanged,
                 this, [this](Window *active) { if (active != form) revoke(); });
+        connect(window, &Window::toolChanged, this, [this] { revoke(); });
+        connect(window, &Window::featureChanged, this, [this] { revoke(); });
+        connect(window, &Window::mainContainerChanged, this, [this] { revoke(); });
+        connect(window, &Window::aboutToUnmanageWidget, this, [this](QWidget *w) {
+            if (w == target || w == primary) revoke();
+        });
         connect(window, &Window::widgetRemoved, this, [this](QWidget *w) {
             if (w == target) revoke();
         });
@@ -186,9 +214,25 @@ public:
 
     // 原生宏未闭合时 index 和 count 不一致。不得借用宏或截断已有重做分支。
     bool idleTip() const {
-        return stack && stack->index() == stack->count() && !stack->canRedo()
+        return stack && !stack->signalsBlocked() && stack->index() == stack->count() && !stack->canRedo()
             && (!stack->index() || stack->canUndo())
             && (!stack->undoLimit() || stack->count() < stack->undoLimit());
+    }
+
+    // 只跟踪按下时的当前控件，不把后续任意一次栈顶推进解释成用户移动。
+    void followPrimary() {
+        if (!prepared() || !current() || form->cursor()->selectedWidgetCount() != 1) return;
+        primary = form->cursor()->current();
+        if (!primary || primary == target || !form->cursor()->isWidgetSelected(primary)) return freeze();
+        primaryBefore = primary->geometry();
+        saved = stack->cleanIndex();
+        previous = index ? stack->command(index - 1) : nullptr;
+        primary->installEventFilter(this);
+    }
+
+    void freeze() {
+        if (primary) primary->removeEventFilter(this);
+        primary.clear();
     }
 
     bool prepared() const { return state == Prepared; }

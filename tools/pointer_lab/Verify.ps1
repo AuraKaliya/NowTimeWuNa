@@ -56,6 +56,7 @@ try {
                 $plugin.models.enabled.Count -ne 64 -or $plugin.drags.enabled.Count -ne 6 -or
                 $plugin.lifetimes.enabled.Count -ne 10 -or $plugin.refreshes.enabled.Count -ne 8 -or
                 $plugin.reversals.enabled.Count -ne 12 -or $designer.trials.Count -ne 8 -or $designer.guards.Count -ne 6 -or
+                -not $designer.input.verified -or $designer.input.enabled.Count -ne 66 -or
                 $designer.property_commands.Count -ne 16 -or -not $designer.boundary.takeover_preserved -or
                 $designer.boundary.property_disabled -ne 0 -or $designer.boundary.reentry_blocked -ne 3 -or
                 ($designer.boundary.property_sequence -join ',') -ne '3,2,1,0,1,2,3' -or
@@ -83,6 +84,9 @@ try {
                     RefreshControls = $plugin.refreshes.enabled.Count
                     UndoReentriesChecked = $plugin.reversals.enabled.Count
                     DesignerMoves = $designer.trials.Count
+                    DesignerGestures = $designer.input.enabled.Count
+                    DesignerPublished = @($designer.input.enabled | Where-Object marked).Count
+                    DesignerInterventions = @($designer.input.enabled | Where-Object intervened).Count
                     DesignerMacroControlEmpty = $designer.boundary.empty_macro
                     DesignerCommands = $designer.property_commands.Count
                     HandleMoves = $moves

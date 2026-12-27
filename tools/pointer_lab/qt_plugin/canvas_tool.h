@@ -302,7 +302,7 @@ public:
 
     bool detached() const override { return !origin || !port; }
 
-    bool sample(QAbstractScrollArea *view, QPoint p) override {
+    bool sample(QWidget *view, QPoint p) override {
         if (first < 0 || view != origin || !accessible()) return false;
         end = p;
         last = hit(p);

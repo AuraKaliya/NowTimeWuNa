@@ -17,6 +17,9 @@
 #include <QTextLayout>
 #include "fixture.h"
 #include "canvas_tool.h"
+#ifdef POINTER_LAB_DESIGNER
+#include "../designer/form_gesture.h"
+#endif
 
 static_assert(QT_VERSION == QT_VERSION_CHECK(5, 15, 2));
 
@@ -85,14 +88,17 @@ class SecondCursor final : public QObject {
     }
 
     // 本地持有采样中的对象，避免布局查询同步触发停止时销毁执行中的手势。
-    void advance(QAbstractScrollArea *view, QPoint position, bool release) {
+    void advance(QWidget *view, QPoint position, bool release) {
         if (!gesture || busy || waiting) return;
         QScopedValueRollback<bool> guard(busy, true);
         auto pending = std::move(gesture);
         const auto request = cancellation;
         if (!pending->sample(view, position) || cancellation != request) return;
         gesture = std::move(pending);
-        if (release) defer();
+        if (release) {
+            gesture->seal();
+            defer();
+        }
     }
 
     // 使用内置文本引擎校正用户选区的偏移。拒绝改写用户已选范围和已有重做分支。
@@ -150,7 +156,13 @@ class SecondCursor final : public QObject {
             auto *view = qobject_cast<QAbstractScrollArea *>(receiver->parent());
             auto *cells = qobject_cast<QAbstractItemView *>(view);
             auto *canvas = qobject_cast<QGraphicsView *>(view);
-            const bool registered = (cells || canvas) && view->viewport() == receiver && view->objectName() == "trial";
+            QWidget *surface = (cells || canvas) && view->viewport() == receiver && view->objectName() == "trial"
+                               ? view : nullptr;
+#ifdef POINTER_LAB_DESIGNER
+            // 表单的第二路输入送到独立的宿主根窗口，不向 Designer 子控件注入拖放。
+            if (secondary && !surface && FormGesture::accepts(receiver, mouse->pos())) surface = static_cast<QWidget *>(receiver);
+#endif
+            const bool registered = surface != nullptr;
             if (secondary && captured && (type == QEvent::MouseMove ||
                     (left && type == QEvent::MouseButtonRelease))) {
                 const bool abandoned = receiver != capturedPort || !registered;
@@ -175,7 +187,7 @@ class SecondCursor final : public QObject {
             if (type == QEvent::MouseMove) {
                 if (mouse->buttons() != Qt::LeftButton || mouse->modifiers() != Qt::NoModifier)
                     cancel();
-                else advance(view, mouse->pos(), false);
+                else advance(surface, mouse->pos(), false);
                 return true;
             }
             if (mouse->button() != Qt::LeftButton) return false;
@@ -195,9 +207,12 @@ class SecondCursor final : public QObject {
                 if (gesture && gesture->detached()) gesture.reset();
                 if (gesture) gesture.reset();
                 else if (cells) gesture = std::make_unique<CellGesture>(cells, mouse->pos(), cancellation);
-                else gesture = std::make_unique<CanvasGesture>(canvas, mouse->pos(), cancellation, documents);
+                else if (canvas) gesture = std::make_unique<CanvasGesture>(canvas, mouse->pos(), cancellation, documents);
+#ifdef POINTER_LAB_DESIGNER
+                else gesture = std::make_unique<FormGesture>(surface, mouse->pos(), cancellation);
+#endif
             } else {
-                advance(view, mouse->pos(), true);
+                advance(surface, mouse->pos(), true);
             }
             return true;
         }
