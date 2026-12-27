@@ -18,7 +18,7 @@ def _span(cursor):
     return cursor.selectionStart(), cursor.selectionEnd()
 
 
-class TextHost(QObject):
+class _TextTransactions(QObject):
     """持有宿主授予的第二光标。不改控件源码、焦点、可见用户光标或额外选区。"""
 
     def __init__(self, editor, linked=()):
@@ -34,6 +34,7 @@ class TextHost(QObject):
                 not isinstance(view, (QPlainTextEdit, QTextEdit)) or not isValid(view)
                 or view.thread() != self.thread() or view.textCursor().document() is not self.doc for view in self.views)):
             raise ValueError("需要显式绑定同一文档的原生视图")
+        self.registered = self.views
         self.pending = self.last = None
         self.busy = self.frozen = False
         self.revision = self.doc.revision()
@@ -55,8 +56,8 @@ class TextHost(QObject):
         """空闲时登记所有共享文档的控件。出现未绑定视图时不能推断其用户选择。"""
         return (all(isValid(view) and view.textCursor().document() is self.doc and not view.signalsBlocked()
                     and not view.textCursor().block().layout().preeditAreaText()
-                    for view in self.views) and not any(
-                        isinstance(view, (QPlainTextEdit, QTextEdit)) and isValid(view) and view not in self.views
+                    for view in self.registered) and not any(
+                        isinstance(view, (QPlainTextEdit, QTextEdit)) and isValid(view) and view not in self.registered
                         and view.textCursor().document() is self.doc for view in QApplication.allWidgets()))
 
     def _owners(self, hi=-1, delta=0):
@@ -109,6 +110,61 @@ class TextHost(QObject):
                 self.pending = token, cursor, _span(cursor), text
                 self._take()
 
+    def cancel(self, token):
+        """旧回调不能撤销另一代次的准备。"""
+        if isValid(self) and self.pending and self.pending[0] is token and QThread.currentThread() == self.thread():
+            self.pending = None
+            return True
+        return False
+
+    def replay(self, token, *, redo=False):
+        """只允许本次写入仍为可核实的栈顶。用户已改动时禁止跨越其历史。"""
+        if (not self._ready() or self.pending or not self.last or self.last[0] is not token
+                or self.last[1] != redo or self.doc.isRedoAvailable() != redo):
+            return "blocked"
+        _, _, span, old, new = self.last
+        if self._overlap(span) or not (redo or self.doc.isUndoAvailable()):
+            return "blocked"
+        operation = self.doc.redo if redo else self.doc.undo
+        return self._apply(token, span, old, new, operation, "redo" if redo else "undo")
+
+    def _notification(self, lo, hi, size):
+        """普通光标操作只应通知目标区间。"""
+        return lo, hi - lo, size
+
+    def _apply(self, token, span, old, new, operation, mode):
+        """独立复核整份文档、用户选区及命令边界。结果不明时停止，禁止盲目回滚。"""
+        lo, hi = span
+        raw = _raw(self.doc.toRawText())
+        if raw[2*lo:2*hi] != _raw(old):
+            return "blocked"
+        expected = raw[:2*lo] + _raw(new) + raw[2*hi:]
+        size = len(_raw(new)) // 2
+        owner = self._owners(hi, size - (hi - lo))
+        notice = self._notification(lo, hi, size)
+        previous = self.commands
+        self.last, self.changes, self.busy = None, [], True
+        try:
+            operation()
+            if (self.frozen or not isValid(self.doc) or not self._bound()
+                    or self.commands != previous + int(mode == "write")
+                    or self.changes != [notice] or _raw(self.doc.toRawText()) != expected
+                    or owner != self._owners()
+                    or self.doc.isRedoAvailable() != (mode == "undo")):
+                self.frozen = True
+                return "unknown"
+            self.last = token, mode == "undo", (lo, lo + size), new, old
+            return "verified"
+        except Exception:
+            self.frozen = True
+            raise
+        finally:
+            self.busy = False
+
+
+class TextHost(_TextTransactions):
+    """用已授权的独立文档光标提交，不接收鼠标或键盘事件。"""
+
     def prepare(self, cursor):
         """绑定当前文档中的普通文本范围。只操作可见的授权实例。"""
         if (not self._ready() or self.pending or self.doc.isRedoAvailable()
@@ -123,13 +179,6 @@ class TextHost(QObject):
         token = object()
         self.pending = token, QTextCursor(cursor), _span(cursor), cursor.selectedText()
         return token
-
-    def cancel(self, token):
-        """旧回调不能撤销另一代次的准备。"""
-        if isValid(self) and self.pending and self.pending[0] is token and QThread.currentThread() == self.thread():
-            self.pending = None
-            return True
-        return False
 
     def commit(self, token, fragments):
         """短同步块内插入已就绪的多个片段，不在等待输入时持有原生事务。"""
@@ -157,42 +206,3 @@ class TextHost(QObject):
                 cursor.insertText(part)
         finally:
             cursor.endEditBlock()
-
-    def replay(self, token, *, redo=False):
-        """只允许本次写入仍为可核实的栈顶。用户已改动时禁止跨越其历史。"""
-        if (not self._ready() or self.pending or not self.last or self.last[0] is not token
-                or self.last[1] != redo or self.doc.isRedoAvailable() != redo):
-            return "blocked"
-        _, _, span, old, new = self.last
-        if self._overlap(span) or not (redo or self.doc.isUndoAvailable()):
-            return "blocked"
-        operation = self.doc.redo if redo else self.doc.undo
-        return self._apply(token, span, old, new, operation, "redo" if redo else "undo")
-
-    def _apply(self, token, span, old, new, operation, mode):
-        """独立复核整份文档、用户选区及命令边界。结果不明时停止，禁止盲目回滚。"""
-        lo, hi = span
-        raw = _raw(self.doc.toRawText())
-        if raw[2*lo:2*hi] != _raw(old):
-            return "blocked"
-        expected = raw[:2*lo] + _raw(new) + raw[2*hi:]
-        size = len(_raw(new)) // 2
-        owner = self._owners(hi, size - (hi - lo))
-        previous = self.commands
-        self.last, self.changes, self.busy = None, [], True
-        try:
-            operation()
-            if (not isValid(self.doc) or not self._bound()
-                    or self.commands != previous + int(mode == "write")
-                    or self.changes != [(lo, hi-lo, size)] or _raw(self.doc.toRawText()) != expected
-                    or owner != self._owners()
-                    or self.doc.isRedoAvailable() != (mode == "undo")):
-                self.frozen = True
-                return "unknown"
-            self.last = token, mode == "undo", (lo, lo + size), new, old
-            return "verified"
-        except Exception:
-            self.frozen = True
-            raise
-        finally:
-            self.busy = False

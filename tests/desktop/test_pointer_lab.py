@@ -142,6 +142,35 @@ class PointerLab(TestCase):
             self.assertTrue(result["linked"] and result["preedit"])
             self.assertTrue(result["shared_history"] and result["nested_merged"])
 
+    def test_continuous_editors(self):
+        """真实原生工具分别处理拖选和键入，不以命令数代替回放与续写检查。"""
+        data = self.probe("editor_probe")
+        for kind in ("QTextEdit", "QPlainTextEdit"):
+            result = data[kind]
+            self.assertEqual(result["orders"], [125, 125])
+            self.assertEqual(result["shared"], [[2, 5], [24, 22]])
+            self.assertEqual(result["adjacent"], [2, 3])
+            self.assertEqual(result["alternating"], 48)
+            self.assertEqual(result["resume"], 4)
+            self.assertEqual(result["same_line"], ["B-!346142889-Y"] * 2 + ["B-85234!89-Y"] * 2)
+            self.assertEqual(result["endpoints"], [[17, 18], [17, 21]] + [[21, 18], [21, 21]] * 2)
+            self.assertEqual(set(result["ime"]), {"same", "other", "held"})
+            self.assertEqual(set(result["guards"]), {
+                "takeover", "past", "cancel", "wrap", "readonly", "resize", "same_block", "new_view",
+                "rebind", "history", "redo", "nested", "mutate", "outside", "missed_move", "reentrant", "reentered_back",
+            })
+            self.assertEqual(len(result["frames"]), 8)
+            for frames in result["frames"]:
+                self.assertEqual(len(frames), 13)
+                side = frames[7]["action"].split()[0]
+                other = "peer" if side == "user" else "user"
+                self.assertEqual([row["action"] for row in frames[7:]],
+                                 [f"{side} up", f"{side} type", f"{side} type", f"{other} move",
+                                  f"{other} up", f"{other} type"])
+                self.assertNotEqual(frames[9][other][1], frames[10][other][1])
+                self.assertNotEqual(frames[7]["text"], frames[8]["text"])
+                self.assertNotEqual(frames[8]["text"], frames[9]["text"])
+
     def test_unmodified_graphics_view(self):
         """用户在原场景多选拖动，第二路只在空白句柄中执行原生平移。"""
         data = self.probe("handle_probe")
