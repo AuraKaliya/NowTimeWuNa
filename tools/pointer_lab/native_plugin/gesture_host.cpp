@@ -82,6 +82,9 @@ struct Form {
     QPoint a, from, to;
     bool changed=false, takeoverScheduled=false, replaced=false;
     QJsonArray held;
+    QVector<QSlider *> otherControls;
+    QVector<QStandardItemModel *> otherTables;
+    QVector<QDataWidgetMapper *> otherMappers;
     std::unique_ptr<QSlider> hidden;
     QPointer<QSpinBox> editor;
     QStandardItemModel external{1,1};
@@ -108,6 +111,29 @@ struct Form {
         }
         external.setData(external.index(0,0),293);
         if (scene/100==18) source.setData(source.index(row,col),1000);
+        // 已有映射后再插行或列。内部持久索引会随结构移动，固定节号可能没变。
+        if (issue==35 || issue==36) {
+            hidden.reset(new QSlider(Qt::Horizontal,&root));
+            hidden->setRange(0,1000);
+            hidden->setGeometry(20,180,300,36);
+            extra.setModel(&source);
+            extra.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+            if (issue==35) {
+                source.removeColumn(0);
+                extra.addMapping(hidden.get(),col-1);
+                extra.setCurrentIndex(row);
+                source.insertColumn(0);
+                for (int r=0; r<4; ++r) source.setData(source.index(r,0),11+r*7);
+            } else {
+                source.removeRow(0);
+                extra.setOrientation(Qt::Vertical);
+                extra.addMapping(hidden.get(),row-1);
+                extra.setCurrentIndex(col);
+                source.insertRow(0);
+                for (int c=0; c<3; ++c) source.setData(source.index(0,c),c==0 ? 11 : 680);
+            }
+            hidden->setValue(909);
+        }
         // 只在宿主侧设置原生映射，测试过程中不向扩展传递任何对象。
         left.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
         left.setModel(&source);
@@ -128,6 +154,7 @@ struct Form {
         if (layout==2) right.setOrientation(Qt::Vertical);
         right.addMapping(secondary,layout == 2 ? dest.row() : dest.column());
         right.setCurrentIndex(layout == 2 ? dest.column() : dest.row());
+        if (issue>=30 && issue<=34) buildPeers();
         root.show();
         root.activateWindow();
         primary.setFocus();
@@ -136,6 +163,35 @@ struct Form {
         from = secondary->mapTo(&root,handle(*secondary));
         to = shape==1 ? secondary->mapTo(&root,QPoint(32,62))
                        : from + (shape==3 ? QPoint(0,92) : QPoint(shape==4 ? 78 : -84,0));
+    }
+
+    // 同一界面中大量现有控件，大部分处理另外的原件。所有测试数据都由宿主生成。
+    void buildPeers() {
+        const int count=issue==30 ? 60 : 128;
+        for (int i=0; i<620; ++i) {
+            auto *other=new QSlider(Qt::Horizontal,&root);
+            other->hide();
+            other->setRange(0,1000);
+            otherControls.append(other);
+            if (i>=count) continue;
+            auto *data=new QStandardItemModel(1,1,&root);
+            data->setData(data->index(0,0),680);
+            auto *map=new QDataWidgetMapper(&root);
+            map->setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+            map->setModel(data);
+            map->addMapping(other,0);
+            map->setCurrentIndex(0);
+            other->setValue(850+i%100);
+            otherTables.append(data);
+            otherMappers.append(map);
+        }
+    }
+
+    QJsonArray peerState() const {
+        QJsonArray rows;
+        for (int i=0; i<otherTables.size(); ++i)
+            rows.append(QJsonArray{otherTables[i]->index(0,0).data().toInt(),otherControls[i]->value()});
+        return rows;
     }
 
     QJsonArray grid() const {
@@ -242,6 +298,18 @@ struct Form {
             v->edit(index);
             editor=qobject_cast<QSpinBox *>(v->indexWidget(index));
             if (editor) editor->setValue(851);
+        } else if (issue==32) {
+            auto *m=otherMappers.last();
+            m->setModel(&source);
+            m->addMapping(otherControls[0],col);
+            m->setCurrentIndex(row);
+            otherControls[0]->setValue(909);
+        } else if (issue==33) {
+            otherMappers.last()->addMapping(secondary,0);
+        } else if (issue==34) {
+            otherMappers.last()->setCurrentIndex(-1);
+            otherMappers.last()->setSubmitPolicy(QDataWidgetMapper::AutoSubmit);
+            for (auto *m:otherMappers) m->setSubmitPolicy(QDataWidgetMapper::AutoSubmit);
         } else if (issue==25 || issue==26) {
             cover(issue==25 ? to : (from+to)/2);
         } else if (issue==28) {
@@ -373,13 +441,13 @@ struct Form {
         app.exec();
         app.removeEventFilter(&events);
         observe();
-        const auto *other = extra.mappedWidgetAt(col);
+        const auto *other = hidden ? static_cast<QWidget *>(hidden.get()) : extra.mappedWidgetAt(col);
         const QJsonObject result{{"kind","host"},{"tool",secondary->metaObject()->className()},
             {"source",QJsonArray{row,col}},{"scale",root.devicePixelRatioF()},{"initial",original},
             {"start",point(from)},{"end",point(to)},{"reference",reference},{"samples",samples},
             {"journal",journal},{"grid",grid()},{"target",state(*secondary)},{"focus",primary.hasFocus()},
             {"draft",other ? other->property("value").toInt() : -1},
-            {"appEvents",QJsonArray{events.physical,events.privateEvents}},
+            {"peers",peerState()},{"appEvents",QJsonArray{events.physical,events.privateEvents}},
             {"held",held},{"replaced",replaced},{"editor",editor ? editor->value() : -1},{"outside",external.index(0,0).data().toInt()},
             {"buttons",int(app.mouseButtons())},{"grab",QWidget::mouseGrabber()!=nullptr}};
         std::puts(QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
@@ -395,7 +463,7 @@ int main(int argc, char **argv) {
         || !qgetenv("QT_QPA_GENERIC_PLUGINS").isEmpty() || QByteArray(qVersion())!="5.15.2") return 2;
     bool ok=false;
     int scene=qgetenv("NOWTIME_LAB_SCENE").toInt(&ok);
-    if (!ok || scene<0 || scene%10>4 || (scene/10)%10>2 || scene>2924 || (scene/100==18 && scene%10!=2)) return 3;
+    if (!ok || scene<0 || scene%10>4 || (scene/10)%10>2 || scene>3624 || (scene/100==36 && (scene%10+(scene/10)%10)%3==0) || (scene/100==18 && scene%10!=2)) return 3;
     QCoreApplication::setAttribute(Qt::AA_UseSoftwareOpenGL);
     QApplication app(argc,argv);
     if (app.platformName()!="offscreen") return 4;

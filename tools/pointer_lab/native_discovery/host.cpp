@@ -11,6 +11,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibrary>
+#include <QLineEdit>
+#include <QStringListModel>
 #include <QTreeView>
 #include <QWindow>
 #include <algorithm>
@@ -77,6 +79,8 @@ QJsonObject summary(const Snapshot &s) {
             {"skippedObjects",s.skippedObjects},{"checkedCells",s.checkedCells},{"omittedCells",s.omittedCells},
             {"omittedBranches",s.omittedBranches},{"restrictedRoots",s.restrictedRoots},
             {"excludedViews",s.excludedViews},{"popupLists",s.popupLists},
+            {"sourceScoped",s.sourceScoped},{"independentMappers",s.independentMappers},
+            {"omittedMapperPairs",s.omittedMapperPairs},
             {"selectionPartial",s.omittedSelections>0},{"bounded",s.sawLimit},
             {"allBindingsKnown",s.allBindingsKnown},{"links",links}};
 }
@@ -419,6 +423,227 @@ class Experiment {
             {"restrictedRoots",local.restrictedRoots},{"sparsePreserved",!model.item(1,0)}};
     }
 
+    void sourceScope() {
+        // 目标与额外表单使用相同数值和字段位置，任何筛除都必须依据真实模型身份。
+        QStandardItemModel source(2,1), other(2,1);
+        for (auto *model : {&source,&other})
+            for (int i=0; i<2; ++i) model->setData(model->index(i,0),700);
+        QSlider target(Qt::Horizontal,&f.root);
+        target.setGeometry(380,52,238,42);
+        target.show();
+        auto bind = [](QDataWidgetMapper &m, QAbstractItemModel &model, QSlider &w, int column=0) {
+            w.setRange(0,1000);
+            m.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+            m.setModel(&model);
+            m.addMapping(&w,column);
+        };
+        QDataWidgetMapper main;
+        bind(main,source,target);
+        main.setCurrentIndex(1);
+        const auto cell=source.index(1,0);
+        const auto point=center(target);
+        auto scoped = [&]() -> const Snapshot & { return query(SourceScope,point); };
+        auto clear = [&](const Snapshot &s) {
+            require(s.sourceScoped && s.rebuilt && !s.sawLimit && !s.skippedObjects && !s.unresolved
+                    && has(s,Mapped,&target,&main,cell,1), "missing unique source");
+        };
+        clear(scoped());
+        QJsonObject guards;
+        {
+            // 同一个映射器和单源代理原地换源。另一路转置映射始终追到真正的源格。
+            QIdentityProxyModel identity;
+            identity.setSourceModel(&other);
+            QTransposeProxyModel transposed;
+            transposed.setSourceModel(&identity);
+            QSlider peer(&f.root);
+            QDataWidgetMapper second;
+            bind(second,transposed,peer,1);
+            second.setCurrentIndex(0);
+            const auto &apart=scoped();
+            clear(apart);
+            const int before=apart.independentMappers;
+            require(!has(apart,Mapped,&peer,&second,other.index(1,0),3),"independent source not filtered");
+            identity.setSourceModel(&source);
+            second.setCurrentIndex(0);
+            QApplication::processEvents();
+            const auto &same=scoped();
+            clear(same);
+            require(same.independentMappers==before-1 && has(same,Mapped,&peer,&second,cell,3),
+                    "same-source alias missed after rebind");
+            QDataWidgetMapper extra;
+            bind(extra,other,peer);
+            extra.setCurrentIndex(1);
+            const auto &cross=scoped();
+            require(has(cross,Mapped,&peer,&second,cell,3)
+                    && has(cross,Mapped,&peer,&extra,other.index(1,0),1),"cross-source editor missed");
+            guards["sameSourceViaTranspose"]=true;
+            guards["peerWithTwoSources"]=true;
+            extra.clearMapping();
+            extra.addMapping(&target,0);
+            const auto &ambiguous=scoped();
+            require(!ambiguous.sourceScoped && ambiguous.unresolved && ambiguous.links.size()==2
+                    && has(ambiguous,Mapped,&target,&extra,other.index(1,0),1),"second target source missed");
+            guards["targetWithTwoSources"]=true;
+        }
+        {
+            QSlider idle(&f.root), detached;
+            QDataWidgetMapper m;
+            bind(m,other,idle);
+            require(m.currentIndex()<0 && scoped().unresolved,"unselected relation was dropped");
+            m.setCurrentIndex(1);
+            clear(scoped());
+            other.blockSignals(true);
+            const int blocked=scoped().unresolved;
+            other.blockSignals(false);
+            require(blocked>0,"muted relation was dropped");
+            m.clearMapping();
+            m.addMapping(&detached,0);
+            require(scoped().unresolved>0,"outside mapping was dropped");
+            guards["unselected"]=true;
+            guards["blocked"]=true;
+            guards["outside"]=true;
+        }
+        {
+            CustomModel unknown;
+            QIdentityProxyModel proxy;
+            proxy.setSourceModel(&unknown);
+            QSlider w(&f.root);
+            QDataWidgetMapper m;
+            bind(m,proxy,w);
+            m.toFirst();
+            unknown.calls=0;
+            require(scoped().unresolved && !unknown.calls,"unknown virtual called or hidden");
+            guards["unknown"]=true;
+        }
+        {
+            QTableView external;
+            external.setModel(&other);
+            const auto &s=scoped();
+            require(s.sawLimit && s.excludedViews,"unseen view accepted by source scope");
+            guards["outsideView"]=true;
+        }
+        {
+            QSlider automatic(&f.root), hidden;
+            QDataWidgetMapper m;
+            m.setModel(&other);
+            m.addMapping(&automatic,0);
+            m.toFirst();
+            require(has(scoped(),Mapped,&automatic,&m,other.index(0,0),1),"automatic submission skipped");
+            m.clearMapping();
+            m.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+            QWidget ordinary(&f.root);
+            m.addMapping(&ordinary,0,"enabled");
+            require(scoped().unresolved>0,"unverified widget property skipped");
+            m.clearMapping();
+            bind(m,source,hidden);
+            m.setCurrentIndex(1);
+            require(scoped().unresolved>0,"hidden same-source editor skipped");
+            guards["autoSubmit"]=true;
+            guards["unsupportedWidget"]=true;
+            guards["hiddenAlias"]=true;
+        }
+        {
+            // 委托的类型完全相同。仅更换所有者就应保留逐部件核验，不需要制造悬空指针。
+            QSlider editor(&f.root);
+            QStyledItemDelegate external(&f.root);
+            QDataWidgetMapper m;
+            bind(m,other,editor);
+            m.toFirst();
+            auto *owned=new QStyledItemDelegate(&m);
+            m.setItemDelegate(owned);
+            const auto &direct=scoped();
+            clear(direct);
+            const int original=direct.independentMappers;
+            require(original>0 && !has(direct,Mapped,&editor,&m,other.index(0,0),1),
+                    "owned standard delegate not classified");
+            m.setItemDelegate(&external);
+            const auto &borrowed=scoped();
+            clear(borrowed);
+            require(borrowed.independentMappers==original-1
+                    && has(borrowed,Mapped,&editor,&m,other.index(0,0),1),
+                    "externally owned delegate classified as independent");
+            m.setItemDelegate(owned);
+            require(scoped().independentMappers==original,"delegate ownership was cached");
+            guards["externalDelegate"]=true;
+        }
+        {
+            QStringListModel strings(QStringList{"700"});
+            QLineEdit editor(&f.root);
+            QDataWidgetMapper m;
+            m.setModel(&strings);
+            m.setSubmitPolicy(QDataWidgetMapper::ManualSubmit);
+            m.addMapping(&editor,0);
+            m.toFirst();
+            const auto &s=scoped();
+            clear(s);
+            require(!has(s,Mapped,&editor,&m,strings.index(0,0),1),"independent list retained");
+            guards["stringList"]=true;
+        }
+
+        QWidget panels(&f.root);
+        QList<QSlider *> tools;
+        QList<QDataWidgetMapper *> forms;
+        auto measure = [&](int size) {
+            while (forms.size()<size) {
+                auto *model=new QStandardItemModel(1,1,&panels);
+                model->setData(model->index(0,0),700);
+                auto *proxy=new QIdentityProxyModel(&panels);
+                proxy->setSourceModel(model);
+                auto *m=new QDataWidgetMapper(&panels);
+                auto *w=new QSlider(&panels);
+                bind(*m,*proxy,*w);
+                m->toFirst();
+                forms.append(m);
+                tools.append(w);
+                for (int j=0; j<4; ++j) new QLabel(&panels);
+            }
+            const int widgets=int(QApplication::allWidgets().size());
+            QList<double> fullTimes, scopeTimes;
+            int fullChecks=0, scopedChecks=0, separate=0;
+            qint64 omitted=0;
+            bool clipped=false;
+            for (int turn=0; turn<48; ++turn) {
+                const bool limit=turn%4==1 || turn%4==2;
+                QElapsedTimer timer;
+                timer.start();
+                const auto &s=query(limit ? SourceScope : All,point);
+                (limit ? scopeTimes : fullTimes).append(timer.nsecsElapsed()/1000.0);
+                if (limit) {
+                    clear(s);
+                    separate=s.independentMappers;
+                    scopedChecks=s.mapperChecks;
+                    omitted=s.omittedMapperPairs;
+                    require(separate>=size && qint64(scopedChecks)+omitted==qint64(widgets)*s.knownMappers,
+                            "scope budget accounting mismatch");
+                } else {
+                    fullChecks=s.mapperChecks;
+                    clipped=s.sawLimit;
+                    require(!s.sourceScoped && !s.independentMappers && !s.omittedMapperPairs
+                            && (clipped || has(s,Mapped,&target,&main,cell,1)),"All no longer independent");
+                }
+            }
+            std::sort(fullTimes.begin(),fullTimes.end());
+            std::sort(scopeTimes.begin(),scopeTimes.end());
+            require(scopedChecks<fullChecks,"no reduction in mapping checks");
+            return QJsonObject{{"forms",size},{"widgets",widgets},{"allChecks",fullChecks},
+                {"allLimited",clipped},{"scopeChecks",scopedChecks},{"independentMappers",separate},
+                {"omittedPairs",omitted},{"samples",int(scopeTimes.size())},
+                {"allMedianUs",fullTimes[11]},{"scopeMedianUs",scopeTimes[11]}};
+        };
+        const auto compact=measure(20);
+        const auto crowded=measure(128);
+        require(!compact["allLimited"].toBool() && crowded["allLimited"].toBool(),"cross product not exercised");
+        for (int i=0; i<forms.size(); ++i) {
+            bind(*forms[i],source,*tools[i]);
+            forms[i]->toFirst();
+        }
+        const auto &dense=scoped();
+        require(dense.sourceScoped && dense.sawLimit && dense.mapperChecks==65536,
+                "same-source limits relaxed");
+        guards["sameSourceLimit"]=dense.mapperChecks;
+        report["sourceScope"]=QJsonObject{{"guards",guards},{"small",compact},{"large",crowded}};
+    }
+
     void boundaries() {
         // 有持久索引控件不等于正处在可编辑事务中。不要把 Qt 的 open 标志当成写许可。
         auto decoration = f.projected(3,0);
@@ -522,6 +747,7 @@ public:
             unknownVirtuals();
             nestedView();
             hiddenUsers();
+            sourceScope();
         }
         require(!changes,"source edited");
         report["sourceSignals"] = changes;

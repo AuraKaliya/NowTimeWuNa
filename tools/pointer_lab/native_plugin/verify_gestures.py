@@ -24,7 +24,7 @@ def confirm(row, plain, scale, policy):
     require(host["scale"] == plain["scale"] == scale, "scale")
     require(peer["index"] == 0, "segment")
     for key in ("kind", "initial", "reference", "start", "end", "tool", "source",
-                "buttons", "grab", "focus", "held", "replaced", "editor"):
+                "buttons", "grab", "focus", "held", "replaced", "editor", "peers"):
         require(host[key] == plain[key], key)
     require(not host["grab"] and not host["buttons"], "stuck")
     require(host["appEvents"][0] >= 2 and host["appEvents"][1] == 0, "private mouse leaked")
@@ -63,11 +63,29 @@ def confirm(row, plain, scale, policy):
         require(status == "uncertain" and attempts == 1 and peer["observedAfterCall"]
                 and host["grid"] == expected and host["draft"] == 887, "post write")
         return "uncertain_after_write"
-    if issue >= 21:
+    if issue in (35, 36):
+        require(host["draft"] == 909 and status == "structure" and not attempts, "stale mapping")
+    if 30 <= issue <= 34:
+        scans = peer["coverage"]
+        require(scans and all(s["scoped"] for s in scans), "scope")
+        require(len(host["peers"]) == (60 if issue == 30 else 128), "sources")
+        if issue == 34:
+            require(scans[-1]["limited"] and status == "coverage" and not scans[-1]["omittedPairs"], "limit")
+        else:
+            require(all(not s["limited"] and s["omittedPairs"] > s["checks"] for s in scans), "work")
+        if issue == 32:
+            require(status == "shared" and scans[0]["otherSources"] == scans[-1]["otherSources"]+1
+                    and host["peers"][0][1] == 909, "new shared draft")
+        if issue == 33:
+            require(status in ("ambiguous", "coverage"), "extra mapping")
+        if issue in (30, 31):
+            require(all(m[0] == 680 and m[1] == 850+i%100 for i, m in enumerate(host["peers"])), "peers")
+            require(all(s["otherSources"] == len(host["peers"]) for s in scans), "classification")
+    if 21 <= issue <= 29:
         reason = {21: "dynamic", 22: "dynamic", 23: "item_changed", 24: "item_changed", 25: "occluded",
                   26: "occluded", 27: "occluded", 28: "nested", 29: "exiting"}
         require(status == reason[issue], "reason")
-    if policy == "reject" or issue not in (0, 5, 9, 15, 22, 24, 27, 29):
+    if policy == "reject" or issue not in (0, 5, 9, 15, 22, 24, 27, 29, 30, 31):
         require(not attempts and not peer["published"] and not peer["writes"], "unexpected write")
         require(host["grid"] == expected and host["journal"] == plain["journal"], "unplanned change")
         require(status not in ("uncertain", "observed", "reversed", "cancelled"), "unearned")
@@ -124,7 +142,7 @@ def validate(data):
     check(data["platform"] == "offscreen", "platform")
     plain = dict(zip(data["scenes"], data["baselines"], strict=True))
     rows = data["reports"]
-    check(len(rows) == 84 and len(plain) == 50, "coverage")
+    check(len(rows) == 95 and len(plain) == 61, "coverage")
     for i, report in enumerate(rows):
         policy = "reject" if i >= len(rows)-4 else int(report["grant"].split("-")[-1])
         report["outcome"] = confirm(report, plain[report["scene"]], float(data["scale"]), policy)

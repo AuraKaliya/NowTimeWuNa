@@ -8,7 +8,7 @@
 namespace discovery {
 
 // 保留既有枚举编号。索引控件按 Qt 持久标志分开，任一类都可能持有未提交的草稿。
-enum Query { All = 1, PointFresh, PointReuse };
+enum Query { All = 1, PointFresh, PointReuse, SourceScope };
 enum Route { Mapped = 1, Current, Selected, Persistent, Combo, UnderPointer, IndexWidget };
 
 struct Link {
@@ -44,6 +44,10 @@ struct Snapshot {
     int restrictedRoots = 0;
     int excludedViews = 0;
     int popupLists = 0;
+    // 仅说明本次选中了唯一观察源。其它覆盖、冲突与权限条件仍须独立核验。
+    bool sourceScoped = false;
+    int independentMappers = 0;
+    qint64 omittedMapperPairs = 0;
 };
 
 // 两个组件同一 Qt 和 MSVC 配置。只传标量查询请求，结果归观察模块，下一次查询前有效。

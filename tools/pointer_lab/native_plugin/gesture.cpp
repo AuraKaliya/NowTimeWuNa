@@ -6,6 +6,9 @@
 #include <QDial>
 #include <QElapsedTimer>
 #include <QItemDelegate>
+#include <QIdentityProxyModel>
+#include <QTransposeProxyModel>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -25,6 +28,77 @@
 
 namespace discovery {
 namespace {
+// 映射器的固定节号与其内部持久索引可能因插行、插列而分离。原生完成定位后
+// 立即监视该投影的结构。没有这段历史时，不能仅按当前节号推断哪些编辑器将被刷新。
+class StructureHistory final : public QObject {
+    struct Epoch final : QObject {
+        QPointer<QAbstractItemModel> model;
+        QVector<QMetaObject::Connection> guards;
+        bool moved=false;
+        Epoch(QObject *owner,QAbstractItemModel *m) : QObject(owner),model(m) {
+            const auto invalidate=[this] { moved=true; };
+            guards << connect(m,&QAbstractItemModel::modelAboutToBeReset,this,invalidate)
+                   << connect(m,&QAbstractItemModel::layoutAboutToBeChanged,this,invalidate)
+                   << connect(m,&QAbstractItemModel::rowsAboutToBeInserted,this,invalidate)
+                   << connect(m,&QAbstractItemModel::rowsAboutToBeRemoved,this,invalidate)
+                   << connect(m,&QAbstractItemModel::rowsAboutToBeMoved,this,invalidate)
+                   << connect(m,&QAbstractItemModel::columnsAboutToBeInserted,this,invalidate)
+                   << connect(m,&QAbstractItemModel::columnsAboutToBeRemoved,this,invalidate)
+                   << connect(m,&QAbstractItemModel::columnsAboutToBeMoved,this,invalidate);
+        }
+    };
+    QHash<const QDataWidgetMapper *,Epoch *> entries;
+
+    void mark(QDataWidgetMapper *m) {
+        if (typeid(*m)!=typeid(QDataWidgetMapper) || m->thread()!=thread()) return;
+        auto *model=m->model();
+        if (!model || model->thread()!=thread()) return;
+        const auto &kind=typeid(*model);
+        if (kind!=typeid(QStandardItemModel) && kind!=typeid(QIdentityProxyModel)
+            && kind!=typeid(QSortFilterProxyModel) && kind!=typeid(QTransposeProxyModel)) return;
+        auto *&epoch=entries[m];
+        if (epoch && epoch->model==model) {
+            epoch->moved=false;
+            return;
+        }
+        delete epoch;
+        epoch=new Epoch(this,model);
+    }
+
+    bool eventFilter(QObject *object,QEvent *event) override {
+        if (event->type()!=QEvent::ChildAdded) return false;
+        auto *m=dynamic_cast<QDataWidgetMapper *>(object);
+        if (!m || entries.contains(m) || entries.size()>=16384 || m->thread()!=thread()) return false;
+        // 此处可能仍在构造，只挂接公开通知，不调用模型或部件访问器。
+        entries.insert(m,nullptr);
+        connect(m,&QDataWidgetMapper::currentIndexChanged,this,[this,m] { mark(m); });
+        connect(m,&QObject::destroyed,this,[this,m] { delete entries.take(m); });
+        return false;
+    }
+
+public:
+    explicit StructureHistory(QObject *parent): QObject(parent) { qApp->installEventFilter(this); }
+    bool stable(const QDataWidgetMapper *m) const {
+        const auto *e=entries.value(m);
+        if (!e || e->moved || !e->model || e->model!=m->model()) return false;
+        for (const auto &c:e->guards)
+            if (!c) return false;
+        return true;
+    }
+};
+
+QPointer<StructureHistory> history;
+
+// Qt 5 的委托引用可能来自外部。只在当前仍存活的子对象中匹配，不解引用借入的地址。
+bool ownedDelegate(const QDataWidgetMapper *m) {
+    if (!m) return false;
+    const QObject *address=m->itemDelegate();
+    for (QObject *child:m->children())
+        if (child==address) return child->thread()==m->thread()
+            && (typeid(*child)==typeid(QItemDelegate) || typeid(*child)==typeid(QStyledItemDelegate));
+    return false;
+}
+
 enum Outcome { Commit, Reverse, Cancel };
 
 struct Permit {
@@ -232,7 +306,7 @@ class Gesture final : public QObject {
     QTimer timer;
     QJsonArray frames;
     QJsonArray observations;
-    QJsonArray activity, counts;
+    QJsonArray activity, counts, coverage;
     QMetaObject::Connection shown, notified;
     bool validatingWrite=false, observedAfterCall=false;
     int attempts=0;
@@ -273,7 +347,7 @@ class Gesture final : public QObject {
         if (target) target->removeEventFilter(this);
         QJsonObject result{{"kind","gesture"},{"status",validatingWrite ? "uncertain" : status},
                            {"phase",phase},{"frames",frames},{"writes",observations},{"counts",counts},{"attempts",attempts},
-                           {"observedAfterCall",observedAfterCall},
+                           {"observedAfterCall",observedAfterCall},{"coverage",coverage},
                            {"overlap",overlap},{"published",published},{"primary",activity},
                            {"setupUs",double(setupUs)},{"movePeakUs",double(movePeakUs)},
                            {"writePeakUs",double(writePeakUs)}};
@@ -305,8 +379,13 @@ class Gesture final : public QObject {
             || QWidget::mouseGrabber()==target) return finish("state");
         for (int i=1; i<=12; ++i)
             if (root->childAt(sample(i))!=target) return finish("occluded");
-        const auto *s=read(full ? All : PointReuse,permit.from.x(),permit.from.y());
-        if (!s || !s->startup || s->sawLimit || s->unresolved || s->skippedObjects
+        const auto *s=read(full ? SourceScope : PointReuse,permit.from.x(),permit.from.y());
+        if (full && s) {
+            coverage.append(QJsonObject{{"phase",phase},{"checks",s->mapperChecks},
+                {"otherSources",s->independentMappers},{"omittedPairs",double(s->omittedMapperPairs)},
+                {"scoped",s->sourceScoped},{"limited",s->sawLimit}});
+        }
+        if (!s || (full && !s->sourceScoped) || !s->startup || s->sawLimit || s->unresolved || s->skippedObjects
             || s->popupLists || s->restrictedRoots || s->liveWitnesses!=s->knownMappers) return finish("coverage");
         const Link *link=nullptr;
         for (const auto &x:s->links) {
@@ -319,9 +398,7 @@ class Gesture final : public QObject {
             return finish("scope");
         auto *mapper=dynamic_cast<const QDataWidgetMapper *>(link->owner.data());
         // Qt 5 默认使用 QItemDelegate，Qt 6 常见 QStyledItemDelegate，只接受标准委托。
-        if (!mapper || mapper->submitPolicy()!=QDataWidgetMapper::ManualSubmit || !mapper->itemDelegate()
-            || (typeid(*mapper->itemDelegate())!=typeid(QStyledItemDelegate)
-                && typeid(*mapper->itemDelegate())!=typeid(QItemDelegate))
+        if (!ownedDelegate(mapper) || mapper->submitPolicy()!=QDataWidgetMapper::ManualSubmit
             || mapper->mappedWidgetAt(mapper->mappedSection(target))!=target)
             return finish("mapping");
         if (first) {
@@ -356,6 +433,10 @@ class Gesture final : public QObject {
         if (full) {
             for (const auto &other:s->links) {
                 if (&other!=link && other.source==approved) return finish("shared");
+                if (other.path==Mapped && other.source.model()==model) {
+                    auto *peer=dynamic_cast<const QDataWidgetMapper *>(other.owner.data());
+                    if (!ownedDelegate(peer) || !history || !history->stable(peer)) return finish("structure");
+                }
                 if (!stablePath(other,approved)) return finish("dynamic");
             }
             if ((!first && (!shown || !notified)) || !scoped(*s,*link,target,!first,counts,ours))
@@ -587,6 +668,11 @@ public:
     }
 };
 } // namespace
+
+// 先于业务表单开始观察。仅监听构造及已确认的标准投影，不修改用户的映射。
+void observeStructure(QObject *lifetime) {
+    if (!history) history=new StructureHistory(lifetime);
+}
 
 // 通用插件提供的惟一回调。无宿主数据导出，不按测试名或最终数值选择执行分支。
 void onReady(QObject *lifetime, Read read, const QString &spec) {

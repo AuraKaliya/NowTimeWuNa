@@ -12,6 +12,7 @@ extern "C" bool attachDiscovery();
 extern "C" const discovery::Snapshot *readDiscovery(int, int, int);
 
 namespace discovery {
+void observeStructure(QObject *);
 void onReady(QObject *lifetime, Read read, const QString &spec);
 }
 
@@ -47,13 +48,24 @@ public:
             delete timer;
             return nullptr;
         }
+#ifdef NOWTIME_GESTURE
+        discovery::observeStructure(timer);
+#endif
         QObject::connect(timer, &QTimer::timeout, timer, [timer, spec, left = 150]() mutable {
             if (!--left) {
                 timer->stop();
                 return;
             }
             // 排除构造和同步 processEvents 阶段，避免在宿主尚未构建完表单时进入业务操作。
-            if (QThread::currentThread()->loopLevel() != 1 || !readDiscovery(discovery::All, 0, 0)) return;
+            if (QThread::currentThread()->loopLevel() != 1) return;
+#ifdef NOWTIME_GESTURE
+            // 手势由处理器在同一轮按授权点定位，等待窗口时不重复枚举全应用。
+            auto *root=QApplication::activeWindow();
+            if (!root || !root->isVisible() || QGuiApplication::allWindows().size()!=1
+                || root->windowHandle()!=QApplication::focusWindow()) return;
+#else
+            if (!readDiscovery(discovery::All, 0, 0)) return;
+#endif
             timer->stop();
             // 同一轮事件内重新核实并绑定对象，不保留跨事件循环的裸定位结果。
             discovery::onReady(timer, &readDiscovery, spec);
