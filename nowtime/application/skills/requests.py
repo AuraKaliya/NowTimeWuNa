@@ -3,14 +3,14 @@
 import re
 
 from nowtime.application.actions.evidence import advice_only
-from nowtime.application.skills import discovery, library, run
+from nowtime.application.skills import library, run
 from nowtime.core.observation import DesktopError
 
 
 def suggest(owner, text, snap):
     """查找名称、说明、软件对象和最近的同类操作，重名、多个可变步骤时交用户选择。"""
     try:
-        cap = discovery.subject(snap)
+        cap = library.subject(snap)
     except DesktopError:
         return ()
     cfg, s = owner.cfg, owner.session

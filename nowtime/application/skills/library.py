@@ -6,7 +6,7 @@ import re
 import unicodedata
 
 from nowtime.application import routines
-from nowtime.application.skills import controls
+from nowtime.application.skills import controls, review
 from nowtime.application.skills.options import Display, restore as restore_display
 from nowtime.application.ports import settings
 from nowtime.core.observation import DesktopError
@@ -14,6 +14,20 @@ from nowtime.core.observation import DesktopError
 ORIGINS = ("操作", "示范", "编辑", "组合")
 LIMIT = 32
 STEPS = 8
+
+
+def subject(snap):
+    """插件决定业务语义。未连接插件时只能使用本机软件身份。"""
+    if len(snap.capabilities) == 1:
+        return snap.capabilities[0]
+    if not snap.capabilities and snap.software:
+        return snap.software
+    raise DesktopError("请先单独共享可核实来源的软件，或用“查资料”搜索全部软件。")
+
+
+def version(info):
+    """没有版本资源时仍按本机程序修订隔离，不能将未知当作零版本。"""
+    return ".".join(map(str, info.version)) or "版本未知"
 
 
 def normalize(text):
@@ -205,6 +219,26 @@ def search(cfg, text="", provider=None):
     return tuple(item for _, item in ranked)
 
 
+def versions(cfg, skill):
+    """旧版每次取出重新校验，失效插件不能通过回退复活。"""
+    seen = set()
+    for data in review.prior(cfg, skill):
+        try:
+            item = decode(data)
+        except (DesktopError, ValueError, OverflowError, KeyError, TypeError):
+            continue
+        if item.revision < skill.revision and item.revision not in seen and item.provider == skill.provider:
+            seen.add(item.revision)
+            yield item
+
+
+def rollback(cfg, skill, earlier):
+    """回退先形成草案，需用户比较后再更新为递增的新版本。"""
+    if earlier not in versions(cfg, skill) or cfg.skills.count(skill.export()) != 1:
+        raise DesktopError("请选择同一技能的有效历史版本。")
+    return replace(earlier, name=skill.name, origin="编辑", revision=skill.revision)
+
+
 def change(owner, before, after):
     """检查旧版本和名称冲突，写盘成功后才切换当前状态。"""
     cfg = owner.cfg
@@ -215,17 +249,20 @@ def change(owner, before, after):
         items.remove(before.export())
     if after is not None:
         after = decode(replace(after, revision=before.revision + 1 if before else 1).export())
+        if before and before.provider != after.provider:
+            raise DesktopError("请为不同软件的技能另取名称。")
         if len(items) >= LIMIT:
             raise DesktopError("技能库已满，请先删除不用的方案。")
         if any(isinstance(k, dict) and isinstance(k.get("name"), str)
                and normalize(k["name"]) == normalize(after.name) for k in items):
             raise DesktopError("名称已存在。请另取名称或选择原技能后明确更新。")
         items.insert(0, after.export())
+    versions_, results = review.revise(cfg, before, after)
     try:
-        settings.save(replace(cfg, skills=items), owner.prefs_path)
+        settings.save(replace(cfg, skills=items, skill_versions=versions_, skill_results=results), owner.prefs_path)
     except OSError as exc:
         raise DesktopError("无法保存技能，仍使用原设置。") from exc
-    cfg.skills = items
+    cfg.skills, cfg.skill_versions, cfg.skill_results = items, versions_, results
     return after
 
 

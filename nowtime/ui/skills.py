@@ -5,7 +5,7 @@ from dataclasses import replace
 from PySide6.QtWidgets import QLineEdit, QMessageBox
 from PySide6.QtCore import QSignalBlocker
 
-from nowtime.application.skills import controls, library, references, run
+from nowtime.application.skills import controls, library, references, review, run
 from nowtime.core.observation import DesktopError
 from nowtime.ui.choices import Choice
 from nowtime.ui.dialogs import Dialog, Disclosure
@@ -43,6 +43,20 @@ class SkillDialog(Dialog):
         self.main.addLayout(row)
         self.more = Disclosure(self, "更换目标、组合步骤与查阅资料")
         self.main.addWidget(self.more)
+        self.record = Disclosure(self, "运行复盘与版本回退")
+        self.main.addWidget(self.record)
+        self.summary = label("", "hint", True)
+        self.record.items.addWidget(self.summary)
+        history = box()
+        self.old = Choice()
+        self.reopen = btn("将选定的旧版载入草案，确认更新后才替换", text="载入旧版", kind="flat")
+        history.addWidget(self.old, 1)
+        history.addWidget(self.reopen)
+        self.record.items.addLayout(history)
+        self.past = label("", "hint", True)
+        self.record.items.addWidget(self.past)
+        self.old.currentIndexChanged.connect(self.preview_version)
+        self.reopen.clicked.connect(self.restore_version)
         self.target = QLineEdit()
         self.target.setPlaceholderText("当前窗口中同类控件的完整名称")
         self.target.setMaxLength(60)
@@ -70,7 +84,7 @@ class SkillDialog(Dialog):
         self.rehearse = btn("只核对当前条件，不执行", text="预演", kind="flat")
         for button in (self.create, self.update, self.forget, self.rehearse):
             tools.addWidget(button)
-        self.main.addWidget(label("只存名称、来源、版本及受支持的步骤和参数。新增物体会在当前 3D 游标处另建一个。", "hint", True))
+        self.main.addWidget(label("本机保留最近五个旧版和有限运行统计。新增物体位于当前 3D 游标处，可能重叠。", "hint", True))
         self.footer("运行本次")
         self.query.textChanged.connect(self.populate)
         self.listing.currentIndexChanged.connect(self.select)
@@ -120,6 +134,17 @@ class SkillDialog(Dialog):
         self.shelf.clear()
         self.material.clear()
         self.more.setVisible(bool(self.draft))
+        self.record.setVisible(bool(self.selected))
+        self.old.clear()
+        self.past.clear()
+        if self.selected:
+            self.summary.setText(review.summary(self.owner.cfg, self.selected))
+            self.old.addItem("选择需要比较的旧版本")
+            for item in library.versions(self.owner.cfg, self.selected):
+                self.old.addItem(f"第 {item.revision} 版 · {item.name}", item)
+            self.old.setVisible(self.old.count() > 1)
+            self.reopen.setVisible(self.old.count() > 1)
+            self.reopen.setEnabled(False)
         self.target.setVisible(bool(self.draft and self.draft.generic))
         self.rebind.setVisible(bool(self.draft and self.draft.generic))
         self.tail.addItem("选择要追加的已保存技能")
@@ -147,6 +172,24 @@ class SkillDialog(Dialog):
         self.create.setEnabled(bool(self.draft))
         self.rehearse.setEnabled(bool(self.draft))
         self.invalidate()
+
+    def preview_version(self):
+        """同一处比较旧版步骤和当时的实际运行结果。"""
+        item = self.old.currentData()
+        self.reopen.setEnabled(bool(item))
+        self.past.setText(review.summary(self.owner.cfg, item) + "\n" + item.description() if item else "")
+
+    def restore_version(self):
+        """用户仍能取消、另存或明确更新；旧授权不会恢复。"""
+        try:
+            self.ensure_applied()
+            earlier = self.old.currentData()
+            self.draft = library.rollback(self.owner.cfg, self.selected, earlier)
+            self.name.setText(self.selected.name)
+            self.present()
+            self.note(f"已载入第 {earlier.revision} 版。点「更新」确认后才保存为新版本。", False)
+        except DesktopError as exc:
+            self.note(str(exc))
 
     def _software(self):
         """资料按模板适用版本筛选，查阅本身无需额外授权。"""
@@ -253,7 +296,7 @@ class SkillDialog(Dialog):
     def remove(self):
         """删除一项，不改动已有常用流程和其它技能。"""
         item = self.selected
-        if not item or QMessageBox.question(self, "删除技能", f"从本机删除「{item.name}」？") != QMessageBox.Yes:
+        if not item or QMessageBox.question(self, "删除技能", f"从本机删除「{item.name}」及其所有旧版和复盘？") != QMessageBox.Yes:
             return
         try:
             self.active()

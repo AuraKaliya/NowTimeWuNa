@@ -5,21 +5,8 @@ import re
 from dataclasses import replace
 
 from nowtime.application.actions.targets import observed
+from nowtime.application.skills.library import subject, version
 from nowtime.core.observation import DesktopError, Software
-
-
-def subject(snap):
-    """插件决定业务语义。未连接插件时只能使用本机软件身份。"""
-    if len(snap.capabilities) == 1:
-        return snap.capabilities[0]
-    if not snap.capabilities and snap.software:
-        return snap.software
-    raise DesktopError("请先单独共享可核实来源的软件，或用“查资料”搜索全部软件。")
-
-
-def version(info):
-    """没有版本资源时仍按本机程序修订隔离，不能将未知当作零版本。"""
-    return ".".join(map(str, info.version)) or "版本未知"
 
 
 def notes(snap):

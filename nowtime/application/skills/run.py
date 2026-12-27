@@ -106,10 +106,13 @@ def start(owner, skill, original, question):
     owner.busy, owner.text = True, ""
     s.begin(question)
     owner.panel.add("本次执行 · " + (skill.name or "草案") + "\n" + skill.description(), "hint")
+    from nowtime.application.skills import review
     if checklist is not None:
+        review.begin(owner, skill, checklist)
         owner.on_message(owner.generation, "proposal", checklist)
     else:
         s.skill_run = Run(skill, cap, snap.created, monotonic() + 3.5)
+        review.begin(owner, skill, s.skill_run)
         advance(owner, monotonic())
 
 

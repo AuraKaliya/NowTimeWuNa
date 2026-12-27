@@ -13,7 +13,7 @@ from nowtime.application import coordination
 from nowtime.application.actions import dispatch
 from nowtime.application.ports.actions import ActionResult
 from nowtime.application.session import ActionFence, Options, Session
-from nowtime.application.skills import library, requests, run
+from nowtime.application.skills import library, requests, review, run
 from nowtime.core.observation import Activity, DesktopError
 from tests.apps.test_modeling import scene
 from tests.support.session_frames import SRC
@@ -210,6 +210,8 @@ class Workflows(TestCase):
         self.assertEqual(issued, [("涟漪强度", "set_range"), ("自动换行", "set_checked")])
         self.assertTrue(task.complete)
         self.assertIsNone(self.s.worklist)
+        rows = review.history(Settings.load(self.c.prefs_path), s)
+        self.assertEqual([(row["state"], row["done"]) for row in rows], [("已核实", 2)])
 
     def test_rank_units_opposites_and_ties_independent_of_library_order(self):
         low = self.remember("建圆柱体，半径1厘米，高2厘米")
@@ -244,3 +246,79 @@ class Workflows(TestCase):
                       library.Skill("过长", (self.read,)*8)):
             with self.assertRaises(DesktopError):
                 library.combine(steps, other)
+
+    def test_versions_rollback_rename_delete_and_atomic_failure(self):
+        first = library.change(self.c, None, self.skill)
+        other = library.change(self.c, None, replace(self.skill, name="无关技能"))
+        changed = replace(first.adjust(self.base.snapshot, "高12厘米"), name="新名字", origin="编辑")
+        second = library.change(self.c, first, changed)
+        self.assertEqual(list(library.versions(Settings.load(self.c.prefs_path), second)), [first])
+        with self.assertRaises(DesktopError):
+            library.rollback(self.c.cfg, second, other)
+        draft = library.rollback(self.c.cfg, second, first)
+        self.assertEqual(draft.name, second.name)
+        with patch.object(library.settings, "save", side_effect=OSError()), self.assertRaises(DesktopError):
+            library.change(self.c, second, draft)
+        self.assertEqual(list(library.versions(self.c.cfg, second)), [first])
+        restored = library.change(self.c, second, draft)
+        self.assertEqual((restored.revision, restored.steps), (3, first.steps))
+        for _ in range(6):
+            restored = library.change(self.c, restored, restored)
+        self.assertEqual([s.revision for s in library.versions(self.c.cfg, restored)], [8,7,6,5,4])
+        self.assertEqual(restored.origin, "编辑")
+        library.change(self.c, restored, None)
+        self.assertEqual(self.c.cfg.skill_versions, [])
+        self.assertEqual(library.search(self.c.cfg), (other,))
+
+    def test_exact_revision_and_late_cancel(self):
+        saved = library.change(self.c, None, self.skill)
+        run.start(self.c, saved, self.original, "私有原话")
+        token = self.c.generation
+        self.assertIsNotNone(self.s.skill_trial)
+        self.c.cancel()
+        self.c.on_message(token, "result", "迟到的成功消息")
+        self.c.cancel()
+        self.assertEqual([r["state"] for r in review.history(self.c.cfg, saved)], ["已中断"])
+        revised = saved.adjust(self.base.snapshot, "高度8厘米")
+        run.start(self.c, revised, self.original, "仅这一次")
+        self.assertIsNone(self.s.skill_trial)
+        self.c.cancel()
+        new = library.change(self.c, saved, revised)
+        self.assertFalse(review.history(self.c.cfg, new))
+        self.assertEqual(len(review.history(self.c.cfg, saved)), 1)
+        self.assertNotIn("私有原话", self.c.prefs_path.read_text("utf-8"))
+        library.change(self.c, new, None)
+        self.assertEqual(self.c.cfg.skill_results, [])
+
+    def test_verified_and_incomplete_trial_and_no_duplicates(self):
+        saved = library.change(self.c, None, library.Skill("查看模式", (self.read,)))
+        plugin = self.read.plugin()
+        with patch.object(plugin, "apply", side_effect=lambda s,c,a,ctx:ctx.accepted("模式",verified=True)):
+            run.start(self.c, saved, self.original, "查看模式")
+            dispatch.execute(self.c, True)
+        self.assertIn("已核实 1/1", review.summary(self.c.cfg, saved))
+        at = self.c.action_fence.finished_at + .01
+        self.feed.latest.return_value = replace(self.base, created=at, snapshot=replace(self.base.snapshot, created=at))
+        run.start(self.c, saved, self.original, "查看模式")
+        self.c.on_message(self.c.generation, "result", "未核实的文字")
+        self.assertIn("已核实 1/2", review.summary(self.c.cfg, saved))
+        self.assertIn("第 1 步", review.summary(self.c.cfg, saved))
+        run.start(self.c, saved, self.original, "查看模式")
+        with patch.object(review.settings, "save", side_effect=OSError()):
+            self.c.cancel()
+        self.assertEqual(len(self.c.cfg.skill_results), 2)
+        self.assertIsNone(self.s.skill_trial)
+        cfg = Settings.load(self.c.prefs_path)
+        cfg.skill_results.extend([None, {}, dict(cfg.skill_results[0], done=True), dict(cfg.skill_results[1], done=0)])
+        self.assertEqual(len(review.history(cfg, saved)), 2)
+
+    def test_unverified_goal_group_not_treated_as_success(self):
+        from tests.actions.test_software import learn, palette
+        saved = library.change(self.c, None, learn())
+        self.feed.latest.return_value = f = palette()
+        run.start(self.c, saved, saved.match(f.snapshot), "示范")
+        self.s.worklist.submitted()
+        self.s.worklist = None
+        self.c.on_message(self.c.generation, "result", "已受理")
+        self.assertIn("待核实", review.summary(self.c.cfg, saved))
+        self.assertIn("0/1", review.summary(self.c.cfg, saved))

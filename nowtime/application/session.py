@@ -162,6 +162,7 @@ class Session:
         self.reviewing = False
         self.lesson = None
         self.skill_run = None
+        self.skill_trial = None
         self.collaboration = Collaboration()
         self.routines = ()
         self.candidate = None
@@ -212,6 +213,7 @@ class Session:
         self.lesson = None
         self.skill_history.clear()
         self.skill_run = None
+        self.skill_trial = None
         self.collaboration.close()
         self.routines = ()
         self.candidate = None

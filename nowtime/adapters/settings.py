@@ -25,6 +25,8 @@ class Settings:
     routines: list = field(default_factory=list)
     skills: list = field(default_factory=list)
     references: list = field(default_factory=list)
+    skill_versions: list = field(default_factory=list)
+    skill_results: list = field(default_factory=list)
 
     @property
     def provider(self):
@@ -58,6 +60,10 @@ class Settings:
                 cfg.routines = []
             if not isinstance(cfg.skills, list):
                 cfg.skills = []
+            if not isinstance(cfg.skill_versions, list):
+                cfg.skill_versions = []
+            if not isinstance(cfg.skill_results, list):
+                cfg.skill_results = []
             if not isinstance(cfg.references, list):
                 cfg.references = []
             if cfg.pointer_mode not in ("desktop", "preview", "hidden"):

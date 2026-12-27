@@ -9,6 +9,7 @@ from nowtime.application.conversation import turns
 from nowtime.application.ports.runtime import schedule
 from nowtime.application import session as realtime
 from nowtime.application import collaboration, routines
+from nowtime.application.skills import review as skill_review
 from nowtime.core.observation import DesktopError
 
 
@@ -155,6 +156,7 @@ def cancel(self):
     # Discard late callbacks even when HTTP has already emitted the next chunk.
     self.stop.set()
     if self.session:
+        skill_review.finish(self, "cancel")
         self.session.visual_mark = None
         self.session.deferred = None
         self.session.worklist = None
@@ -322,6 +324,7 @@ def on_message(self, token, kind, value):
                 return
             if result.error:
                 if result.submission != "未发出":
+                    skill_review.finish(self, "error")
                     self.hold()
                     self.panel.add(result.error, "alert")
                     return
@@ -416,6 +419,7 @@ def on_message(self, token, kind, value):
                 self.text = ""
             self.analyze()
     elif kind == "result":
+        skill_review.finish(self, kind)
         active = self.session
         if active:
             active.complete(value, self.steps)
@@ -424,6 +428,7 @@ def on_message(self, token, kind, value):
         if not active:
             self.panel.add("已停止共享。", "hint")
     elif kind == "error":
+        skill_review.finish(self, kind)
         if self.session:
             self.session.pause(self.steps, self.working)
         self.cancel()

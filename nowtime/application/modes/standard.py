@@ -98,6 +98,8 @@ class LiveLink:
     def end(self):
         s = self.current
         if s:
+            from nowtime.application.skills import review
+            review.finish(self.owner, "cancel", session=s)
             self.preview()
             self.listening_preview = None
             self.current = None

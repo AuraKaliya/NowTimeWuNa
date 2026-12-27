@@ -10,7 +10,7 @@ from zlib import error as CompressionError
 
 from nowtime.application.ports import settings
 from nowtime.application.ports.registry import resolve
-from nowtime.application.skills.library import normalize, similarity
+from nowtime.application.skills.library import normalize, similarity, subject, version
 from nowtime.core.observation import DesktopError
 
 LIMIT = 64
@@ -213,7 +213,6 @@ def answer(owner, words):
     cap = None
     if query[1]:
         from nowtime.application.skills.run import current
-        from nowtime.application.skills.discovery import subject, version
         try:
             cap = subject(current(owner))
         except DesktopError as exc:
