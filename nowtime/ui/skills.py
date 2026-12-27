@@ -137,14 +137,24 @@ class SkillDialog(Dialog):
         self.record.setVisible(bool(self.selected))
         self.old.clear()
         self.past.clear()
+        focus = None
         if self.selected:
-            self.summary.setText(review.summary(self.owner.cfg, self.selected))
+            summary = review.summary(self.owner.cfg, self.selected)
+            versions = tuple(library.versions(self.owner.cfg, self.selected))
+            focus, prior = review.compare(self.owner.cfg, self.selected, versions)
+            if self.draft != self.selected:
+                focus = None
             self.old.addItem("选择需要比较的旧版本")
-            for item in library.versions(self.owner.cfg, self.selected):
+            for item in versions:
                 self.old.addItem(f"第 {item.revision} 版 · {item.name}", item)
+            if prior:
+                summary += f"第 {prior.revision} 版上次已核实，可比较步骤。"
+                if focus is not None:
+                    self.old.setCurrentIndex(versions.index(prior) + 1)
+            self.summary.setText(summary)
             self.old.setVisible(self.old.count() > 1)
             self.reopen.setVisible(self.old.count() > 1)
-            self.reopen.setEnabled(False)
+            self.reopen.setEnabled(self.old.currentIndex() > 0)
         self.target.setVisible(bool(self.draft and self.draft.generic))
         self.rebind.setVisible(bool(self.draft and self.draft.generic))
         self.tail.addItem("选择要追加的已保存技能")
@@ -154,6 +164,8 @@ class SkillDialog(Dialog):
             for j, item in enumerate(self.draft.steps):
                 if item.values or self.draft.generic:
                     self.step.addItem(f"第 {j+1} 步 · {item.describe()}", j)
+            if focus is not None and self.step.findData(focus) >= 0:
+                self.step.setCurrentIndex(self.step.findData(focus))
             for saved in library.search(self.owner.cfg, provider=self.draft.provider):
                 try:
                     library.combine(self.draft, saved)

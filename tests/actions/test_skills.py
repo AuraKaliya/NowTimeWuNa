@@ -335,3 +335,19 @@ class Workflows(TestCase):
             run.start(self.c, skill, original, "运行本次")
         self.assertIsNone(self.c.pending)
         self.assertIsNone(self.s.worklist)
+
+    def test_only_compare_a_verified_revision_after_an_unsatisfied_run(self):
+        saved = library.change(self.c, None, self.skill)
+        current = library.change(self.c, saved, saved.adjust(self.base.snapshot, "高度15厘米"))
+        older = tuple(library.versions(self.c.cfg, current))
+        self.assertEqual(review.compare(self.c.cfg, current, older), (None, None))
+        rows = self.c.cfg.skill_results
+        rows.append(dict(key=review.signature(current.export()), state="未完成", done=1, missing=2, seconds=5))
+        self.assertEqual(review.compare(self.c.cfg, current, older), (1, None))
+        rows.append(dict(key=review.signature(saved.export()), state="已核实", done=2, missing=0, seconds=7))
+        self.assertEqual(review.compare(self.c.cfg, current, older), (1, saved))
+        self.assertEqual(library.search(self.c.cfg), (current,))
+        for state in ("已中断", "待核实"):
+            rows[0]["state"] = state
+            self.assertEqual(review.compare(self.c.cfg, current, older), (None, None))
+        self.assertIsNone(self.c.pending)

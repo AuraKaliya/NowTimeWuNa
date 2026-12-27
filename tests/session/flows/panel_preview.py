@@ -428,11 +428,17 @@ def check_learning(app, panel, save):
         assert len(owner.cfg.skills) == 2 and owner.session.skill_run is None
         original = view.selected
         assert original and original.revision == 1
-        library.change(owner, original, replace(original, steps=sample.skill.steps))
+        from nowtime.application.skills import review
+        changed = library.change(owner, original, replace(original, steps=sample.skill.steps))
+        owner.cfg.skill_results = [
+            dict(key=review.signature(changed.export()), state="未完成", done=1, missing=2, seconds=5),
+            dict(key=review.signature(original.export()), state="已核实", done=2, missing=0, seconds=3)]
+
         view.populate()
         view.listing.setCurrentIndex(next(i for i, row in enumerate(view.options) if row[1] and row[1].revision == 2))
         view.record.toggle.click()
-        view.old.setCurrentIndex(1)
+        assert view.old.currentData() == original and view.draft == changed
+        assert "可比较" in view.summary.text() and not view.ok.isEnabled()
         assert "高 8" in view.past.text()
         view.reopen.click()
         assert view.draft.steps == original.steps and view.selected.revision == 2

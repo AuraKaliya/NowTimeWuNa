@@ -128,3 +128,21 @@ def summary(cfg, skill):
     step = f" · 第 {last['missing']} 步尚未核实" if last["missing"] else ""
     return (f"第 {skill.revision} 版 · 已核实 {passed}/{len(rows)} 次 · 最近{last['state']}，"
             f"用时约 {last['seconds']} 秒{step}。{ADVICE[last['state']]}")
+
+
+def compare(cfg, skill, earlier):
+    """只为明确未完成的版本定位首个未满足项及有核实记录的同源旧版。"""
+    rows = history(cfg, skill)
+    if not rows or rows[0]["state"] != "未完成" or not rows[0]["missing"]:
+        return None, None
+    index = rows[0]["missing"] - 1
+    for old in earlier:
+        head, current = old.steps[0], skill.steps[0]
+        if (type(head) is not type(current) or head.version != current.version or head.scale != current.scale
+                or old.generic and head.source != current.source or old.provider != skill.provider
+                or old.steps == skill.steps or old.revision >= skill.revision):
+            continue
+        previous = history(cfg, old)
+        if previous and previous[0]["state"] == "已核实":
+            return index, old
+    return index, None
