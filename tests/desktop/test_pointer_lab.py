@@ -528,6 +528,51 @@ class PointerLab(TestCase):
         self.assertEqual(d["originals"], dict(stale="stale", pending="blocked", undo="blocked",
                                              conflict="conflict", silent="blocked"))
 
+    def test_repeat_context(self):
+        """原生重复由 Qt 定时器推动。核对动作、值、暂停、恢复和取消，不规定调度次数。"""
+        d = self.probe("repeat_context_probe")
+        self.assertIn("Fusion", d["styles"])
+        for group in d["styles"].values():
+            self.assertEqual(len({(t["vertical"], t["part"]) for t in group}), 10)
+            for t in group:
+                self.assertEqual(t["observed"], t["native"])
+        self.assertEqual({h["paused"] for h in d["holds"]}, {"A", "B"})
+        for h in d["holds"]:
+            for key in ("owner", "peer"):
+                self.assertTrue(h[key]["timers"])
+                self.assertEqual(len(h[key]["actions"]), len(h[key]["values"]))
+            self.assertEqual(h["published"][0], h["owner"]["values"][-1])
+            self.assertEqual(h["published"][1], 700 if h["cancel"] else h["peer"]["values"][-1])
+        self.assertEqual(d["stale"]["reason"], "stale")
+        self.assertEqual(d["stale"]["delivered"][-1]["actionIndex"], len(d["stale"]["actions"]))
+
+    def test_form_context(self):
+        """无定制宿主的属性写入。隔离长按、应用过滤器、旧票接管与工具进程丢失。"""
+        d = self.probe("form_context_probe")
+        names = ("QSlider", "QDial", "QScrollBar")
+        self.assertEqual({(x["owner"], x["peer"]) for x in d["matrix"]}, {(a, b) for a in names for b in names})
+        for x in d["matrix"]:
+            self.assertEqual(x["counts"], dict(publish=125, cancel=125) if x["owner"] == x["peer"]
+                             else dict(publish=13, cancel=12))
+            for s in x["examples"]:
+                trace = s["trace"]
+                self.assertEqual("".join(f["side"] for f in trace), s["order"])
+                released = next(i for i, f in enumerate(trace) if f["side"] == "b" and f["phase"] == "up")
+                self.assertTrue(all(f["published"] == 829 for f in trace[:released]))
+                self.assertEqual(trace[-1]["published"] == 829, s["cancel"])
+        self.assertEqual(d["guards"], dict(listener="listener", late="listener", replaced="detached",
+                         after="listener", mapper="mapped", source="model", size="unsupported", blocked="active", cover="stale",
+                         property="stale", restore="interrupted", cancel="cancelled", missing="miss", other="miss",
+                         authority="refused", user="interrupted", repeat="active"))
+        self.assertTrue(d["disposed"])
+        self.assertEqual(d["loss"], "lost")
+        h = d["hold"]
+        self.assertTrue(h["continued"] and h["released"] and h["published"] > h["paused"] > h["first"][1])
+        self.assertEqual(h["restored"], 829)
+        self.assertEqual([row["first"] for row in d["takeover"]], [True, False])
+        for row in d["takeover"]:
+            self.assertEqual((row["action"], row["held"], row["leaked"]), ("blocked", [829, 829, True], 0))
+
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
         self.assertEqual(self.probe("quick_probe", "1.5")["independent"]["passed"], 64)
