@@ -142,6 +142,32 @@ class PointerLab(TestCase):
             self.assertTrue(result["linked"] and result["preedit"])
             self.assertTrue(result["shared_history"] and result["nested_merged"])
 
+    def test_shared_interaction_lifecycle(self):
+        """两类工具共用上下文。检查连续动作、归属变化、延迟回调及移除后用户能否继续。"""
+        report = self.probe("interaction_probe")
+        for name in ("header", "table", "tree"):
+            result = report[name]
+            self.assertEqual(result["orders"], [125, 125])
+            self.assertEqual(set(result["examples"]), {"user_first", "peer_first", "mixed"})
+            self.assertTrue(all(len(path) == 10 for path in result["examples"].values()))
+            self.assertEqual(report["root"][name], [{"bindings": 6 if name == "header" else 5,
+                                                     "overlap": True, "after_close": True}] * 2)
+        header = report["header"]
+        self.assertEqual(header["renew"], [40, 40, 0])
+        self.assertEqual(header["burst"], [["complete", 1, 64, 1, 1, 1, 1], ["conflict", 1, 64, 1, 1, 0, 0]])
+        self.assertEqual(header["layout"], [82, 70, 77, 104, 67, 110, 124])
+        self.assertEqual(len(header["trail"]), 96)
+        self.assertTrue(all(a[0] != b[0] and a[2] != b[2] for a, b in zip(header["trail"], header["trail"][1:])))
+        self.assertEqual(header["guards"], {
+            "occupied": "conflict", "dependent": "conflict", "interior": "conflict", "recreate": "unknown",
+            "ack": "unknown", "late": "unknown", "nested": "cancelled", "interrupt": "unknown", "thread": "cancelled",
+            "transient": "conflict", "reorder": "conflict", "restore": "conflict", "displace": "conflict",
+            "takeover": "conflict", "missed": "conflict", "limit": "conflict", "destroy": "unknown",
+        })
+        for name in ("table", "tree"):
+            self.assertEqual(report[name]["guards"], dict.fromkeys(
+                ("keys", "rebuild", "takeover", "intersect", "missing", "outside"), "conflict"))
+
     def test_continuous_editors(self):
         """真实原生工具分别处理拖选和键入，不以命令数代替回放与续写检查。"""
         data = self.probe("editor_probe")
