@@ -40,13 +40,13 @@ public final class DiscoveryProbe {
     }
 
     /** 图形身份始终用引用核对，边界不舍入。 */
-    private static List<Double> box(Figure f) {
+    static List<Double> box(Figure f) {
         var r = f.getBounds();
         return List.of(r.x, r.y, r.width, r.height);
     }
 
     /** 只在给定组件子树内累计偏移，不读取屏幕或系统指针。 */
-    private static Point offset(Container root, Component c) {
+    static Point offset(Container root, Component c) {
         Point p = new Point();
         for (; c != root; c = c.getParent()) {
             if (c == null || !c.isVisible() || !c.isEnabled()) return null;
@@ -56,14 +56,14 @@ public final class DiscoveryProbe {
     }
 
     /** 绝对坐标留空，仅使用合成的组件局部坐标。 */
-    private static void send(Component c, int kind, Point local) {
+    static void send(Component c, int kind, Point local) {
         c.dispatchEvent(new MouseEvent(c, kind, System.currentTimeMillis(),
                 kind == MOUSE_RELEASED ? 0 : BUTTON1_DOWN_MASK, local.x, local.y, 0, 0,
                 kind == MOUSE_DRAGGED ? 0 : 1, false, kind == MOUSE_DRAGGED ? NOBUTTON : BUTTON1));
     }
 
     /** 缓存公开接口返回的绑定，在再次派发前重新查证。 */
-    private record Binding(DrawingView view, DrawingEditor editor, Tool tool, Drawing work,
+    record Binding(DrawingView view, DrawingEditor editor, Tool tool, Drawing work,
                            Point origin, AffineTransform transform) {
         /** 原生活动视图与两个事件监听口均须匹配。 */
         boolean valid(Container root) {
@@ -79,7 +79,7 @@ public final class DiscoveryProbe {
     }
 
     /** 入口只接收一个根容器。作品分组取决于实例身份，不能按相同图形或标题合并。 */
-    private static final class Discovery {
+    static final class Discovery {
         final Container root;
         final List<Binding> bindings = new ArrayList<>();
         final IdentityHashMap<Drawing, Integer> groups = new IdentityHashMap<>();
@@ -125,7 +125,7 @@ public final class DiscoveryProbe {
     }
 
     /** 本探针限定为已经各自单选一个顶层图形的两套工具。 */
-    private static boolean selected(Binding b, Figure target) {
+    static boolean selected(Binding b, Figure target) {
         var selection = b.view.getSelectedFigures();
         return selection.size() == 1 && selection.iterator().next() == target
                 && b.work.getChildren().stream().anyMatch(f -> f == target);

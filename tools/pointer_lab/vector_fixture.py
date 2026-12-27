@@ -22,14 +22,14 @@ _STROKE = "#2468b4"
 _SVG = "http://www.w3.org/2000/svg"
 
 
-def _body(kind, variant):
+def _body(kind, variant, *, primary=None):
     """只描述原生图元及其关系。手柄的按下、捕获和位移交给空配置的 DragHandler。"""
     tiles = []
     edge = (24, 32)[variant]
     for i, (x, y) in enumerate(_BOARDS[kind][variant]):
         tiles.append(f"""Rectangle {{
             id: p{i}; x: {x}; y: {y}; width: {edge}; height: {edge}; color: "{_COLORS[i]}"
-            DragHandler {{}}
+            {"DragHandler {}" if primary is None or primary == i else ""}
         }}""")
     pairs = [f'(p{i}.x + p{i}.width/2) + " " + (p{i}.y + p{i}.height/2)' for i in range(4)]
     if kind == "curve":

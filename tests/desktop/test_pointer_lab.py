@@ -145,6 +145,51 @@ class PointerLab(TestCase):
             self.assertTrue(result["linked"] and result["preedit"])
             self.assertTrue(result["shared_history"] and result["nested_merged"])
 
+    def test_single_tool_host(self):
+        """只有一个原生工具时，主端已拖动仍能加入和退出，原宿主接收设置不能残留变化。"""
+        report = self.probe("single_probe")
+        self.assertEqual((report["orders"], report["stats"]), (250, {
+            "together": 240, "joined": 55, "left": 120, "both": 21,
+        }))
+        start, held, removed = report["direct"]
+        self.assertEqual(start, 0)
+        self.assertNotEqual(start, held)
+        self.assertEqual(held, removed)
+        self.assertEqual(report["guards"]["repeated"], 24)
+        self.assertEqual(set(report["guards"]["denied"]),
+                         {"held", "right", "other", "primary", "axis", "history", "layer"})
+        self.assertEqual(set(report["guards"]["layouts"]), {"edge", "center", "binding", "transform", "row"})
+        self.assertEqual(set(report["guards"]["exits"]), {"close", "delete", "reentry"})
+        interrupted = report["guards"]["interruptions"]
+        self.assertEqual(interrupted["stop"], "cancelled")
+        self.assertEqual((interrupted["cover"], interrupted["cross"]), ("conflict", "conflict"))
+        for case in ("primary_aba", "aba", "history", "takeover", "lost", "parent"):
+            self.assertEqual(interrupted[case], "unknown")
+        self.assertEqual(len(report["examples"]), 24)
+        for row in report["examples"]:
+            frames = row["frames"]
+            self.assertEqual(len(frames), 11)
+            self.assertTrue(all(f["native"] == 1 for f in frames))
+            self.assertTrue(any(all(f["active"]) and f["local"] for f in frames))
+            self.assertFalse(frames[-1]["local"] or any(frames[-1]["active"]))
+            self.assertEqual({i for i, (a, b) in enumerate(zip(frames[0]["nodes"], frames[-1]["nodes"])) if a != b},
+                             {row["primary"], row["target"]})
+
+    def test_native_receipts(self):
+        """真实输入、原生命令公告、实际撤销范围和保存重载分别核实。"""
+        trials = self.probe("receipt_probe")["trials"]
+        self.assertEqual(set(trials), {"QTextEdit", "QPlainTextEdit"})
+        for result in trials.values():
+            a, b = result["blocks"]["separate"], result["blocks"]["joined"]
+            self.assertEqual(a["second"], b["second"])
+            self.assertNotEqual(a["undo"]["actual"], b["undo"]["actual"])
+            self.assertEqual(a["redo"]["actual"], b["redo"]["actual"])
+            self.assertEqual(len(result["losses"]), 8)
+            plain, html = result["space"]["reload"]
+            self.assertEqual(plain["normalized"], html["normalized"])
+            self.assertFalse(plain["exact"])
+            self.assertTrue(html["exact"])
+
     def test_discover_nested_canvas(self):
         """在窗口坐标下区分两个内容相同的作品，对照原生工具、当前栈、回放与销毁前收尾。"""
         data = self.probe("nested_probe", "1.25")
