@@ -22,12 +22,19 @@ def confirm(row, plain, scale, policy):
         check(test, (scene, row["grant"], peer["status"], label))
 
     require(host["scale"] == plain["scale"] == scale, "scale")
-    for key in ("kind", "initial", "reference", "start", "end", "tool", "source", "samples",
-                "buttons", "grab", "focus", "held", "replaced", "editor", "appEvents"):
+    require(peer["index"] == 0, "segment")
+    for key in ("kind", "initial", "reference", "start", "end", "tool", "source",
+                "buttons", "grab", "focus", "held", "replaced", "editor"):
         require(host[key] == plain[key], key)
     require(not host["grab"] and not host["buttons"], "stuck")
     require(host["appEvents"][0] >= 2 and host["appEvents"][1] == 0, "private mouse leaked")
-    if issue != 18:
+    if issue != 29:
+        require(host["appEvents"] == plain["appEvents"] and host["samples"] == plain["samples"], "events")
+    if issue == 29:
+        # 提交后主动退出，主端只有前半段。只与同一时段的单路前缀比较。
+        n = len(host["samples"])
+        require(4 <= n < len(plain["samples"]) and host["samples"] == plain["samples"][:n], "early exit")
+    elif issue != 18:
         samples = host["samples"]
         require(len(samples) == 42 and all(x[2] and x[4] == 1 for x in samples[:-1]), "hold")
         require(not samples[-1][2] and not samples[-1][4] and len({x[0] for x in samples}) >= 35, "release")
@@ -56,7 +63,11 @@ def confirm(row, plain, scale, policy):
         require(status == "uncertain" and attempts == 1 and peer["observedAfterCall"]
                 and host["grid"] == expected and host["draft"] == 887, "post write")
         return "uncertain_after_write"
-    if policy == "reject" or issue not in (0, 5, 9, 15):
+    if issue >= 21:
+        reason = {21: "dynamic", 22: "dynamic", 23: "item_changed", 24: "item_changed", 25: "occluded",
+                  26: "occluded", 27: "occluded", 28: "nested", 29: "exiting"}
+        require(status == reason[issue], "reason")
+    if policy == "reject" or issue not in (0, 5, 9, 15, 22, 24, 27, 29):
         require(not attempts and not peer["published"] and not peer["writes"], "unexpected write")
         require(host["grid"] == expected and host["journal"] == plain["journal"], "unplanned change")
         require(status not in ("uncertain", "observed", "reversed", "cancelled"), "unearned")
@@ -73,7 +84,14 @@ def confirm(row, plain, scale, policy):
     active = [p for p in peer["primary"] if p[2] and p[-1] == 1]
     require(len(active) == peer["overlap"] and len({p[0] for p in active}) >= 4, "overlap")
     require(all(x["focus"] and x["buttons"] == 1 and x["user"][2] for x in host["journal"]), "owner")
-    if issue == 9:
+    if issue in (22, 24, 27, 29):
+        require(peer["phase"] == ("committed" if issue == 29 else "undo") and attempts == 1
+                and actual == [new] and peer["published"], "late conflict")
+        expected[r][c] = new
+        if issue == 29:
+            expected[3][1] = host["samples"][-1][5]
+        result = "exited_committed" if issue == 29 else "undo_blocked"
+    elif issue == 9:
         expected[r][c] = 292
         require(attempts == 1 and actual == [new, 292] and status == "takeover", "late user")
         result = "user_retained"
@@ -106,7 +124,7 @@ def validate(data):
     check(data["platform"] == "offscreen", "platform")
     plain = dict(zip(data["scenes"], data["baselines"], strict=True))
     rows = data["reports"]
-    check(len(rows) == 69 and len(plain) == 35, "coverage")
+    check(len(rows) == 84 and len(plain) == 50, "coverage")
     for i, report in enumerate(rows):
         policy = "reject" if i >= len(rows)-4 else int(report["grant"].split("-")[-1])
         report["outcome"] = confirm(report, plain[report["scene"]], float(data["scale"]), policy)

@@ -2,13 +2,17 @@
 #include <QApplication>
 #include <QDataWidgetMapper>
 #include <QDial>
+#include <QEventLoop>
+#include <QLabel>
 #include <QIdentityProxyModel>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
 #include <QScrollBar>
+#include <QRegularExpression>
 #include <QSlider>
+#include <QSignalBlocker>
 #include <QTableView>
 #include <QSpinBox>
 #include <QSortFilterProxyModel>
@@ -161,6 +165,30 @@ struct Form {
         return result;
     }
 
+    void cover(QPoint spot) {
+        auto *label=new QLabel(&root);
+        label->setGeometry(spot.x()-6,spot.y()-6,12,12);
+        label->show();
+        label->raise();
+    }
+
+    // 仅验收端刻意模拟没有信号的同值替换，旧索引仍然有效。
+    void replaceItem() {
+        auto *item=new QStandardItem;
+        item->setData(source.index(row,col).data(),Qt::EditRole);
+        QSignalBlocker blocked(&source);
+        source.setItem(row,col,item);
+    }
+
+    // 新规则在设置时接纳所有现有值，写入新值后才会改变行集合。
+    void restrictExisting() {
+        QStringList literals;
+        for (int r=0; r<source.rowCount(); ++r)
+            literals.append(QRegularExpression::escape(source.index(r,col).data().toString()));
+        order.setFilterKeyColumn(col);
+        order.setFilterRegularExpression("^(?:"+literals.join('|')+")$");
+    }
+
     // 所有注入的冲突仅由验收端制造，不传入观察器，用户自己的动作也可在禁用插件时复验。
     void interrupt() {
         if (changed) return;
@@ -214,6 +242,16 @@ struct Form {
             v->edit(index);
             editor=qobject_cast<QSpinBox *>(v->indexWidget(index));
             if (editor) editor->setValue(851);
+        } else if (issue==25 || issue==26) {
+            cover(issue==25 ? to : (from+to)/2);
+        } else if (issue==28) {
+            QEventLoop nested;
+            QTimer::singleShot(165,&nested,&QEventLoop::quit);
+            nested.exec();
+        } else if (issue==23) {
+            replaceItem();
+        } else if (issue==21) {
+            restrictExisting();
         } else if (issue==16) {
             QObject::connect(secondary,&QAbstractSlider::valueChanged,&root,[this] {
                 external.setData(external.index(0,0),451);
@@ -273,6 +311,9 @@ struct Form {
             takeoverScheduled=true;
             if (issue==9) source.setData(source.index(row,col),292);
             if (issue==15) source.setData(source.index(row,3-col),614);
+            if (issue==22) restrictExisting();
+            if (issue==24) replaceItem();
+            if (issue==27) cover(to);
         };
         QTimer timer;
         timer.setTimerType(Qt::PreciseTimer);
@@ -281,6 +322,12 @@ struct Form {
             nested = true;
             QWindow *win = root.windowHandle();
             observe();
+            if (issue==29 && takeoverScheduled) {
+                timer.stop();
+                QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,a,0);
+                app.quit();
+                return;
+            }
             if (tick==0) {
                 QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,a,0);
             } else if (tick<=40) {
@@ -348,7 +395,7 @@ int main(int argc, char **argv) {
         || !qgetenv("QT_QPA_GENERIC_PLUGINS").isEmpty() || QByteArray(qVersion())!="5.15.2") return 2;
     bool ok=false;
     int scene=qgetenv("NOWTIME_LAB_SCENE").toInt(&ok);
-    if (!ok || scene<0 || scene%10>4 || (scene/10)%10>2 || scene>2024 || (scene/100==18 && scene%10!=2)) return 3;
+    if (!ok || scene<0 || scene%10>4 || (scene/10)%10>2 || scene>2924 || (scene/100==18 && scene%10!=2)) return 3;
     QCoreApplication::setAttribute(Qt::AA_UseSoftwareOpenGL);
     QApplication app(argc,argv);
     if (app.platformName()!="offscreen") return 4;

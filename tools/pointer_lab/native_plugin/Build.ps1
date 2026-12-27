@@ -2,19 +2,35 @@
 [CmdletBinding()]
 param(
     [string]$QtRoot = $env:NOWTIME_QT5_ROOT,
-    [ValidateSet('Discovery','Gesture')][string]$Mode = 'Discovery',
+    [ValidateSet('Discovery','Gesture','Portable')][string]$Mode = 'Discovery',
     [ValidateSet('1','1.25','1.5','2')][string]$Scale = '1',
     [ValidateRange(0,9999)][int]$Scene = 0,
     [string]$Spec,
     [switch]$Plain,
+    [switch]$Reference,
+    [ValidateSet('none','restore','rebind')][string]$Change = 'none',
+    [string]$ModuleHash,
     [switch]$BuildOnly,
     [switch]$RunOnly,
     [ValidateCount(1,128)][hashtable[]]$Cases
 )
 $ErrorActionPreference = 'Stop'
 if (-not $QtRoot) { throw 'Pass -QtRoot with the verified Qt 5.15.2 MSVC 2019 x64 SDK.' }
-$gesture = $Mode -eq 'Gesture'
-if ($gesture) {
+$portable = $Mode -eq 'Portable'
+$gesture = $Mode -eq 'Gesture' -or $portable
+if (-not $portable -and ($Reference -or $ModuleHash -or $Change -ne 'none')) {
+    throw 'Reference, Change and ModuleHash are only for Portable.'
+}
+if ($portable) {
+    $Mode = 'Portable'
+    $hostName = 'portable_host'
+    $handler = 'gesture'
+    if ($Reference) {
+        if ($Spec -or $Change -ne 'none' -or $BuildOnly) { throw 'Reference requires an isolated plain run.' }
+        $Plain = $true
+    }
+    if ($ModuleHash -and $ModuleHash -notmatch '\A[0-9a-f]{64}\z') { throw 'Unexpected module digest.' }
+} elseif ($gesture) {
     $Mode = 'Gesture'
     $hostName = 'gesture_host'
     $handler = 'gesture'
@@ -45,7 +61,13 @@ $requests = foreach ($row in $Cases) {
     $ratio = if ($row.ContainsKey('Scale')) { [string]$row.Scale } else { $Scale }
     if ($ratio -notin '1','1.25','1.5','2') { throw 'Unsupported case scale.' }
     $scope = [string]$row['Spec']
-    if ($gesture) {
+    if ($portable) {
+        if ($row.Scene -gt 99 -or ($row['Plain'] -and $scope)) { throw 'Invalid portable input.' }
+        if (-not $BuildOnly -and -not $row['Plain'] -and
+            (-not $ModuleHash -or $scope -cnotmatch '\Aseries(?:(?:-(?:0|[1-9][0-9]{0,5})){7}){2,6}\z')) {
+            throw 'Portable requires a verified gesture module and two to six grants.'
+        }
+    } elseif ($gesture) {
         if (($scope -or (-not $BuildOnly -and -not $row['Plain'])) -and $scope -cnotmatch '\Adrag(?:-(?:0|[1-9][0-9]{0,5})){7}\z') {
             throw 'Expected a bounded numeric gesture specification.'
         }
@@ -63,7 +85,9 @@ $tmp = "$build\tmp"
 $runtime = "$QtRoot\bin"
 $include = "$QtRoot\include"
 $binary = "$target\$($hostName)5.exe"
-$module = "$target\generic\nowtime_lab.dll"
+$moduleRoot = if ($portable) { "$build\pointer-lab-plugin5\Gesture" } else { $target }
+$module = "$moduleRoot\generic\nowtime_lab.dll"
+$checkModule = -not $portable -or [bool]$ModuleHash
 foreach ($folder in @($build, "$build\pointer-lab-plugin5", $target, "$target\generic", $tmp)) {
     $null = New-Item -ItemType Directory -Path $folder -Force
     if ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -107,11 +131,16 @@ if ($gesture) {
 }
 
 # Reuse the exact host for plain and instrumented runs. Handle DLL dependencies separately.
-foreach ($dir in @($target, "$target\generic")) {
+$privateDirs = @($target, "$target\generic")
+if ($portable -and $checkModule) { $privateDirs += @($moduleRoot, "$moduleRoot\generic") }
+foreach ($dir in $privateDirs) {
+    if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Unexpected linked module directory.'
+    }
     foreach ($entry in Get-ChildItem -LiteralPath $dir -Force) {
         if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             ($entry.Extension -eq '.dll' -and $entry.FullName -ne $module) -or
-            ($entry.PSIsContainer -and $entry.FullName -ne "$target\generic")) {
+            ($entry.PSIsContainer -and $entry.FullName -notin "$target\generic","$moduleRoot\generic")) {
             throw "Unexpected entry in private build directory $($entry.Name)"
         }
     }
@@ -125,17 +154,21 @@ foreach ($unit in 'host', 'plugin') {
         if (-not $gesture) { $inputs += "$src\fixture.h" }
         $product = $binary
     } else {
+        if (-not $checkModule) { continue }
         $inputs += @("$src\discovery.h", "$PSScriptRoot\keys.json", "$PSScriptRoot\primary.h")
         $sources = @("$PSScriptRoot\plugin.cpp", "$src\observer.cpp", "$PSScriptRoot\$handler.cpp")
         $product = $module
     }
-    $stamp = "$target\$unit.validated"
+    $stamp = if ($unit -eq 'plugin') { "$moduleRoot\plugin.validated" } else { "$target\host.validated" }
     $digest = (Get-FileHash -LiteralPath ($inputs + $sources)).Hash -join ' '
     if ((Test-Path -LiteralPath $product) -and (Test-Path -LiteralPath $stamp)) {
         $artifacts[$unit] = (Get-FileHash -LiteralPath $product).Hash
+        if ($portable -and $unit -eq 'plugin' -and $artifacts.plugin -ne $ModuleHash) {
+            throw 'Portable requires the exact approved Gesture build.'
+        }
         if ([IO.File]::ReadAllText($stamp) -ceq "$digest $($artifacts[$unit])") { continue }
     }
-    if ($RunOnly) { throw "Missing or stale $unit product. Build first." }
+    if ($RunOnly -or ($portable -and $unit -eq 'plugin')) { throw "Missing or stale $unit product. Build first." }
     $jobs += @{ unit = $unit; product = $product; sources = $sources; stamp = $stamp; digest = $digest }
 }
 if ($jobs.Count) {
@@ -190,7 +223,7 @@ if ($jobs.Count) {
 }
 if ($BuildOnly) {
     [ordered]@{host = $artifacts.host.ToLowerInvariant()
-        module = $artifacts.plugin.ToLowerInvariant()} | ConvertTo-Json -Compress
+        module = if ($checkModule) { $artifacts.plugin.ToLowerInvariant() } else { $null }} | ConvertTo-Json -Compress
     return
 }
 
@@ -213,13 +246,17 @@ $envs['TEMP'] = $envs['TMP'] = $tmp
 $envs['QT_QPA_PLATFORM'] = 'offscreen'
 $envs['QT_QUICK_BACKEND'] = $envs['QSG_RHI_BACKEND'] = 'software'
 $envs['QML_DISABLE_DISK_CACHE'] = '1'
-$envs['QT_PLUGIN_PATH'] = "$target;$QtRoot\plugins"
+$envs['QT_PLUGIN_PATH'] = if ($checkModule) { "$moduleRoot;$QtRoot\plugins" } else { "$QtRoot\plugins" }
+if ($portable) {
+    $envs['NOWTIME_LAB_PASS'] = if ($Reference) { 'sample' } else { 'operate' }
+    $envs['NOWTIME_LAB_CHANGE'] = $Change.ToLowerInvariant()
+}
 $envs['QT_QPA_PLATFORM_PLUGIN_PATH'] = "$QtRoot\plugins\platforms"
 $envs['QT_STYLE_OVERRIDE'] = 'Fusion'
 $envs['NOWTIME_NATIVE_FIXTURE'] = '24'
 $reports = foreach ($request in $requests) {
     if ((Get-FileHash -LiteralPath $binary).Hash -cne $artifacts.host -or
-        (Get-FileHash -LiteralPath $module).Hash -cne $artifacts.plugin) {
+        ($checkModule -and (Get-FileHash -LiteralPath $module).Hash -cne $artifacts.plugin)) {
         throw 'Products changed during run.'
     }
     $envs['NOWTIME_LAB_SCENE'] = $request.Scene

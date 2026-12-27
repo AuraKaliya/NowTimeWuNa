@@ -19,6 +19,7 @@
 #include <QTimer>
 #include <QWindow>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <typeinfo>
 
@@ -151,9 +152,25 @@ struct Connections : QObject {
     }
 };
 
+// 批次只登记自己真正建立的通知，不能靠观察到的总数反推授权。
+struct Subscriptions {
+    struct Watch {
+        QPointer<QStandardItemModel> model;
+        QMetaObject::Connection link;
+    };
+    QList<Watch> items;
+
+    int count(const QAbstractItemModel *model) const {
+        int total=0;
+        for (const auto &w:items)
+            if (w.model==model && w.link) ++total;
+        return total;
+    }
+};
+
 // 每个已发现映射器和直接代理各订阅一次。视图或未知回调不能加入这份允许集合。
 bool scoped(const Snapshot &all, const Link &link, const QAbstractSlider *target, bool watching,
-            QJsonArray &counts) {
+            QJsonArray &counts,const Subscriptions &ours) {
     counts={};
     for (int i=0; i<link.chain.size(); ++i) {
         const auto *m=link.chain.at(i).data();
@@ -167,7 +184,7 @@ bool scoped(const Snapshot &all, const Link &link, const QAbstractSlider *target
             }
         }
         const bool source = i==link.chain.size()-1;
-        const int expected=users.size()+int(source)+int(source && watching);
+        const int expected=users.size()+int(source)+ours.count(m);
         const int actual=Connections::count(m,SIGNAL(dataChanged(QModelIndex,QModelIndex,QVector<int>)));
         counts.append(QJsonArray{actual,expected});
         if (actual!=expected) return false;
@@ -178,9 +195,34 @@ bool scoped(const Snapshot &all, const Link &link, const QAbstractSlider *target
     return controls==int(watching);
 }
 
+// 每次全查时从真实目标格反向映射到所有同源代理，包括当前选择在别行的兄弟分支。
+// 代理的筛选条件可在原行集不变时被替换，只有下一次写入才会暴露影响。
+bool stablePath(const Link &other, const QModelIndex &source) {
+    if (other.chain.isEmpty() || !other.source.isValid()) return false;
+    if (other.source.model()!=source.model()) return true;
+    QModelIndex index=source;
+    for (int i=other.chain.size()-2; i>=0; --i) {
+        auto *proxy=dynamic_cast<const QAbstractProxyModel *>(other.chain.at(i).data());
+        if (!proxy || proxy->sourceModel()!=index.model()) return false;
+        if (auto *sort=dynamic_cast<const QSortFilterProxyModel *>(proxy)) {
+            if (!sort->filterRegularExpression().pattern().isEmpty()
+                || !sort->filterRegExp().pattern().isEmpty()) return false;
+        }
+        auto projected=proxy->mapFromSource(index);
+        if (!projected.isValid() || proxy->mapToSource(projected)!=index) return false;
+        if (auto *sort=dynamic_cast<const QSortFilterProxyModel *>(proxy)) {
+            if (sort->sortColumn()==projected.column()) return false;
+        }
+        index=projected;
+    }
+    return true;
+}
+
 // 当前操作只持有弱目标和原生持续索引，任何身份变化都不能靠同名或等值恢复资格。
 class Gesture final : public QObject {
     Read read;
+    Subscriptions &ours;
+    std::function<void(const QJsonObject &)> complete;
     Permit permit{};
     QPointer<QWidget> root;
     QPointer<QAbstractSlider> target;
@@ -196,10 +238,12 @@ class Gesture final : public QObject {
     int attempts=0;
     qint64 setupUs=0,movePeakUs=0,writePeakUs=0;
     QString failure;
+    QString phase="prepare";
     bool done=false, writing=false, published=false;
     int initial=0, current=0, tick=0, ownChanges=0, visibleChanges=0, overlap=0;
     QPoint origin;
     QPersistentModelIndex approved;
+    quintptr itemIdentity=0;
 
     void invalidate(QString reason) {
         if (failure.isEmpty()) failure=writing ? "uncertain" : reason;
@@ -228,20 +272,29 @@ class Gesture final : public QObject {
         timer.stop();
         if (target) target->removeEventFilter(this);
         QJsonObject result{{"kind","gesture"},{"status",validatingWrite ? "uncertain" : status},
-                           {"frames",frames},{"writes",observations},{"counts",counts},{"attempts",attempts},
+                           {"phase",phase},{"frames",frames},{"writes",observations},{"counts",counts},{"attempts",attempts},
                            {"observedAfterCall",observedAfterCall},
                            {"overlap",overlap},{"published",published},{"primary",activity},
                            {"setupUs",double(setupUs)},{"movePeakUs",double(movePeakUs)},
                            {"writePeakUs",double(writePeakUs)}};
-        std::puts(QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
+        if (shown) QObject::disconnect(shown);
+        if (notified) QObject::disconnect(notified);
+        complete(result);
         tool.reset();
         deleteLater();
         return false;
     }
 
+    // 核验与执行共用一条离散路径，避免终点或中间落点被新控件覆盖后沿用旧目标。
+    QPoint sample(int step) const {
+        const QPoint d=permit.to-permit.from;
+        return permit.from+QPoint(d.x()*step/12,d.y()*step/12);
+    }
+
     // 每帧只刷新位于授权点的关系。创建、写入、写后核验和逆向写入时全部重新枚举。
     bool verify(bool full, bool first=false) {
         if (!failure.isEmpty()) return finish(failure);
+        if (QThread::currentThread()->loopLevel()!=1) return finish("nested");
         if (!primaryPermits(target)) return finish("primary");
         if (!root || !target || QApplication::activeWindow()!=root || QApplication::focusWindow()!=root->windowHandle()
             || root->childAt(permit.from)!=target || target->mapTo(root,QPoint())!=origin
@@ -250,6 +303,8 @@ class Gesture final : public QObject {
             || target->value()!=current || target->sliderPosition()!=current || !matches(target,tool.get())
             || target->style()!=QApplication::style() || !qApp->styleSheet().isEmpty()
             || QWidget::mouseGrabber()==target) return finish("state");
+        for (int i=1; i<=12; ++i)
+            if (root->childAt(sample(i))!=target) return finish("occluded");
         const auto *s=read(full ? All : PointReuse,permit.from.x(),permit.from.y());
         if (!s || !s->startup || s->sawLimit || s->unresolved || s->skippedObjects
             || s->popupLists || s->restrictedRoots || s->liveWitnesses!=s->knownMappers) return finish("coverage");
@@ -278,10 +333,6 @@ class Gesture final : public QObject {
             for (int depth=0; depth<bound.chain.size(); ++depth) {
                 if (!m || m!=bound.chain[depth] || at.model()!=m) return finish("mapping");
                 if (auto *proxy=dynamic_cast<QAbstractProxyModel *>(m)) {
-                    if (auto *sort=dynamic_cast<QSortFilterProxyModel *>(m)) {
-                        if (sort->sortColumn()==at.column() || !sort->filterRegularExpression().pattern().isEmpty())
-                            return finish("dynamic");
-                    }
                     at=proxy->mapToSource(at);
                     m=proxy->sourceModel();
                 }
@@ -293,6 +344,9 @@ class Gesture final : public QObject {
         if (!model || !approved.isValid()) return finish("rebound");
         auto *item=model->item(permit.row,permit.column);
         if (!item || typeid(*item)!=typeid(QStandardItem)) return finish("unsupported");
+        // 只比较当前地址，不解引用旧项；静默销毁并在原地址重建仍无法单凭地址排除。
+        if (first) itemIdentity=quintptr(item);
+        if (itemIdentity!=quintptr(item)) return finish("item_changed");
         if (approved.model()!=model || link->source!=approved
             || link->projected!=bound.projected || link->owner!=bound.owner || link->chain!=bound.chain
             || !(approved.flags() & Qt::ItemIsEditable) || !(approved.flags() & Qt::ItemIsEnabled)
@@ -302,8 +356,9 @@ class Gesture final : public QObject {
         if (full) {
             for (const auto &other:s->links) {
                 if (&other!=link && other.source==approved) return finish("shared");
+                if (!stablePath(other,approved)) return finish("dynamic");
             }
-            if ((!first && (!shown || !notified)) || !scoped(*s,*link,target,!first,counts))
+            if ((!first && (!shown || !notified)) || !scoped(*s,*link,target,!first,counts,ours))
                 return finish("listener");
         }
         return true;
@@ -311,6 +366,7 @@ class Gesture final : public QObject {
 
     // 真实写入之前保存当下原件，允许此前用户已经确认的其它格变化。写后不盲目回滚未知修改。
     bool publish(int value) {
+        phase=published ? "undo" : "publish";
         QElapsedTimer elapsed;
         elapsed.start();
         if (!verify(true)) return false;
@@ -345,9 +401,7 @@ class Gesture final : public QObject {
         elapsed.start();
         if (done || !verify(false)) return;
         const Primary before;
-        const int n=qMin(tick,12);
-        const QPoint delta=permit.to-permit.from;
-        const QPoint local=permit.from-origin+QPoint(delta.x()*n/12,delta.y()*n/12);
+        const QPoint local=sample(qMin(tick,12))-origin;
         const auto event=tick==0 ? QEvent::MouseButtonPress :
                          tick<=12 ? QEvent::MouseMove : QEvent::MouseButtonRelease;
         const bool down=event!=QEvent::MouseButtonRelease;
@@ -365,6 +419,7 @@ class Gesture final : public QObject {
         if (permit.outcome==Cancel) return finishVoid("cancelled");
         if (!publish(tool->value())) return;
         published=true;
+        phase="committed";
         if (permit.outcome==Commit) return finishVoid("observed");
         QTimer::singleShot(22,this,[this] {
             if (!done && publish(initial)) finish("reversed");
@@ -391,6 +446,7 @@ class Gesture final : public QObject {
                            && first.column()<=permit.column && permit.column<=last.column())
                     invalidate("conflict");
             });
+        ours.items.append({model,notified});
         const auto structure=[this] { invalidate("structure"); };
         for (const auto &node:bound.chain) {
             const auto *m=node.data();
@@ -410,33 +466,131 @@ class Gesture final : public QObject {
     }
 
 public:
-    Gesture(QObject *parent, Read discover) : QObject(parent), read(discover) {}
+    Gesture(QObject *parent, Read discover, Subscriptions &links,
+            std::function<void(const QJsonObject &)> completed)
+        : QObject(parent), read(discover), ours(links), complete(std::move(completed)) {}
 
-    void begin(const QString &spec) {
+    const QWidget *widget() const { return target.data(); }
+    const QPersistentModelIndex &cell() const { return approved; }
+    void reject(const QString &reason) { finish(reason); }
+
+    // 未轮到的目标也必须立即监听。用户修改后复原时，只重读最终值不足以判断资格。
+    bool prepare(const QString &spec, const QSet<const QWidget *> &claimed) {
         QElapsedTimer elapsed;
         elapsed.start();
         root=QApplication::activeWindow();
         if (!parse(spec,permit) || !root || !root->rect().contains(permit.from)
-            || !root->rect().contains(permit.to)) return finishVoid("permission");
+            || !root->rect().contains(permit.to)) return finish("permission");
         target=dynamic_cast<QAbstractSlider *>(root->childAt(permit.from));
         if (!target || root->childAt(permit.to)!=target || !target->styleSheet().isEmpty())
-            return finishVoid("miss");
+            return finish("miss");
+        if (claimed.contains(target)) return finish("overlap");
         origin=target->mapTo(root,QPoint());
         initial=current=target->value();
         tool=privateTool(*target);
-        if (!verify(true,true)) return;
+        if (!verify(true,true)) return false;
         watch();
         timer.setTimerType(Qt::PreciseTimer);
         connect(&timer,&QTimer::timeout,this,&Gesture::advance);
-        timer.start(8);
         setupUs=elapsed.nsecsElapsed()/1000;
+        return true;
+    }
+
+    bool ready() {
+        phase="recheck";
+        return verify(true);
+    }
+
+    void start() {
+        phase="input";
+        timer.start(8);
+    }
+};
+
+// 一次性锚定整组目标。已确认的前一笔不会被后面的失败覆盖，未执行的笔不自动重试。
+class Series final : public QObject {
+    Read discover;
+    Subscriptions observers;
+    QVector<QPointer<Gesture>> queue;
+    QJsonArray results;
+    bool standalone=false, done=false;
+    int requested=0, started=0;
+
+    void stop(const QString &status) {
+        if (done) return;
+        done=true;
+        QJsonObject data{{"kind","series"},{"status",status},{"requested",requested},
+                         {"started",started},{"segments",results}};
+        if (standalone && !results.isEmpty()) data=results.first().toObject();
+        std::puts(QJsonDocument(data).toJson(QJsonDocument::Compact).constData());
+        deleteLater();
+    }
+
+    void next() {
+        if (done) return;
+        if (started==queue.size()) return stop("complete");
+        auto *gesture=queue.at(started).data();
+        if (!gesture) return stop("stopped");
+        if (!gesture->ready()) return;
+        ++started;
+        gesture->start();
+    }
+
+    void completed(int index, QJsonObject report) {
+        if (done) return;
+        report.insert("index",index);
+        results.append(report);
+        const QString status=report["status"].toString();
+        if (status!="observed" && status!="reversed" && status!="cancelled")
+            return stop("stopped");
+        if (started==requested) return stop("complete");
+        QTimer::singleShot(0,this,[this]{ next(); });
+    }
+
+public:
+    Series(QObject *parent, Read read) : QObject(parent), discover(read) {
+        // 正常退出也要交代已经做过的动作，不能因下一笔或待撤回尚未运行就丢掉凭据。
+        connect(qApp,&QCoreApplication::aboutToQuit,this,[this] {
+            if (done) return;
+            if (started>results.size() && queue.value(started-1)) queue.at(started-1)->reject("exiting");
+            else stop("stopped");
+        });
+    }
+
+    void begin(const QString &spec) {
+        const auto parts=spec.split('-');
+        standalone=parts.first()=="drag";
+        requested=(parts.size()-1)/7;
+        if ((!standalone && parts.first()!="series") || (parts.size()-1)%7
+            || (standalone ? requested!=1 : requested<2 || requested>6))
+            return stop("stopped");
+        QSet<const QWidget *> tools;
+        QSet<QPersistentModelIndex> cells;
+        QPointer<const QAbstractItemModel> work;
+        for (int i=0; i<requested; ++i) {
+            auto *g=new Gesture(this,discover,observers,[this,i](const auto &report) { completed(i,report); });
+            queue.append(g);
+            if (!g->prepare("drag-"+parts.mid(i*7+1,7).join('-'),tools)) return;
+            if (!i) work=g->cell().model();
+            if (!work || g->cell().model()!=work) {
+                g->reject("different_source");
+                return;
+            }
+            if (cells.contains(g->cell())) {
+                g->reject("overlap");
+                return;
+            }
+            tools.insert(g->widget());
+            cells.insert(g->cell());
+        }
+        next();
     }
 };
 } // namespace
 
 // 通用插件提供的惟一回调。无宿主数据导出，不按测试名或最终数值选择执行分支。
 void onReady(QObject *lifetime, Read read, const QString &spec) {
-    auto *gesture=new Gesture(lifetime,read);
-    gesture->begin(spec);
+    auto *series=new Series(lifetime,read);
+    series->begin(spec);
 }
 } // namespace discovery

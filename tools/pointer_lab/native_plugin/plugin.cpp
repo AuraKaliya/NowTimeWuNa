@@ -24,8 +24,11 @@ bool permitted(const QString &spec) {
         return false;
     const auto file = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
 #ifdef NOWTIME_GESTURE
-    return file == "gesture_host5.exe" && spec.size() <= 53
-        && QRegularExpression(QStringLiteral("\\Adrag(?:-(?:0|[1-9][0-9]{0,5})){7}\\z")).match(spec).hasMatch();
+    if ((file!="gesture_host5.exe" && file!="portable_host5.exe") || spec.size()>300) return false;
+    // 同一份插件接受完整数值授权，组内每笔均为七字段。启动参数不包含任何完成判据。
+    static const QRegularExpression syntax(QStringLiteral(
+        "\\A(?:drag(?:-(?:0|[1-9][0-9]{0,5})){7}|series(?:(?:-(?:0|[1-9][0-9]{0,5})){7}){2,6})\\z"));
+    return syntax.match(spec).hasMatch();
 #else
     return file == "discovery_host5.exe" && spec == "inspect";
 #endif

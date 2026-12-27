@@ -11,7 +11,8 @@ $params = @{ QtRoot=$QtRoot; Mode='Gesture'; Scale=$Scale }
 $artifacts = (& $build @params -BuildOnly) | ConvertFrom-Json
 $positive = @(foreach ($layer in 0..2) { foreach ($tool in 0..4) { 10*$layer + $tool } })
 $negative = @(1..20 | ForEach-Object { if ($_ -eq 18) { 1802 } else { $_*100 } })
-$scenes = $positive + $negative
+$edges = @(2111,2121,2211,2221,2300,2311,2321,2400,2411,2421,2500,2600,2701,2800,2900)
+$scenes = $positive + $negative + $edges
 
 # Obtain the configured geometry and explicit source grant from an independent plain run.
 $plain = @($scenes | ForEach-Object { @{ Scene=[int]$_; Plain=$true } })
