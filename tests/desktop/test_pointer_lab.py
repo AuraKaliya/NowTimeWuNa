@@ -70,6 +70,34 @@ class PointerLab(TestCase):
             for snapshot, owner in zip(row["snapshots"], row["owner"][-3:], strict=True):
                 self.assertEqual((snapshot[0], snapshot[3]), (owner[0], 293))
 
+    def test_storage_boundary(self):
+        """区分同源、同驱动和跨层可见性，独立工具只能修改临时分支。"""
+        data = self.probe("storage_boundary_probe")
+        rows = data["runs"]
+        self.assertEqual(len(rows), 144)
+        for name, status in (("different_work", "different_work"), ("wrong_connection", "wrong_connection"),
+                             ("different_connection", "different_connection"), ("wrong_grant", "scope"),
+                             ("editor_aba", "interrupted"), ("mapping_aba", "interrupted"),
+                             ("focus_aba", "interrupted"), ("revoked", "expired")):
+            self.assertEqual([r["result"] for r in rows if r["case"] == name], [status]*6)
+        for r in rows:
+            if r["result"] in ("committed", "cancelled"):
+                trace = r["trace"]
+                self.assertEqual(trace[1]["disk"], trace[0]["disk"])
+                self.assertNotEqual(trace[1]["driver"], trace[1]["disk"])
+                if r["result"] == "committed":
+                    self.assertNotEqual(trace[4]["editors"], trace[4]["disk"])
+                self.assertEqual(trace[-1]["editors"], trace[-1]["disk"])
+        self.assertEqual(len(data["motions"]), 6)
+        for motion in data["motions"]:
+            self.assertTrue(all(state[2] for state in motion["owner"][:-1]))
+            self.assertFalse(motion["owner"][-1][2])
+            self.assertEqual([f["value"] for f in motion["frames"]], sum(motion["reference"], []))
+            for i, frame in enumerate(motion["frames"]):
+                self.assertEqual(frame["draft"][i // 5], frame["value"])
+                for reader in ("driver", "models", "editors", "disk"):
+                    self.assertEqual(frame[reader], [620, 620])
+
     def test_pointer_devices(self):
         """两设备的交叉轨迹应保留真实的处理器状态，共用设备的反例须可复现。"""
         data = self.probe("quick_probe")
