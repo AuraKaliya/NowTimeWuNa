@@ -227,7 +227,7 @@ class Companion(QObject):
             with self.voice_turns.lock:
                 if not self.want_audio or self.closing or self.deep or self.native.call:
                     return
-                stamp = self.voice_turns.stamp(kind)
+                stamp = self.voice_turns.stamp(kind, value)
                 epoch = stamp, self.voice_turns.sequence
                 if stamp != self.voice_turns.epoch:
                     return
@@ -236,6 +236,8 @@ class Companion(QObject):
         elif kind == "error" and self.want_audio and not self.deep and not self.native.call:
             # 失去正在使用的纠偏通道时，不得继续提交下一步。
             self.stop.set()
+            with self.voice_turns.lock:
+                self.voice_turns.disarm()
         if not self.closing:
             self.audio.emit(epoch, kind, value)
 
@@ -403,6 +405,8 @@ class Companion(QObject):
             return
         if not enabled and (self.busy or self.pending or self.working) and self.stop.is_set():
             self.hold()
+        if self.session and not enabled:
+            self.session.navigation.reset()
         self.mic_epoch += 1
         self.want_audio = bool(enabled)
         self.voice_turns.supersede(reset=True)
@@ -450,6 +454,8 @@ class Companion(QObject):
                     self._await_continuation()
             elif kind in ("onset", "partial"):
                 if kind == "onset":
+                    if self.session:
+                        self.session.navigation.reset()
                     draft.onset()
                 self.near = not draft.quiet
                 self.heard_until = monotonic() + 3.0
@@ -500,6 +506,8 @@ class Companion(QObject):
         return coordination.direct(self, text)
 
     def supersede_voice(self):
+        if self.session:
+            self.session.navigation.reset()
         self.link.preview()
         if self.deep:
             self.deep.supersede_voice()

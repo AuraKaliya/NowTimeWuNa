@@ -173,7 +173,7 @@
     "skills": ["nowtime-voice", "nowtime-deepseek"],
     "paths": ["nowtime/application/conversation/listening.py", "nowtime/application/conversation/interaction.py", "nowtime/application/conversation/local_intent.py", "nowtime/application/modes/duplex.py",
       "tests/duplex/flows/deep_overlap.py", "CheckDeepSeek.cmd"],
-    "l1": ["tests.duplex.test_listening"]
+    "l1": ["tests.duplex.test_listening", "tests.duplex.test_early_steps"]
   },
   "VoiceCancel": {
     "title": "旧话轮、审批和语音取消",
@@ -192,7 +192,7 @@
     "skills": ["nowtime-deepseek", "nowtime-voice"],
     "paths": ["nowtime/application/modes/duplex.py", "nowtime/adapters/audio/duplex.py",
       "tests/duplex/flows/*", "CheckDeepSeek.cmd"],
-    "l1": ["tests.duplex.test_listening"],
+    "l1": ["tests.duplex.test_listening", "tests.duplex.test_early_steps"],
     "l2": ["tests.duplex.test_deep_link", "tests.voice.test_deep_audio", "tests.providers.test_text_output", "tests.voice.test_voice_cancel"]
   },
   "Provider": {

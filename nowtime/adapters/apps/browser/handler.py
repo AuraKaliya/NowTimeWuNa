@@ -1,5 +1,7 @@
 """独立浏览器后台操作。"""
 
+import re
+
 import pywintypes
 
 from nowtime.application.ports.actions import Match
@@ -13,6 +15,7 @@ from nowtime.core.observation import Capability, DesktopError
 class BrowserHandler(WindowHandler):
     """网页只走独立浏览器的控件复核与页面线程。"""
 
+    supports_early_scroll = True
     parse_final = None  # 控件短句共用通用解析器，实际执行仍由浏览器优先认领。
     prepare_semantic = staticmethod(semantic.prepare_semantic)
 
@@ -48,6 +51,26 @@ class BrowserChecklist:
     knowledge = PACK
     reusable = ("app_browser_checklist",)
     commands = {"app_browser_checklist": "检查协作窗口勾选状态"}
+
+    def live_summary(self, cap, words):
+        """只对已观察到的项目做计数，未覆盖的内容保持未知。"""
+        if self.knowledge.select(cap, words) or "选了" in words or "选中" in words:
+            return cap.state
+        return ""
+
+    def early_scroll(self, words):
+        """提前动作限用户独立说出的单格导航；其它要求原样交给正常理解流程。"""
+        if re.search(r"不要|不对|等等|暂停|停止|取消|别|先不|如果|要是|假如|不要动|[？?]", words):
+            return None
+        part = re.match(r"^(.{1,28}?)[，,。 ]*(?:然后再?|接着|随后)\s*(?=\S{2})", words)
+        if part:
+            for step in (-1, 1):
+                if semantic._matches_words(None, {"type": "page_scroll", "steps": step}, part[1]):
+                    return part[0], step
+
+    def prepare_scroll(self, snap, steps):
+        """定位独立页面的渲染区，不允许提供外部坐标。"""
+        return semantic.prepare_semantic(snap, {"type": "page_scroll", "steps": steps})
 
     def command(self, text):
         """仅接受明确要求查询的本机短句。"""

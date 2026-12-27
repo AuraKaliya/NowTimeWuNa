@@ -131,6 +131,8 @@ class LiveLink:
         c.commands.publish()
         if self.listening_preview:
             self.listening_preview.tick(c, now)
+            if self.listening_preview.words:
+                s.navigation.listen(c, self.listening_preview.words, now)
         if s.stale:
             if c.deep:
                 c.deep.tick(now, None)
@@ -213,6 +215,9 @@ class LiveLink:
             return
         if kind == "error":
             self.fail(value)
+            return
+        if kind == "navigation":
+            s.navigation.deliver(c, *value)
             return
         if kind == "alert_error":
             if s.notice_stop is value:

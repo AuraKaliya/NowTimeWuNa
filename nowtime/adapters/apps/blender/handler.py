@@ -158,6 +158,12 @@ class Blender:
                 VERIFY: "检查刚才创建的物体", READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
                 ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
 
+    def live_summary(self, cap, words):
+        """共享视口摘要来自本轮插件采样，只展示已经读取的部分。"""
+        if READ in cap.commands and (self.knowledge.select(cap, words) or "视口" in words or "场景" in words):
+            return cap.state.split("。")[0]
+        return ""
+
     def parse_local(self, snap, text):
         """只有选中 Blender 单窗或已取得专业能力时才匹配建模指令。"""
         cap = next((c for c in snap.capabilities if c.provider == self.name), None)

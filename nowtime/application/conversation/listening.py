@@ -65,16 +65,37 @@ class VoiceTurns:
         self.epoch = self.sequence = 0
         self.draft = SpeechDraft()
         self.active = None
+        self.raw = self.gate = None
+
+    def disarm(self):
+        """先停资源线程，Qt 事件只负责收尾。"""
+        if self.gate:
+            self.gate.stop.set()
+        self.gate = self.raw = None
+
+    def arm(self, words, job):
+        """拒绝定稿、改口已在排队或停顿拼接出的旧前缀。"""
+        with self.lock:
+            if not self.raw or self.raw != words or self.active != self.epoch:
+                return False
+            self.gate = job
+            return True
 
     def supersede(self, *, reset=False):
         with self.lock:
+            self.disarm()
             self.epoch += 1
             self.draft.reset()
             if reset:
                 self.active = None
 
-    def stamp(self, kind):
+    def stamp(self, kind, value=None):
         """调用方持锁到停止信号已置位，避免旧事件误停新任务。"""
+        if kind == "onset" or (self.gate and kind in ("partial", "final")
+                               and (not isinstance(value, str) or not self.gate.matches(value))):
+            self.disarm()
+        if kind in ("partial", "final"):
+            self.raw = value if kind == "partial" else None
         if kind == "onset":
             self.sequence += 1
         if kind == "onset" or (kind == "partial" and self.active is None):
@@ -94,9 +115,13 @@ class ListeningPreview:
         self.words = ""
         self.deadline = self.requested = 0.0
         self.mark = None
+        self.summary = ""
 
     def clear(self, panel):
         """撤回本轮标记，保留执行器随后接管的指针。"""
+        if self.summary:
+            self.summary = ""
+            panel.preview_text("")
         if self.mark is not None:
             panel.virtual_cursor(None, "")
         self.mark = None
@@ -132,14 +157,20 @@ class ListeningPreview:
         fence = owner.action_fence
         after = max(s.after, fence.finished_at)
         frame = s.feed.latest(max_age=1.0)
-        hit = None
+        hit, summary = None, ""
         if (frame and not s.stale and frame.version == s.latest_version and fence.released.is_set()
                 and frame.created > after and (frame.snapshot is None or s.observes(frame.snapshot))):
+            if s.options.autonomous and frame.snapshot:
+                from nowtime.application.conversation.early import observation
+                summary = observation(s, frame, self.words, after) or ""
             hit = local_intent.mentioned(self.words, frame, after)
             if (not hit and owner.deep and owner.deep.local.reader and frame.image
                     and (not frame.snapshot or frame.snapshot.created > after)):
                 # OCR 只可提供临时位置，不将识别内容加入模型历史。
                 hit = owner.deep.local.resolve(self.words, frame, final=False)
+        if self.summary != summary:
+            self.summary = summary
+            panel.preview_text(summary)
         mark = (hit.position if frame.image else None, "预览 · " + hit.text) if hit and hit.position else None
         if mark != self.mark:
             self.mark = mark

@@ -409,7 +409,7 @@ class Panel(QWidget):
         self.task_button = btn("查看当前任务、软件能力和常用流程", text="任务", kind="tool")
         self.task_menu = QMenu(self.task_button)
         self.task_menu.aboutToShow.connect(self._bind_tasks)
-        for title in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程"):
+        for title in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "切换本次提前滚动"):
             action = self.task_menu.addAction(title)
             action.triggered.connect(lambda checked=False, key=title: self.task_requested.emit(self._menu_facts, key))
         self.task_button.setMenu(self.task_menu)

@@ -29,7 +29,13 @@ def quick(self, facts, text):
     """菜单操作绑定打开菜单时的共享。只读回查不会打断执行、清空草稿或发送模型请求。"""
     if (self.closing or not self.session or self.session.collaboration is not facts
             or self.session.closed.is_set() or text not in (
-                "查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程")):
+                "查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "切换本次提前滚动")):
+        return
+    if text == "切换本次提前滚动":
+        if self.near or self.busy or self.working or self.pending:
+            self.panel.add("请等当前语句和操作结束后切换。", "hint")
+            return
+        self.panel.add(self.session.navigation.toggle(self.session), "hint")
         return
     if answer := local_answer(self, text):
         self.panel.add(answer, "hint")
@@ -38,6 +44,14 @@ def quick(self, facts, text):
 def direct(self, text):
     """处理暂停、改口与正式指令。"""
     intent = realtime.command(text)
+    if self.session and getattr(self.session, "navigation", None) and self.session.navigation.attempt:
+        if intent == "direct":
+            text = self.session.navigation.finish(self, text)
+            if not text:
+                return
+            intent = realtime.command(text)
+        else:
+            self.session.navigation.reset()
     if self.deep and self.stop.is_set() and (self.busy or self.working or self.pending):
         # A weak final can cancel an action before a queued onset/partial
         # ever runs. Clear its UI even for an out-of-band command.

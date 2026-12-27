@@ -155,6 +155,8 @@ class Session:
     def __init__(self, options, notify, factory=None, *, planner=None):
         self.planner = planner
         self.session_id = uuid4().hex
+        from nowtime.application.conversation.early import Navigation
+        self.navigation = Navigation()
         self.collaboration = Collaboration()
         self.routines = ()
         self.candidate = None
@@ -201,6 +203,7 @@ class Session:
 
     def close(self):
         self.closed.set()
+        self.navigation.reset()
         self.collaboration.close()
         self.routines = ()
         self.candidate = None

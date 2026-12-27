@@ -120,7 +120,7 @@ class DeepRoom:
         stamp = None
         if kind in VoiceTurns.KINDS:
             with self.voice_turns.lock:
-                stamp = self.voice_turns.stamp(kind)
+                stamp = self.voice_turns.stamp(kind, value)
                 if stamp != self.voice_turns.epoch or self.c.deep is not self:
                     return
                 if kind == "onset":
@@ -135,6 +135,8 @@ class DeepRoom:
                     self.cut_now()
                 stamp = stamp, self.voice_turns.sequence
         elif kind == "error":
+            with self.voice_turns.lock:
+                self.voice_turns.disarm()
             self.cut_now()
         self.signal.emit(stamp, kind, value)
 
@@ -466,6 +468,7 @@ class DeepRoom:
                 c.activity = ""
         elif kind in VoiceTurns.KINDS:
             if kind == "onset":
+                self.s.navigation.reset()
                 c.link.preview()
                 self.rest.stop()
                 self.draft.onset()
