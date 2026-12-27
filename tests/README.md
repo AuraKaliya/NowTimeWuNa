@@ -91,9 +91,9 @@
 | RunDesktop | desktop，窗口、显示与输入 |
 | RunApps | apps，资源管理器、文件和浏览器 |
 | RunVoice | voice，录放、设备、识别与音频 |
-| RunDuplex | duplex，双工会话和插话 |
+| RunDuplex | duplex，持续输入、预定位和改口 |
 | RunProviders | providers，模型商与流式协议 |
-| RunNative | native，原生音视频和实时工具 |
+| RunNative | native，音画输入、文字回复和实时工具 |
 | RunVision | vision，识字和视觉推理 |
 
 脚本统一位于 `run/`，扩展名为 `.ps1`。各类 `test_*.py` 保留可发现的 unittest 方法。`fixtures/` 管理本类别对象与恢复，`flows/` 管理集成操作。跨类别的无业务判定辅助放在 `support/`。直接运行独立流程使用包名，例如 `python -B -X utf8 -m tests.voice.fixtures.real_speech --help`。不得在导入阶段开始真实操作。
@@ -116,11 +116,11 @@
 - `.\tests\run\RunActions.ps1 -Case COOP-001` 使用合成窗口检查用户接管、相同画面的不同焦点、独立任务继续、依赖改变、取消和复查。完整类别还验证延迟完成只更新进展、重复动作保护、授权失效与状态隔离。
 - `.\tests\run\RunApps.ps1 -Scope RealApps -Case BLENDER-001` 需要 PATH 中有 Blender 5.x。只运行独立后台进程，使用出厂场景，不安装插件。主程序和插件端走实际共享内存、实际视口和操作回执。前台、窗口身份及接管信号由测试提供。通过条件包括状态回读、模式变化、取消、超时、用户先改和只读拒绝。在编辑模式中还要核对单独授权的渲染设置，改变相机和帧范围应使旧结论失效。
 - 在专用空闲桌面执行 `CheckDesktop.cmd --ci`，验证真实后台控件、已经满足的一项不重复点击、另一项实际勾选与整组结果。对照系统输入、焦点和指针变化。后台 Blender 测试无法代替交互桌面验收。
-- `.\build\venv\Scripts\python.exe -B -X utf8 -m tests.duplex.flows.deep_overlap --sweep` 使用已校验的公开语音样本和模拟设备检查短回应、降音、恢复和改口。样本及前置条件见[验收记录](../ACCEPTANCE.md)。
+- `.\build\venv\Scripts\python.exe -B -X utf8 -m tests.duplex.flows.deep_overlap --sweep` 使用公开录音、模拟输入设备、真实识别器与 Qt 队列检查开麦首句、弱声、撤销、预定位和定稿顺序。样本定义与校验见 [real_speech.py](voice/fixtures/real_speech.py)。该专项不操作桌面，不调用模型服务。
 
 ## 运行条件和结果
 
-默认 `Offline` 使用合成输入、模拟设备、受控回环、本地文件和已准备的公开样本。可能使用本机 SAPI、Node 和语音识别。默认清除交互、在线和 OCR 开关。离线预期跳过的专用方法仍逐项列出。缺少实际需要的输入、解释器或跨卷条件按阻塞核对。用例需额外资源时显式传入对应范围和编号。
+默认 `Offline` 使用合成输入、模拟设备、受控回环、本地文件和已准备的公开样本。可能使用本机 Node 和语音识别。默认清除交互、在线和 OCR 开关。离线预期跳过的专用方法仍逐项列出。缺少实际需要的输入、解释器或跨卷条件按阻塞核对。用例需额外资源时显式传入对应范围和编号。
 
 - `Desktop / WATCH-001` 在空闲桌面操作专用窗口。`RealApps / FILE-001` 启动专用资源管理器和测试桌宠，使用合成画面与临时文件。
 - `Device / VISION-001` 先核对 GPU 算子，再验证识字结果和退出。`Online / LIVE-001` 仅在已有授权和服务配置时发送固定问候。上述用例均不由默认离线运行开启。

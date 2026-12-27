@@ -85,7 +85,7 @@ def check(layout, full):
             report["mode"] = c.commands.snapshot().mode
         finally:
             c.close()
-        report["released"] = not c.voice.pending and all(not worker.is_alive() for worker in c.threads)
+        report["released"] = c.voice.wait_closed(2.0) and all(not worker.is_alive() for worker in c.threads)
         if not report["released"]:
             raise RuntimeError("工作线程尚未关闭。")
     return report

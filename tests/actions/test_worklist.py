@@ -116,7 +116,6 @@ class WorkflowTests(TestCase):
                               working=False, near=False, modal=None, steps=[], stop=Event(), action_fence=ActionFence())
         c.native.call = None
         c.commands.generation = 1
-        c.cfg.read_aloud = False
         c.work.side_effect = lambda f, **_: f(c.stop, lambda k, v: c.on_message(1, k, v))
         c.on_message.side_effect = lambda *args: coordination.on_message(c, *args)
         c.cancel.side_effect = lambda: coordination.cancel(c)

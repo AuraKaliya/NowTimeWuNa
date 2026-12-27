@@ -86,7 +86,7 @@ class DecisionTests(unittest.TestCase):
         pic = frame(10, "无关文字", image=jpeg("white"))
         q = "请只回答两个数字。"
         args = (pic, (), q, [], [])
-        settings = dict(provider=providers.LOCAL_VISION, text_reply=True)
+        settings = dict(provider=providers.LOCAL_VISION)
         payload = model._payload(*args, False, **settings)
         parts = payload["messages"][-1]["content"]
         self.assertEqual(parts[-2]["type"], "image_url")
@@ -95,7 +95,7 @@ class DecisionTests(unittest.TestCase):
         self.assertNotIn("tools", payload)
         with self.assertRaises(ValueError):
             model._payload(*args, True, **settings)
-        cloud = model._payload(*args, False, text_reply=True)
+        cloud = model._payload(*args, False)
         self.assertEqual(cloud["messages"][-1]["content"][-1]["type"], "image_url")
         self.assertNotIn("temperature", cloud)
 
@@ -238,7 +238,7 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(self.output.is_closed)
         self.assertFalse(self.events)
 
-    def test_spoken_chunk_before_model_completes_and_can_be_interrupted(self):
+    def test_text_chunk_before_model_completes_and_can_be_interrupted(self):
         class InFlight(httpx.AsyncByteStream):
             async def __aiter__(inner):
                 yield token("先看看。")
@@ -328,7 +328,7 @@ class SessionTests(unittest.TestCase):
 
     def test_text_provider_is_pinned_for_entire_session_even_without_prefetch(self):
         profile = providers.Provider("Local", "http://127.0.0.1:18327/v1", "local-vl", "", True)
-        room = model.FlashSession(profile, text_reply=True)
+        room = model.FlashSession(profile)
         try:
             room.warm()
             self.ask(room=room)
@@ -380,7 +380,7 @@ class SessionTests(unittest.TestCase):
                 raise ERROR("本机视觉服务已停止。")
 
         server = Retired()
-        room = model.FlashSession(providers.LOCAL_VISION, text_reply=True, local_server=server)
+        room = model.FlashSession(providers.LOCAL_VISION, local_server=server)
         try:
             with self.assertRaises(ERROR):
                 self.ask(room=room)

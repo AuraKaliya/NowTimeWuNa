@@ -15,31 +15,32 @@ set "GOOGLE_API_KEY="
 set "NOWTIME_LIVE_DEEPSEEK="
 set "NOWTIME_GUI_TEST="
 set "runtime=%CD%\build\venv\Scripts\python.exe"
-echo NowTime DeepSeek 双工离线自检
+echo NowTime 本机转写与实时协作离线自检
 echo 测试使用本机回环、预录语音、模拟设备与专用窗口。
 echo 不采集真实声音，不使用外部模型。请等待测试窗口自行关闭。
 if not exist "%runtime%" goto setup
 if not exist "build\voice-asr-test.wav" goto sample
-if not exist "build\voice-cue-test.wav" goto sample
-"%runtime%" -X utf8 -u -m unittest tests.duplex.test_deep_floor tests.duplex.test_deep_link tests.providers.test_deep_model tests.providers.test_deep_speech tests.voice.test_deep_audio >"build\deep-flow.log" 2>&1
+if not exist "build\voice-command-weak.wav" goto sample
+if not exist "build\voice-command-hold.wav" goto sample
+"%runtime%" -X utf8 -u -m unittest tests.duplex.test_listening tests.duplex.test_deep_link tests.providers.test_deep_model tests.providers.test_text_output tests.voice.test_deep_audio >"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
-"%runtime%" -X utf8 -u -m unittest tests.duplex.test_interruptions >>"build\deep-flow.log" 2>&1
+"%runtime%" -X utf8 -u -m unittest tests.voice.test_voice_cancel >>"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
-"%runtime%" -X utf8 -u -m tests.duplex.flows.deep_overlap >>"build\deep-flow.log" 2>&1
+"%runtime%" -X utf8 -u -m tests.duplex.flows.deep_overlap --sweep >>"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
 "%runtime%" -X utf8 -u -m tests.duplex.flows.deep_flow >>"build\deep-flow.log" 2>&1
 if errorlevel 1 goto fail
 type "build\deep-flow.log"
 echo.
-echo 自检通过。已验证语音收发、附和与打断、提前合成、长句衔接和窗口操作。
-echo 真实网络和麦克风仍需在 NowTime 的「实时双工」中验收。
+echo 自检通过。已验证起声与弱声撤销、预定位、文字预览和专用窗口操作。
+echo 真实网络和麦克风仍需在 NowTime 的「本机转写」中验收。
 if not "%~1"=="--ci" pause
 exit /b 0
 :setup
 echo 未找到运行环境。请先运行 Setup.ps1。
 goto failed
 :sample
-echo 需要 build\voice-asr-test.wav 和 build\voice-cue-test.wav，来源见 ACCEPTANCE.md。
+echo 需要三段公开录音，来源见 tests/voice/fixtures/real_speech.py。
 goto failed
 :fail
 type "build\deep-flow.log"

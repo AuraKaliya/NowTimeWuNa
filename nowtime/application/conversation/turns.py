@@ -43,8 +43,8 @@ def proposal(snap, action, *, autonomous=False):
     return resolve("actions").propose(plan, autonomous)
 
 
-def conversation(name, history, question, *, text_reply=False):
-    style = "文字回复默认简短，必要时分行。" if text_reply else "回答适合说出来，默认简短，必要时详细。"
+def conversation(name, history, question):
+    style = "文字回复默认简短，必要时分行。"
     prompt = (
         f"你是桌面上的 Live2D 小伙伴「{name}」。用用户的语言，像朋友一样自然交谈，"
         f"{style}用纯文本，少用标记。"
@@ -59,41 +59,8 @@ def conversation(name, history, question, *, text_reply=False):
     ]
 
 
-def segments(buffer, final=False, *, first=False):
-    parts = re.split(r"(?<=[。！？!?\n；])|(?<=\.)(?=\s)", buffer)
-    tail = parts.pop()
-    if first and not parts and not final:
-        # Give TTS a useful clause as soon as possible. Keep decimals and URLs intact.
-        found = re.search(r"[，：；]|,(?=\s)", tail[5:])
-        if found:
-            end = 6 + found.start()
-            parts.append(tail[:end])
-            tail = tail[end:]
-        elif len(tail) >= 30:
-            end = tail.rfind(" ", 12, 30) + 1
-            if not end and re.fullmatch(r"[\u3400-\u9fff]{26}", tail[:26]):
-                end = 26
-            if end:
-                parts.append(tail[:end])
-                tail = tail[end:]
-    while len(tail) > 80:
-        cut = max(tail.rfind("，", 16, 80), tail.rfind(" ", 16, 80)) + 1 or 74
-        parts.append(tail[:cut])
-        tail = tail[cut:]
-    if final:
-        parts.append(tail)
-        tail = ""
-    return [p.strip() for p in parts if p.strip()], tail
-
-
-def speakable(text):
-    text = re.sub(r"https?://\S+", "链接", text)
-    return re.sub(r"[*#_\x60~]", "", text).strip()
-
-
 def chat(provider, messages, stop, post):
-    whole = tail = ""
-    first = True
+    whole = ""
     for token in providers.stream(provider, messages, stop):
         if stop.is_set():
             return
@@ -101,19 +68,8 @@ def chat(provider, messages, stop, post):
             raise ValueError("回复较长，请分段提问。")
         whole += token
         post("chunk", token)
-        ready, tail = segments(tail + token, first=first)
-        for sentence in ready:
-            if stop.is_set():
-                return
-            fragment = speakable(sentence)
-            if fragment:
-                post("say", fragment)
-                first = False
     if not stop.is_set():
-        if tail.strip():
-            post("say", speakable(tail))
-        if not stop.is_set():
-            post("finish", whole.strip())
+        post("finish", whole.strip())
 
 
 def parse_action(answer):
@@ -195,23 +151,6 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
         raise ValueError("刚执行过相同动作，已停止重复操作。请检查窗口。")
     if not stop.is_set():
         post("proposal", item)
-
-
-def narrate(plan: Plan) -> str:
-    """Speak only a local description, never window labels, typed content or JSON."""
-    action = plan.action
-    if action["type"] == "scroll":
-        return "往上滚动。" if action["steps"] > 0 else "往下滚动。"
-    return {
-        "click": "我来点一下。",
-        "drag": "正在拖动。",
-        "open": "正在打开项目。",
-        "move": "正在移动项目。",
-        "copy": "正在复制文件。",
-        "rename": "正在更改文件名。",
-        "type": "正在输入。",
-        "key": "我来按键。",
-    }.get(action["type"], "")
 
 
 def live(

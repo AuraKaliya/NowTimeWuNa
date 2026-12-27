@@ -1,9 +1,9 @@
-"""Real localhost socket, Qt and Win32 UIA. No cloud or physical audio devices."""
+"""使用受控千问回环、模拟麦克风和专用窗口验证工具与改口。"""
 
 from tests.native.fixtures.loopback import loopback, send, take
 from tests.support.offline import offline
 from tests.support.qt import until
-import base64
+import json
 import subprocess
 import sys
 import threading
@@ -14,7 +14,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import numpy as np
 import win32api
 import win32con
 import win32gui as gui
@@ -44,7 +43,7 @@ def test():
     live2d.enableLog(False)
     live2d.init()
     c = Companion(
-        Settings(pos=[1090, 340], read_aloud=True, headphones=True), prefs_path=out / "qa-native.json"
+        Settings(pos=[1090, 340]), prefs_path=out / "qa-native.json"
     )
     w = c.panel
     w.title.setText("离线自检")
@@ -87,21 +86,14 @@ def test():
     with wave.open(str(out / "voice-asr-test.wav")) as f:
         assert f.getframerate() == 16000 and f.getsampwidth() == 2
         voice = f.readframes(16000 * 4)
-    src = np.frombuffer(voice, dtype="<i2")
-    reply = np.interp(np.arange(0, len(src), 2 / 3), np.arange(len(src)), src).astype("<i2").tobytes()
     inbox = deque()
     stop = threading.Event()
-    overlapped = threading.Event()
     clock = None
 
-    def pump(record, render):
+    def pump(record):
         at = time.monotonic()
         while not stop.is_set():
-            buf = bytearray(480)
-            render(buf, 240, None, None)
             block = inbox.popleft() if inbox else bytes(320)
-            if any(block) and any(buf):
-                overlapped.set()
             record(block, 160, None, None)
             at += 0.01
             stop.wait(max(0, at - time.monotonic()))
@@ -115,7 +107,7 @@ def test():
         dlg.secret.setText("temporary-test-secret")
         dlg.engine.setCurrentIndex(1)
         assert not dlg.secret.text()
-        dlg.engine.setCurrentIndex(0)
+        dlg.engine.setCurrentIndex(2)
         dlg.source.setCurrentIndex(1)
         assert dlg.source.currentData()[0] == hwnd
         dlg.mode.setCurrentIndex(2)
@@ -134,34 +126,44 @@ def test():
         return gui.SendMessage(gui.GetDlgItem(hwnd, 106), win32con.BM_GETCHECK, 0, 0)
 
     def fn(ident, name, args):
-        send(peer, {"event_type": "function_call", "name": name, "call_id": ident, "arguments": args})
+        send(peer, {"type": "response.created", "response": {"id": ident}})
+        send(peer, {"type": "response.function_call_arguments.done", "response_id": ident,
+                    "call_id": ident, "name": name, "arguments": json.dumps(args)})
+        send(peer, {"type": "response.done", "response": {"id": ident, "status": "completed"}})
 
     def result(ident):
         from concurrent.futures import ThreadPoolExecutor
 
+        def read():
+            while True:
+                packet = take(peer, skip_media=True)
+                if packet["type"] == "conversation.item.create":
+                    return packet["item"]
+
         with ThreadPoolExecutor(1) as pool:
-            task = pool.submit(take, peer, skip_media=True)
-            until(task.done, 4)
-            row = task.result()
-        assert row["event_type"] == "function_result" and row["call_id"] == ident, row.keys()
-        return row["result"]
+            future = pool.submit(read)
+            until(future.done, 4)
+            item = future.result()
+        assert item["type"] == "function_call_output" and item["call_id"] == ident
+        value = json.loads(item["output"])
+        if value.get("status") != "interrupted":
+            assert take(peer, skip_media=True)["type"] == "response.create"
+            send(peer, {"type": "response.created", "response": {"id": "next" + ident}})
+            send(peer, {"type": "response.done", "response": {"id": "next" + ident, "status": "completed"}})
+            QTest.qWait(80)
+        return value
 
-    def captions(who, content, key):
-        send(peer, {"event_type": "output.transcript.start", "transcript_id": key, "source": who})
-        for a in (content[:2], content[2:]):
-            send(peer, {"event_type": "output.transcript.delta", "transcript_id": key, "text": a})
-        send(peer, {"event_type": "output.transcript.stop", "transcript_id": key})
+    def utterance(ident, words):
+        send(peer, {"type": "input_audio_buffer.speech_started", "item_id": ident})
+        send(peer, {"type": "conversation.item.input_audio_transcription.delta",
+                    "item_id": ident, "text": "", "stash": words})
+        until(lambda: c.near and w.thumbnail.point is not None, 4)
+        send(peer, {"type": "input_audio_buffer.speech_stopped", "item_id": ident})
+        send(peer, {"type": "conversation.item.input_audio_transcription.completed",
+                    "item_id": ident, "transcript": words})
+        until(lambda: not c.near and call.gate.final_text == words)
 
-    def tone():
-        # Existing recorded speech, converted only for the 24 kHz output clock.
-        for i in range(0, 96000, 9600):
-            send(
-                peer,
-                {
-                    "event_type": "output.audio.append",
-                    "data": base64.b64encode(reply[i : i + 9600]).decode("ascii"),
-                },
-            )
+
 
     try:
         assert ours()
@@ -180,7 +182,6 @@ def test():
             patch("sounddevice.RawInputStream") as mic,
             patch("sounddevice.RawOutputStream") as sink,
             patch("nowtime.adapters.audio.voice._load_model", side_effect=AssertionError("ASR")) as asr,
-            patch("nowtime.adapters.audio.voice._Narrator", side_effect=AssertionError("TTS")) as tts,
             patch.object(providers, "stream", side_effect=AssertionError("text provider")) as chat,
         ):
             for stream in (mic, sink):
@@ -192,18 +193,20 @@ def test():
             assert call and w.entry.isReadOnly() and not c.history
             c.panel.add("离线自检 · 预录样本与模拟模型。", "hint")
             peer = peers.get(timeout=4)
-            hello = take(peer)
-            assert hello["event_type"] == "interaction.create" and hello["store"] is False
-            assert hello["model"] == "gemini-live-duplex-1" and len(hello["tools"]) == 2
             assert not mic.called
-            assert peer.request.headers["x-goog-api-key"] == "temporary-test-secret"
+            assert peer.request.headers["authorization"] == "Bearer temporary-test-secret"
+            send(peer, {"type": "session.created"})
+            hello = take(peer)
+            assert hello["type"] == "session.update"
+            assert hello["session"]["modalities"] == ["text"] and len(hello["session"]["tools"]) == 2
+            assert not mic.called
             assert "temporary-test-secret" not in repr(call.engine)
             assert "temporary-test-secret" not in c.prefs_path.read_text(encoding="utf-8")
-            send(peer, {"event_type": "interaction.created", "interaction_id": "offline"})
+            send(peer, {"type": "session.updated", "session": {"modalities": ["text"]}})
             until(lambda: c.listening, 3)
             clock = threading.Thread(
                 target=pump,
-                args=(mic.call_args.kwargs["callback"], sink.call_args.kwargs["callback"]),
+                args=(mic.call_args.kwargs["callback"],),
                 daemon=True,
             )
             clock.start()
@@ -213,20 +216,12 @@ def test():
                 flush=True,
             )
 
-            tone()
-            until(lambda: c.speaking)
             speak()
             until(lambda: c.near)
-            until(lambda: overlapped.is_set())
-            captions("model", "我在看这个测试窗口。", "cap1")
-            captions("user", "点一下测试按钮。", "user1")
-            until(lambda: not inbox and not c.near)
+            until(lambda: not inbox and not c.near, 5)
+            utterance("u1", "点一下测试按钮。")
             until(lambda: call.wire.frames >= 2)
-            assert call.wire.down_bytes == 96000 and call.wire.mic_bytes > 16000
-            print(
-                "PASS overlapping voiced capture and playback, live video, no local ASR or TTS",
-                flush=True,
-            )
+            assert not sink.called and call.wire.mic_bytes > 16000
 
             fn("r1", "read_window", {})
             state = result("r1")
@@ -236,12 +231,11 @@ def test():
             QTest.qWait(120)
             w.grab().save(str(out / "native-review.png"))
             previous = c.stop
-            tone()
             speak()
             until(lambda: not c.pending and c.near)
-            assert previous.is_set() and c.native.call is call and "error" in result("a1")
-            captions("user", "稍等，改成勾选自动换行。", "user2")
+            assert previous.is_set() and c.native.call is call and result("a1")["status"] == "interrupted"
             until(lambda: not inbox and not c.near)
+            utterance("u2", "稍等，改成勾选自动换行。")
             fn("late", "act_window", {"type": "click", "id": button["id"], "ticket": state["ticket"]})
             assert "error" in result("late") and not c.pending and check_box() == 0
             print(
@@ -257,7 +251,6 @@ def test():
             assert target["已勾选"] is False
             count = call.wire.mic_bytes
             frames = call.wire.frames
-            tone()
             fn("a2", "act_window", {"type": "click", "id": target["id"], "ticket": state["ticket"]})
             until(lambda: c.pending is not None, 3)
             state = result("a2")
@@ -267,7 +260,9 @@ def test():
             )
             until(lambda: call.wire.frames > frames)
             assert call.wire.mic_bytes - count > 16000 and c.listening
-            captions("model", "自动换行已经打开。", "cap2")
+            send(peer, {"type": "response.created", "response": {"id": "cap2"}})
+            send(peer, {"type": "response.text.delta", "response_id": "cap2", "delta": "自动换行已经打开。"})
+            send(peer, {"type": "response.done", "response": {"id": "cap2", "status": "completed"}})
             QTest.qWait(300)
             w.grab().save(str(out / "native-flow.png"))
             print(
@@ -292,12 +287,10 @@ def test():
                 speak()
                 until(cancelled.is_set, 1.5)
                 until(lambda: not c.working)
-                assert "error" in result("a3") and check_box() == 1
+                assert result("a3")["status"] == "interrupted" and check_box() == 1
             w.end_live.click()
             assert not c.session and not c.native.call and not w.entry.isReadOnly()
             assert not call.s.feed.latest() and call.closed.is_set()
-            assert take(peer, skip_media=True)["event_type"] == "interaction.complete"
-            send(peer, {"event_type": "interaction.completed"})
             assert call.wire.wait_closed(3) and call.io.wait_closed()
             assert not call.engine.access.key
             print(
@@ -324,11 +317,11 @@ def test():
             send(peer, {"type": "session.created"})
             setup = take(peer)
             assert setup["type"] == "session.update" and not setup["session"].get("tools")
-            send(peer, {"type": "session.updated"})
-            until(lambda: c.listening and mic.call_count == 2 and sink.call_count == 2)
+            send(peer, {"type": "session.updated", "session": {"modalities": ["text"]}})
+            until(lambda: c.listening and mic.call_count == 2 and not sink.called)
             clock = threading.Thread(
                 target=pump,
-                args=(mic.call_args.kwargs["callback"], sink.call_args.kwargs["callback"]),
+                args=(mic.call_args.kwargs["callback"],),
                 daemon=True,
             )
             clock.start()
@@ -342,7 +335,7 @@ def test():
             send(peer, {"type": "response.created", "response": {"id": "q1"}})
             send(
                 peer,
-                {"type": "response.audio_transcript.delta", "response_id": "q1", "delta": "切换成功"},
+                {"type": "response.text.delta", "response_id": "q1", "delta": "切换成功"},
             )
             until(lambda: w.last.toPlainText() == "切换成功")
             c.native.deliver(call, call.epoch, "caption", "旧会话")
@@ -350,7 +343,7 @@ def test():
             w.mic.click()
             assert not c.session and not c.listening and not c.native.call
             assert other.wire.wait_closed(3) and other.io.wait_closed()
-            assert not asr.called and not tts.called and not chat.called and not errors
+            assert not asr.called and not sink.called and not chat.called and not errors
             print(
                 "PASS switch to Qwen audio/video, read-only, typed correction, stale session ignored, mic shutdown",
                 flush=True,

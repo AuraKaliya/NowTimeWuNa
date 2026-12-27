@@ -1,13 +1,11 @@
-"""Offline Qt integration for DeepSeek duplex. Only a disposable Win32 fixture is observable."""
+"""在专用窗口中核对本机预定位、文字预览、改口与定稿后的操作。"""
 
 from tests.support.offline import offline
 from tests.support.qt import title, until
 import os
 import subprocess
 import sys
-import threading
 from contextlib import ExitStack
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -23,7 +21,6 @@ from PySide6.QtWidgets import QApplication
 from nowtime.application.modes import duplex as deep_link
 from nowtime.adapters.models import tool_calls as deep_model
 from nowtime.adapters.windows import foreground as desktop, watch
-from nowtime.application.conversation import turns
 from nowtime.ui.controller import Companion
 from nowtime.ui.dialogs import DeepPicker
 from nowtime.ui.pet import live2d
@@ -32,97 +29,12 @@ from nowtime.ui.style import STYLE
 
 
 class SilentAudio:
-    def __init__(self, emit, headphones, *, adaptive=False, observer=None, input_only=False):
-        self.input_only = input_only
-        self.ducked = False
-        self.adaptive = adaptive
+    def __init__(self, emit, *, observer=None):
         self.emit = emit
-        self.pending = self.closed = False
-        self.blocks = 0
+        self.closed = False
 
     def start(self):
         self.emit("listening", True)
-
-    def set_muted(self, muted):
-        self.muted = muted
-
-    def play(self, data):
-        assert not self.closed and not self.muted and data
-        self.blocks += 1
-        self.pending = True
-        self.emit("speaking", True)
-
-    def duck(self, enabled):
-        self.ducked = enabled
-
-    def stop_playback(self):
-        self.ducked = False
-        if self.pending:
-            self.pending = False
-            self.emit("speaking", False)
-
-    def close(self):
-        self.closed = True
-
-    def wait_closed(self, timeout):
-        return self.closed
-
-
-class SilentSpeaker:
-    def __init__(self, emit, voice):
-        self.emit = emit
-        self.voice = voice
-        self.pending = self.closed = False
-        self.spoken = []
-        self.hidden = None
-        self.prepared = False
-        self.reused = 0
-
-    def prepare(self):
-        assert not self.closed and not self.pending
-        self.prepared = True
-
-    def speculate(self):
-        self.hidden = []
-        return True
-
-    def commit_preview(self):
-        if self.hidden is None:
-            return False
-        pieces, self.hidden = self.hidden, None
-        self.begin()
-        for part in pieces:
-            if part is None:
-                self.finish()
-            else:
-                self.feed(part)
-        return True
-
-    def begin(self):
-        assert not self.closed and not self.pending
-        self.reused += int(self.prepared)
-        self.prepared = False
-        self.pending = True
-
-    def feed(self, text):
-        if self.hidden is not None:
-            self.hidden.append(text)
-            return
-        assert self.pending
-        self.spoken.append(text)
-        self.emit("pcm", bytes(480))
-
-    def finish(self):
-        if self.hidden is not None:
-            self.hidden.append(None)
-            return
-        assert self.pending
-        self.pending = False
-        self.emit("done", None)
-
-    def stop(self):
-        self.pending = self.prepared = False
-        self.hidden = None
 
     def close(self):
         self.closed = True
@@ -135,15 +47,6 @@ def answer(req, *parts):
     for text in parts:
         req.post("chunk", text)
     req.post("finish", "".join(parts))
-
-
-def propose(req, name):
-    snap = req.frame.snapshot
-    ident = next(i for i, node in enumerate(snap.controls, 1) if node.name == name and node.enabled)
-    action = {"type": "click", "id": ident}
-    plan = turns.Plan(snap, action, desktop.describe(snap, action))
-    req.post("proposal", plan)
-    return plan
 
 
 def exercise(c, hwnd, pid, checked):
@@ -175,299 +78,19 @@ def exercise(c, hwnd, pid, checked):
             assert not req.operate and req.frame is None and not req.history
         return req
 
-    def pick(window, early, adaptive):
-        dlg = c.modal
-        assert isinstance(dlg, DeepPicker)
-        dlg.text_reply.setChecked(False)  # Exercise the legacy synthesized speech contract here.
-        assert (
-            dlg.source.currentIndex() == 0 and not dlg.mode.isEnabled() and not dlg.alerts.isEnabled()
-        )
-        if window:
-            dlg.source.setCurrentIndex(1)
-            assert dlg.source.currentData() == (hwnd, title, pid, 0)
-            dlg.mode.setCurrentIndex(2)
-            QTest.qWait(80)
-            assert dlg.grab().save("build/deep-window.png")
-        else:
-            if early:
-                assert dlg.grab().save("build/deep-picker.png")
-            dlg.ok.click()
-            assert dlg.isVisible() and not c.session
-            dlg.voices.setCurrentIndex(1)
-        dlg.early.setChecked(early)
-        dlg.adaptive.setChecked(adaptive)
-        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture-only"}):
-            dlg.ok.click()
-        assert not dlg.isVisible()
-
-    def connect(window, early=True, adaptive=False):
-        QTimer.singleShot(120, lambda: pick(window, early, adaptive))
-        w.deep.click()
-        assert c.deep and w.mic.isChecked() and w.deep.isChecked()
-        until(lambda: c.listening)
-        return c.deep
-
     def preview(room, words):
         room.hear("onset", None)
         room.hear("partial", words)
-        until(lambda: room.partial == words and c.near)
+        until(lambda: room.draft.partial == words and c.near)
         assert not room.preview
         room.hear("quiet", None)
         return take(words)
 
     with patch.object(deep_model, "run", run):
-        voice = connect(False)
-        assert voice.speaker.voice == "tide" and not voice.s.feed
-        original = w.last
-        hello = preview(voice, "听得到吗")
-        answer(hello, "听到", "了。")
-        until(lambda: len(voice.preview.pending) == 3)
-        assert w.last is original and not c.busy and not voice.s.dialogue
-        assert voice.speaker.prepared and not voice.pending
-        assert not voice.speaker.spoken and not voice.io.blocks and not voice.speaker.pending
-        assert voice.speaker.hidden == ["听到", "了。", None]
-        voice.hear("final", hello.question)
-        until(lambda: c.speaking and not c.busy)
-        assert voice.reused == voice.speaker.reused == voice.sent == 1 and not requests
-        assert w.last.toPlainText() == "听到了。" and voice.speaker.spoken == ["听到", "了。"]
-        assert c.listening and voice.io.pending and voice.first_pcm
-        QTest.qWait(190)
-        assert w.grab().save("build/deep-voice.png")
-        print(
-            "PASS voice only, key preflight, preview and speech preconnection reused, simultaneous listening"
-        )
-
-        stale = preview(voice, "说个长故事")
-        stale.post("chunk", "从前")
-        voice.hear("final", stale.question)
-        until(lambda: c.speaking and c.busy)
-        old = voice.active
-        blocks = voice.io.blocks
-        voice.hear("onset", None)
-        assert stale.stop.is_set() and not voice.io.pending and not voice.speaker.pending
-        voice.audio("pcm", bytes(480))
-        assert voice.io.blocks == blocks
-        voice.hear("partial", "讲讲太阳")
-        voice.hear("quiet", None)
-        guess = take("讲讲太阳")
-        answer(guess, "错误预判")
-        until(lambda: len(voice.preview.pending) == 2)
-        voice.hear("final", "改讲月亮")
-        correction = take("改讲月亮")
-        assert guess.stop.is_set() and voice.reused == voice.speaker.reused == 2
-        assert any("从前" in item["content"] for item in correction.dialogue)
-        answer(stale, "过期回复")
-        voice.signal.emit(old, "chunk", "排队的旧回复")
-        answer(correction, "月亮绕地球转。")
-        until(lambda: not c.busy)
-        assert w.last.toPlainText() == "月亮绕地球转。"
-        assert voice.speaker.spoken == ["听到", "了。", "从前", "月亮绕地球转。"]
-        tentative = preview(voice, "开始下一个故事")
-        assert voice.speaker.prepared
-        w.entry.setPlainText("改成打字")
-        assert tentative.stop.is_set() and not voice.speaker.prepared
-        w.go.click()
-        typed = take("改成打字")
-        voice.hear("final", tentative.question)
-        answer(typed, "继续打字。")
-        until(lambda: not c.busy)
-        assert not requests and not typed.stop.is_set() and w.last.toPlainText() == "继续打字。"
-        w.end_live.click()
-        assert not c.session and not c.deep and not c.listening and not voice.s.dialogue
-        assert voice.closed.is_set() and voice.io.closed and voice.speaker.closed
-        print("PASS barge-in cancels playback before Qt, rejects obsolete partial and queued replies")
-
-        room = connect(True, adaptive=True)
-        assert room.s.options.adaptive and not room.s.options.fast
-        assert room.s.options.auto and room.s.options.operate and not room.s.dialogue
-        until(lambda: room.s.latest_version >= 2)
-        first = preview(room, "勾选显示行号")
-        assert not first.dialogue and not first.steps
-        first.post("chunk", "旧提议")
-        propose(first, "显示行号")
-        until(lambda: len(room.preview.pending) == 2)
-        QTest.qWait(750)  # Longer than the automatic navigation timer.
-        assert not c.pending and not c.busy and not room.speaker.spoken
-        assert checked(107) == checked(106) == 0
-        room.hear("final", "点击测试按钮")
-        revise = take("点击测试按钮")
-        assert first.stop.is_set()
-        button = propose(revise, "测试按钮")
-        until(lambda: c.pending is button)
-        QTest.qWait(100)
-        assert w.grab().save("build/deep-review.png")
-        assert w.approve.isVisible() and checked(107) == 0
-        room.hear("onset", None)
-        assert revise.stop.is_set()
-        w.approve.click()
-        assert not c.working
-        until(lambda: c.near and not c.pending)
-        room.hear("partial", "改成自动换行")
-        room.hear("quiet", None)
-        toggle = take("改成自动换行")
-        assert any("测试按钮" in item["content"] for item in toggle.dialogue)
-        toggle.post("chunk", "准备开启换行。")
-        plan = propose(toggle, "自动换行")
-        until(lambda: len(room.preview.pending) == 2)
-        assert not room.speaker.spoken and not c.pending
-        room.hear("final", toggle.question)
-        until(lambda: c.pending is plan)
-        assert room.reused == 1 and room.speaker.spoken == ["准备开启换行。"]
-        assert checked(106) == 0
-        print("PASS speculative tools stay inert, changed final replans, onset invalidates approval")
-
-        after = take(toggle.question)
-        assert checked(106) == 1 and checked(107) == 0
-        assert after.steps == [plan.summary] and after.frame.version > toggle.frame.version
-        assert after.frame.created >= c.action_fence.finished_at
-        assert any(n.name == "自动换行" and n.checked for n in after.frame.snapshot.controls)
-        assert c.listening and room.io.pending and c.speaking
-        answer(after, "自动换行已开启。")
-        until(lambda: not c.busy)
-        assert room.speaker.spoken == ["准备开启换行。", "自动换行已开启。"]
-        assert w.last.toPlainText() == "自动换行已开启。"
-        print("PASS real fixture UIA toggle, duplex playback, fresh observation and execution feedback")
-
-        room.hear("onset", None)
-        room.hear("final", "再确认一下")
-        check = take("再确认一下")
-        check.post("proposal", plan)  # The proposed state still says the checkbox is off.
-        until(lambda: not c.busy or c.pending)
-        assert check.stop.is_set() and not c.pending and checked(106) == 1
-        print("PASS stale checkbox state rejected despite matching target identity")
-
-        entered, cancelled, release = threading.Event(), threading.Event(), threading.Event()
-
-        def blocked(snapshot, action, *, stop, **kwargs):
-            assert (snapshot.hwnd, snapshot.pid) == (hwnd, pid) and kwargs["require_focus"]
-            entered.set()
-            if stop.wait(2):
-                cancelled.set()
-            release.wait(3)
-
-        room.hear("onset", None)
-        room.hear("final", "点击按钮")
-        held = take("点击按钮")
-        proposal = propose(held, "测试按钮")
-        until(lambda: c.pending is proposal)
-        with patch.object(desktop, "execute", blocked):
-            try:
-                w.approve.click()
-                until(entered.is_set, 2)
-                room.hear("onset", None)
-                assert cancelled.wait(1) and not c.action_fence.released.is_set()
-                room.hear("final", "检查当前状态")
-                until(lambda: c.question == "检查当前状态")
-                QTest.qWait(250)
-                assert not requests
-            finally:
-                release.set()
-        current = take("检查当前状态")
-        assert current.frame.created >= c.action_fence.finished_at and current.stop is not held.stop
-        assert not current.steps and checked(106) == 1
-        voice.signal.emit(old, "finish", "其他会话的旧回复")
-        voice.signal.emit(None, "error", "其他会话的错误")
-        answer(current, "仍然开启。")
-        until(lambda: not c.busy)
-        assert w.last.toPlainText() == "仍然开启。" and c.deep is room and not c.pending
-        room.hear("onset", None)
-        room.hear("partial", "停一下")
-        room.hear("quiet", None)
-        room.hear("final", "停一下")
-        until(lambda: not c.near and not c.narrating and not room.partial)
-        assert c.deep is room and not requests
-        w.mic.click()
-        assert not c.deep and not c.session and not w.mic.isChecked()
-        assert not c.listening and not c.speaking and not c.near
-        assert room.closed.is_set() and room.io.closed and room.speaker.closed
-        assert not room.s.dialogue and not room.s.feed.latest() and room.s.feed.wait_closed(2)
-        print(
-            "PASS in-flight cancellation, action fence, session isolation, local pause and mic shutdown"
-        )
-
-        quiet = connect(False, early=False)
-        quiet.hear("onset", None)
-        quiet.hear("partial", "暂定文字")
-        quiet.hear("quiet", None)
-        until(lambda: quiet.quiet)
-        QTest.qWait(250)
-        assert not quiet.speaker.prepared and not quiet.preview and not requests and quiet.sent == 0
-        quiet.hear("final", "正式文字")
-        spoken = take("正式文字")
-        spoken.post("chunk", "第一句")
-        until(lambda: c.busy and c.speaking)
-        w.entry.setPlainText("改用键盘")
-        assert spoken.stop.is_set() and not quiet.io.pending and not c.busy
-        w.go.click()
-        typed = take("改用键盘")
-        answer(typed, "收到。")
-        until(lambda: not c.busy)
-        assert w.last.toPlainText() == "收到。" and quiet.reused == 0 and quiet.sent == 2
-        w.end_live.click()
-        print("PASS optional early requests disabled and typing supersedes speech")
-
-        live = connect(False, adaptive=True)
-        assert live.s.options.fast and live.io.adaptive
-        live.hear("onset", None)
-        live.hear("final", "请讲一段故事")
-        story = take("请讲一段故事")
-        story.post("chunk", "故事开头。")
-        until(lambda: c.speaking and c.busy)
-        live.hear("onset", None)
-        assert live.io.ducked and live.io.pending and not story.stop.is_set()
-        live.hear("partial", "对")
-        until(lambda: live.floor.waiting and live.partial == "对")
-        QTest.qWait(180)
-        assert w.grab().save("build/deep-overlap.png")
-        story.post("chunk", "故事中间。")
-        until(lambda: live.io.blocks == 2)
-        live.hear("quiet", None)
-        live.hear("final", "对")
-        until(lambda: live.floor.kept == 1)
-        assert not live.io.ducked and not story.stop.is_set()
-        live.hear("partial", "对")
-        live.hear("final", "对")
-        QTest.qWait(60)
-        assert not requests and not story.stop.is_set() and c.busy
-        live.hear("onset", None)
-        live.hear("partial", "嗯")
-        until(lambda: live.floor.waiting)
-        live.hear("partial", "嗯但是停一下")
-        until(lambda: story.stop.is_set() and not live.io.pending)
-        live.hear("final", "改成一句话")
-        new = take("改成一句话")
-        story.post("chunk", "过期内容")
-        answer(new, "好。")
-        until(lambda: not c.busy and w.last.toPlainText() == "好。")
-        assert not requests and live.floor.yielded == 1
-        assert live.speaker.spoken == ["故事开头。", "故事中间。", "好。"]
-        w.end_live.click()
-        print("PASS overlap, acknowledgment recovery, repeated transcripts and revised interruption")
-        joined = connect(False, early=False, adaptive=True)
-        for event, value in [
-            ("onset", None),
-            ("partial", "先帮我看一下"),
-            ("quiet", None),
-            ("onset", None),
-            ("final", "先帮我看一下"),
-        ]:
-            joined.hear(event, value)
-        until(lambda: joined.joins == 1)
-        assert joined.prefix and not requests and c.near
-        joined.hear("partial", "这里")
-        joined.hear("quiet", None)
-        joined.hear("final", "这里是什么")
-        merged = take("先帮我看一下 这里是什么")
-        answer(merged, "这一轮只回答一次。")
-        until(lambda: not c.busy)
-        assert not requests and not joined.prefix
-        w.end_live.click()
-        print("PASS decoder final during continued speech is held and joined before submission")
-
-        # The new default has no playback path, even if the global sound flag is set.
         def select_text(local):
             dlg = c.modal
-            assert dlg.text_reply.isChecked() and not dlg.early.isChecked()
+            assert isinstance(dlg, DeepPicker)
+            assert not hasattr(dlg, "spoken_reply") and not dlg.early.isChecked()
             if local:
                 dlg.models.setCurrentIndex(dlg.models.count() - 1)
                 dlg.source.setCurrentIndex(1)
@@ -484,7 +107,7 @@ def exercise(c, hwnd, pid, checked):
         w.deep.click()
         text = c.deep
         until(lambda: c.listening)
-        assert text.io.input_only and text.speaker is None and w.sound.isHidden()
+        assert not hasattr(text, "speaker") and not hasattr(w, "sound")
         candidate = preview(text, "给我解释一下")
         answer(candidate, "第一句", "。")
         until(lambda: w.draft.isVisible())
@@ -528,14 +151,13 @@ def exercise(c, hwnd, pid, checked):
         w.end_live.click()
         assert fourth.stop.is_set()
         print("PASS independent read-only delegation, replacement, cancel and scope close")
-        assert not w.sound.isHidden()
         print("PASS input-only text preview, revision, reuse and no playback")
 
         QTimer.singleShot(90, lambda: select_text(True))
         w.deep.click()
         local = c.deep
         until(lambda: local.s.latest_version >= 2 and c.listening)
-        assert local.channel is None and local.speaker is None and not checked(107)
+        assert local.channel is None and not checked(107)
         local.hear("onset", None)
         local.hear("partial", "勾选显示行号")
         until(lambda: w.thumbnail.point is not None)
@@ -637,7 +259,6 @@ def test():
                     "sounddevice.RawInputStream",
                     "sounddevice.RawOutputStream",
                     "nowtime.adapters.audio.voice._load_model",
-                    "nowtime.adapters.audio.voice._Narrator",
                     "win32api.SetCursorPos",
                     "nowtime.adapters.windows.foreground._send",
                     "nowtime.adapters.windows.watch._monitor_pixels",
@@ -646,7 +267,6 @@ def test():
             ]
             stack.enter_context(patch.object(Settings, "save"))
             stack.enter_context(patch.object(deep_link, "DeepAudio", SilentAudio))
-            stack.enter_context(patch.object(deep_link, "DeepSpeaker", SilentSpeaker))
             stack.enter_context(patch.object(deep_model, "FlashSession", create=True))
             stack.enter_context(patch.object(win32api, "GetAsyncKeyState", return_value=0))
             stack.enter_context(patch.object(desktop, "list_windows", lambda: [(hwnd, title)]))
@@ -655,7 +275,7 @@ def test():
             stack.enter_context(patch.object(desktop, "_observe", fixture_observe))
             stack.enter_context(patch.object(desktop, "_guard", side_effect=fixture_guard))
             stack.enter_context(patch.object(desktop, "_check_hit", fixture_hit))
-            c = Companion(Settings(pos=[1090, 340], read_aloud=True, headphones=True))
+            c = Companion(Settings(pos=[1090, 340]))
             errors = []
 
             def failed(t, exc, tb):

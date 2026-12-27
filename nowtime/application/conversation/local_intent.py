@@ -214,3 +214,34 @@ def resolve(
         plan = turns.Plan(snap, action, service("observation").describe(snap, action))
         return Match("已定位复选框。", pos, plan, frame.version, i)
     return Match("未能核验可操作的显示选项，请手动处理。", pos)
+
+
+def mentioned(words, frame, after):
+    """只读提取当前画面被提及的控件及其状态，不能生成计划或复用为动作参数。"""
+    if not _fresh(frame) or frame.snapshot.created <= after:
+        return None
+    snap = frame.snapshot
+    utterance = _compact(words).casefold()
+    hits = []
+    for index, node in enumerate(snap.controls, 1):
+        label = _compact(node.name).casefold()
+        if 2 <= len(label) <= 100 and label in utterance:
+            hits.append((index, node, label))
+    # 选择最后提及的完整名称。同一结尾优先完整长名称，重名不猜。
+    if not hits:
+        return None
+    index, node, label = max(hits, key=lambda hit: (utterance.rfind(hit[2]) + len(hit[2]), len(hit[2])))
+    if sum(key == label for _, _, key in hits) != 1:
+        return None
+    if _identity(snap, {"type": "click", "id": index}, read_only=True, after=after) is None:
+        return None
+    state = ""
+    for value, yes, no in ((node.checked, "已勾选", "未勾选"), (node.selected, "已选中", "未选中"),
+                           (node.expanded, "已展开", "未展开")):
+        if type(value) is bool:
+            state = " · " + (yes if value else no)
+            break
+    x, y = node.center
+    left, top, right, bottom = snap.rect
+    pos = ((x - left) / max(1, right - left - 1), (y - top) / max(1, bottom - top - 1))
+    return Match("画面中提到的「" + node.name.strip()[:60] + "」" + state, pos)

@@ -57,15 +57,15 @@
 
 | 修改内容 | 指引 |
 | --- | --- |
-| Live2D 模型、头部、嘴型、透明命中区域 | [nowtime-live2d](.agents/skills/nowtime-live2d/SKILL.md) |
-| 流式语音识别、合成、外放回声、双向插话、音量 | [nowtime-voice](.agents/skills/nowtime-voice/SKILL.md) |
+| Live2D 模型、头部、收音与执行状态、透明命中区域 | [nowtime-live2d](.agents/skills/nowtime-live2d/SKILL.md) |
+| 流式语音识别、麦克风、起声和弱声补停 | [nowtime-voice](.agents/skills/nowtime-voice/SKILL.md) |
 | 模型商、密钥来源、SSE、兼容接口 | [nowtime-providers](.agents/skills/nowtime-providers/SKILL.md) |
 | 选窗、UIA、截图、动作、焦点和取消 | [nowtime-desktop](.agents/skills/nowtime-desktop/SKILL.md) |
 | 后台自主操作、整屏定位、虚拟指针与覆盖回归 | [nowtime-background](.agents/skills/nowtime-background/SKILL.md) |
 | 多应用联动、协作浏览器、资源管理器及焦点实测 | [nowtime-apps](.agents/skills/nowtime-apps/SKILL.md) |
 | 持续观察、主动提醒、打断改口与连续操作 | [nowtime-realtime](.agents/skills/nowtime-realtime/SKILL.md) |
-| DeepSeek 双工、停顿预判、语音预连接和实测 | [nowtime-deepseek](.agents/skills/nowtime-deepseek/SKILL.md) |
-| 原生端到端音视频、WebSocket、临时凭证与实时工具 | [nowtime-native](.agents/skills/nowtime-native/SKILL.md) |
+| 本机转写、DeepSeek 预分析、文字和工具实测 | [nowtime-deepseek](.agents/skills/nowtime-deepseek/SKILL.md) |
+| 实时音画输入、纯文字输出、WebSocket、临时凭证与实时工具 | [nowtime-native](.agents/skills/nowtime-native/SKILL.md) |
 | UI、跨线程生命周期和集成验收 | [nowtime-session](.agents/skills/nowtime-session/SKILL.md) |
 
 ## 环境与验收

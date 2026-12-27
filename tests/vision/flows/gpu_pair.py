@@ -59,7 +59,7 @@ def main():
 def exercise():
     reader = gpu_ocr.Worker()
     vision = local_vision.Managed()
-    pool = deep_model.FlashSession(providers.LOCAL_VISION, text_reply=True, local_server=vision)
+    pool = deep_model.FlashSession(providers.LOCAL_VISION, local_server=vision)
     stop = Event()
 
     def read(frame, start, answer):

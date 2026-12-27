@@ -20,8 +20,6 @@ class Settings:
     character: str = ""
     size: int = 388
     pos: list[int] | None = None
-    read_aloud: bool = True
-    headphones: bool = False
     native_engine: int = 0
     pointer_mode: str = "desktop"
     routines: list = field(default_factory=list)
@@ -51,6 +49,8 @@ class Settings:
         try:
             data = json.loads(path.read_text("utf-8"))
             data["profiles"] = [Provider(**d) for d in data["profiles"]]
+            data.pop("read_aloud", None)
+            data.pop("headphones", None)
             cfg = cls(**data)
             if not isinstance(cfg.routines, list):
                 cfg.routines = []
@@ -58,15 +58,14 @@ class Settings:
                 cfg.pointer_mode = "desktop"
             from nowtime.adapters.models.live.protocol import ENGINES
 
-            if type(cfg.native_engine) is not int or not 0 <= cfg.native_engine < len(ENGINES):
+            # 延续已保存的千问编号 1 至 4，0 表示未选择，停用的服务不能自动改选。
+            if type(cfg.native_engine) is not int or not 0 <= cfg.native_engine <= len(ENGINES):
                 cfg.native_engine = 0
             for p in cfg.profiles:
                 validate(p)
             if (
                 type(cfg.active) is not int
                 or type(cfg.size) is not int
-                or type(cfg.read_aloud) is not bool
-                or type(cfg.headphones) is not bool
             ):
                 raise TypeError("Invalid setting type")
             if not 0 <= cfg.active < len(cfg.profiles) or not 200 <= cfg.size <= 900:

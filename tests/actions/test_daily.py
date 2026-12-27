@@ -71,9 +71,9 @@ class DailyTests(TestCase):
 
     def test_duplex(self):
         """双工文字模式只用本房间指定的服务，不用普通聊天配置。"""
-        self.session.options = replace(self.options, deep="text", provider=self.provider, mic=True)
+        self.session.options = replace(self.options, deep=True, provider=self.provider, mic=True)
         room = NS(s=self.session, c=NS(action_fence=self.fence, launch=lambda f: f()),
-                  signal=Mock(), text_reply=True, closed=Event(), sent=0)
+                  signal=Mock(), closed=Event(), sent=0)
         job = duplex.Decision(self.words)
         duplex.DeepRoom._run(room, job, [])
         room.signal.emit.assert_called_with(job, "result", "已核实目标状态。AX-439")
@@ -184,7 +184,7 @@ class DailyTests(TestCase):
     def test_scope(self):
         """共享权限不能由文字覆盖；仅本机、跟随、只读、整屏和原生均无新增权限。"""
         for changes in (dict(autonomous=False), dict(source=replace(self.source, follow=True)),
-                        dict(deep="text", mic=True, provider=None), dict(deep="text", mic=True, provider=LOCAL_VISION),
+                        dict(deep=True, mic=True, provider=None), dict(deep=True, mic=True, provider=LOCAL_VISION),
                         dict(source=Source(monitor=7, interactive=True)), dict(native=True, mic=True)):
             self.assertRaises(ValueError, replace, self.options, **changes)
         for provider in (None, LOCAL_VISION):

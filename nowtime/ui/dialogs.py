@@ -11,10 +11,8 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFileDialog,
-    QFrame,
     QFormLayout,
     QLineEdit,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QStyle,
@@ -29,7 +27,7 @@ from nowtime.adapters.vision.ocr import gpu_ocr
 from nowtime.adapters.vision import local_vision
 from nowtime.application import session as realtime
 from nowtime.adapters.models.live.protocol import ENGINES, Access, LiveError
-from nowtime.adapters.models.compatible import LOCAL_VISION, PRESETS, check_credentials, validate
+from nowtime.adapters.models.compatible import LOCAL_VISION, check_credentials, validate
 from nowtime.core.profiles import Provider, ProviderError
 from nowtime.adapters.settings import DEFAULT_MODEL
 from nowtime.application.ports.settings import validate_character
@@ -63,22 +61,6 @@ class Switch(QCheckBox):
             x = rect.right() - knob - 2 if self.isChecked() else rect.left() + 2
             p.setBrush(QColor("white"))
             p.drawEllipse(QRectF(x, rect.top() + 2, knob, knob))
-
-
-class ReplyButton(QPushButton):
-    """同一时刻只选一种回复方式，按下已选的按钮不会清空选择。"""
-
-    def __init__(self, text, glyph):
-        super().__init__(text)
-        self.setObjectName("reply")
-        self.setCheckable(True)
-        self.setAutoDefault(False)
-        self.setIcon(icon(glyph, "#3C5290"))
-        self.setCursor(Qt.PointingHandCursor)
-
-    def nextCheckState(self):
-        """只处理用户选择，允许控制器在切换时同步对侧按钮。"""
-        self.setChecked(True)
 
 
 class Disclosure(QWidget):
@@ -120,8 +102,8 @@ class Dialog(QDialog):
                 {
                     "单次操作": "pointer",
                     "实时协作": "live",
-                    "语音对话": "deep",
-                    "音视频通话": "native",
+                    "本机转写": "deep",
+                    "实时音画输入": "native",
                 }.get(title, "sliders"),
                 "#4656C6",
             ).pixmap(22, 22)
@@ -271,7 +253,7 @@ class Preferences(Dialog):
         models.addLayout(test)
         models.addStretch()
         general = QWidget()
-        self.tabs.addTab(general, "角色与语音")
+        self.tabs.addTab(general, "角色与输入")
         prefs = box(general, True, 14, (0, 14, 0, 0))
         prefs.addWidget(label("Live2D 角色"))
         self.file = QLineEdit()
@@ -291,12 +273,9 @@ class Preferences(Dialog):
             label("只打开可信的本地 Cubism 角色包，保留同目录下的模型、贴图和动作文件。", "sub", True)
         )
         prefs.addSpacing(12)
-        self.headphones = Switch("使用耳机 · 跳过扬声器回声处理")
-        self.headphones.setChecked(cfg.headphones)
-        prefs.addWidget(self.headphones)
         prefs.addWidget(
             label(
-                "朗读时也可以插话。外放时请保留回声处理。实时协作使用语音转写，音视频通话会持续发送声音及所选画面。",
+                "麦克风默认在本机转写。仅通过实时音画输入连接千问时，才会持续发送声音及所选画面。",
                 "sub",
                 True,
             )
@@ -427,7 +406,6 @@ class Preferences(Dialog):
         self.cfg.active = sum(1 for j, item in enumerate(self.cfg.profiles) if j < i and item.base_url)
         self.cfg.profiles = [v for v in self.cfg.profiles if v.base_url]
         self.cfg.character = self.file.text()
-        self.cfg.headphones = self.headphones.isChecked()
         super().accept()
 
 
@@ -743,9 +721,7 @@ class LivePicker(SharedPicker):
         self.visual_memory.setToolTip("只在本机保存已核验的步骤类别和大致方位。可说“清除当前软件的探索经验”。")
         self.visual_explore.toggled.connect(self.update_info)
         self.visual_memory.toggled.connect(self.update_info)
-        self.voice = Switch(
-            "开启双向语音 · 说话可随时打断" if cfg.read_aloud else "开启麦克风 · 点扬声器可恢复朗读"
-        )
+        self.voice = Switch("开启麦克风 · 说话时预定位，随时改口")
         self.voice.setChecked(panel.mic.isChecked())
         self.alerts = Switch("画面变化时主动提醒我")
         for cb in (self.images, self.visual_explore, self.gestures, self.visual_memory, self.voice, self.alerts):
@@ -852,19 +828,9 @@ class DeepPicker(SharedPicker):
     show_monitors = True
 
     def __init__(self, panel, cfg):
-        super().__init__(panel, "语音对话")
+        super().__init__(panel, "本机转写")
         self.result_options = None
-        self.main.addWidget(label("回复方式", "option"))
-        replies = QFrame(objectName="segments")
-        segment = box(replies, gap=3, margins=(4, 4, 4, 4))
-        self.text_reply = ReplyButton(" 文字回复", "message")
-        self.spoken_reply = ReplyButton(" 语音回复", "deep")
-        for option in (self.text_reply, self.spoken_reply):
-            segment.addWidget(option, 1)
-        self.text_reply.toggled.connect(lambda on: self.spoken_reply.setChecked(not on))
-        self.spoken_reply.toggled.connect(lambda on: self.text_reply.setChecked(not on))
-        self.text_reply.setChecked(True)
-        self.main.addWidget(replies)
+        self.main.addWidget(label("转写后使用的模型", "option"))
         self.models = Choice()
         self.models.setAccessibleName("文字回复服务")
         names = Counter(p.name for p in cfg.profiles)
@@ -876,10 +842,6 @@ class DeepPicker(SharedPicker):
         self.models.addItem("仅本机 · 听写与控件指令", None)
         self.models.setCurrentIndex(cfg.active)
         self.main.addWidget(self.models)
-        self.voices = Choice()
-        self.voices.addItem("海星   ·   女声", "stella")
-        self.voices.addItem("暗潮   ·   男声", "tide")
-        self.main.addWidget(self.voices)
         self.main.addWidget(label("共享范围", "option"))
         self.scope()
         self.rule = label("", "sub", True)
@@ -893,12 +855,8 @@ class DeepPicker(SharedPicker):
             self.ocr.setText("本机识字 · 尚未安装")
             self.ocr.setToolTip("可选组件，安装方法见项目说明中的本机识字。")
         self.ocr.toggled.connect(self.update_info)
-        self.adaptive = Switch("智能插话 · 简短附和时继续讲，改口时停下")
-        self.adaptive.setChecked(True)
         self.early = Switch("停顿时提前分析 · 可能增加请求")
         self.early.setChecked(False)
-        self.fast = Switch("提前合成语音 · 仅限只读，可能增加费用")
-        self.fast.setChecked(True)
         self.alerts = Switch("主动跟进画面变化 · 最多每 5 秒一次")
         self.main.addWidget(self.alerts)
         self.topic = QLineEdit()
@@ -906,27 +864,24 @@ class DeepPicker(SharedPicker):
         self.topic.setPlaceholderText("例如，出现报错就提醒我（可选）")
         self.main.addWidget(self.topic)
         self.advanced = Disclosure(self, "更多对话选项")
-        for item in (self.ocr, self.adaptive, self.early, self.fast):
+        for item in (self.ocr, self.early):
             self.advanced.items.addWidget(item)
         self.main.addWidget(self.advanced)
         self.notice = label("", "hint", True)
-        self.audible = cfg.read_aloud
-        self.footer("开始对话", self.notice)
+        self.footer("开启麦克风", self.notice)
         self.source.currentIndexChanged.connect(self.source_changed)
         self.mode.currentIndexChanged.connect(self.update_info)
         self.alerts.toggled.connect(self.update_info)
         self.early.toggled.connect(self.update_info)
-        self.fast.toggled.connect(self.update_info)
-        self.text_reply.toggled.connect(self.backend_changed)
         self.models.currentIndexChanged.connect(self.backend_changed)
         self.populate()
 
     def backend_changed(self):
-        self.early.setChecked(not self.text_reply.isChecked() or self.provider() == LOCAL_VISION)
+        self.early.setChecked(self.provider() == LOCAL_VISION)
         self.source_changed()
 
     def provider(self):
-        return self.models.currentData() if self.text_reply.isChecked() else PRESETS[0]
+        return self.models.currentData()
 
     def source_changed(self):
         self.source.setItemText(0, "仅麦克风   ·   不读取屏幕")
@@ -947,25 +902,18 @@ class DeepPicker(SharedPicker):
 
     def update_info(self):
         src = self.source.currentData()
-        writing = self.text_reply.isChecked()
         p = self.provider()
-        self.models.setVisible(writing)
         self.models.setToolTip(escape(p.model) if p else "不调用对话模型")
-        self.voices.setVisible(not writing)
-        self.adaptive.setVisible(not writing)
-        self.ocr.setVisible(bool(writing and src and not self.text_only.isChecked()))
-        can_prefetch = p is not None and self.mode.currentIndex() != 3 and not (writing and self.mode.currentIndex())
+        self.ocr.setVisible(bool(src and not self.text_only.isChecked()))
+        can_prefetch = p is not None and not self.mode.currentIndex()
         self.early.setVisible(can_prefetch)
-        self.early.setText(
-            "停顿时发送暂定转写 · 可能增加请求" if writing else "停顿时提前分析 · 可能增加请求"
-        )
+        self.early.setText("停顿时发送暂定转写 · 可能增加请求")
         self.ok.setEnabled(not (src and src[3] and p and not p.vision))
         self.rule.setText(
             self.permission() if src else "可随时插话。需要一起看屏幕时，再选择窗口。"
         )
         self.topic.setVisible(self.alerts.isChecked())
-        self.fast.setVisible(not writing and self.early.isChecked() and self.mode.currentIndex() == 0)
-        self.advanced.setVisible(any(not w.isHidden() for w in (self.ocr, self.adaptive, self.early, self.fast)))
+        self.advanced.setVisible(any(not w.isHidden() for w in (self.ocr, self.early)))
         content = "转写文字"
         if can_prefetch and self.early.isChecked():
             content += "（含暂定转写）"
@@ -985,19 +933,13 @@ class DeepPicker(SharedPicker):
                 note += ("可按本机指令操作目标控件、文件和已授权的软件对象。" if self.mode.currentIndex() == 3
                          else "仅可操作已核验的复选框。")
             note += "按 Esc 结束。"
-        elif writing:
+        else:
             note = f"接收方　{p.name}  ·  {p.base_url}\n声音留在本机，按需发送{content}。"
             if p == LOCAL_VISION:
                 note += "小模型只回答问题，操作由本机核对。"
             if self.early.isChecked() and not self.mode.currentIndex():
                 note += "预览会随改口撤回。"
             note += "按 Esc 结束。"
-        else:
-            note = f"接收方　DeepSeek  ·  按调用量计费\n声音留在本机，发送{content}，由服务合成语音。关麦或按 Esc 结束。"
-            if can_prefetch and self.early.isChecked():
-                note += "已开启提前分析" + ("和提前合成" if not self.mode.currentIndex() and self.fast.isChecked() else "") + "，可能增加费用。"
-            if not self.audible:
-                note += "当前已静音，点扬声器开启语音。"
         self.notice.setText(note)
         self.adjustSize()
 
@@ -1018,7 +960,6 @@ class DeepPicker(SharedPicker):
         src = self.source.currentData()
         scope = self.selected_source(not self.text_only.isChecked()) if src else None
         mode = self.mode.currentIndex()
-        writing = self.text_reply.isChecked()
         self.result_options = realtime.Options(
             scope,
             operate=bool(mode),
@@ -1028,14 +969,10 @@ class DeepPicker(SharedPicker):
             mic=True,
             alerts=self.alerts.isChecked(),
             topic=self.topic.text().strip(),
-            deep="text" if writing else self.voices.currentData(),
-            provider=p if writing else None,
-            ocr=bool(
-                writing and scope and scope.vision and self.ocr.isEnabled() and self.ocr.isChecked()
-            ),
-            early=p is not None and mode != 3 and self.early.isChecked() and not (writing and mode),
-            adaptive=writing or self.adaptive.isChecked(),
-            fast=not writing and not mode and self.early.isChecked() and self.fast.isChecked(),
+            deep=True,
+            provider=p,
+            ocr=bool(scope and scope.vision and self.ocr.isEnabled() and self.ocr.isChecked()),
+            early=p is not None and not mode and self.early.isChecked(),
         )
         super().accept()
 
@@ -1045,13 +982,13 @@ class NativePicker(SharedPicker):
     show_monitors = True
 
     def __init__(self, panel, cfg):
-        super().__init__(panel, "音视频通话")
+        super().__init__(panel, "实时音画输入")
         self.result_options = None
-        self.read_aloud = cfg.read_aloud
-        self.main.addWidget(label("通话服务", "option"))
+        self.main.addWidget(label("文字回复与工具调用", "option"))
         self.engine = Choice()
         self.engine.addItems([e.name for e in ENGINES])
-        self.engine.setCurrentIndex(cfg.native_engine)
+        self.engine.setPlaceholderText("选择千问模型和地域")
+        self.engine.setCurrentIndex(cfg.native_engine - 1)
         self.main.addWidget(self.engine)
         self.detail = label("", "sub", True)
         self.main.addWidget(self.detail)
@@ -1094,11 +1031,14 @@ class NativePicker(SharedPicker):
         if self.secret.text().strip():
             self.keys.setText("临时密钥 · 仅供本次连接\n退出后不保留")
         else:
-            self.keys.setText("密钥来源 · " + ENGINES[self.engine.currentIndex()].key)
+            self.keys.setText("密钥来源 · DASHSCOPE_API_KEY")
         self.adjustSize()
 
     def selected(self):
-        profile = ENGINES[self.engine.currentIndex()]
+        index = self.engine.currentIndex()
+        if not 0 <= index < len(ENGINES):
+            raise LiveError("请先选择支持文字输出的千问模型和地域。")
+        profile = ENGINES[index]
         key = self.secret.text().strip()
         space = self.workspace.text().strip() if profile.workspace else ""
         if not key and not space:
@@ -1115,16 +1055,18 @@ class NativePicker(SharedPicker):
         self.workspace.clear()
         self.secret.setEnabled(True)
         self.workspace.setEnabled(True)
+        if self.engine.currentIndex() < 0:
+            self.check.setEnabled(False)
+            self.detail.setText("请选择服务和地域。未选择时不会连接。")
+            self.workspace.hide()
+            self.keys.clear()
+            self.update_info()
+            return
         engine = self.selected()
         self.workspace.setVisible(engine.workspace)
         self.info.hide()
         self.check.setEnabled(True)
-        if engine.duplex:
-            spec = "同时看、听、说，支持语音改口。偏重英语，中文表现可能波动。"
-        elif engine.region:
-            spec = "流式音视频与原声回复，支持语音打断和打字改口。密钥需匹配地域。"
-        else:
-            spec = "支持中文、语音打断和打字改口。采用轮流发言。"
+        spec = "仅文字回复，可随时说话或打字改口。密钥需匹配地域。"
         self.detail.setText(spec)
         self.engine.setToolTip(engine.model)
         try:
@@ -1149,10 +1091,9 @@ class NativePicker(SharedPicker):
             self.permission() + (" 提议 15 秒后失效。" if self.mode.currentIndex() == 1 else "")
         )
         data = "声音和所选画面" + ("、窗口控件" if self.mode.currentIndex() else "")
-        dest = "阿里云百炼" if self.selected().region else "Google Gemini"
+        dest = "阿里云百炼"
         self.notice.setText(
-            f"连接后持续向 {dest} 发送{data}。视频约每秒 1 帧，静音时仍可能计费。请先告知在场人员。按 Esc 或关麦结束。"
-            + ("当前喇叭静音。" if not self.read_aloud else "")
+            f"连接后持续向 {dest} 发送{data}。视频约每秒 1 帧，无对话时仍可能计费。请先告知在场人员。按 Esc 或关麦结束。"
         )
         self.adjustSize()
 

@@ -169,39 +169,39 @@
     "cases": ["BLENDER-001"]
   },
   "Interruption": {
-    "title": "语音插话、附和与改口判断",
+    "title": "实时输入、预定位与改口撤回",
     "skills": ["nowtime-voice", "nowtime-deepseek"],
-    "paths": ["nowtime/application/modes/interruptions.py", "nowtime/application/modes/floor.py", "nowtime/application/modes/duplex.py",
+    "paths": ["nowtime/application/conversation/listening.py", "nowtime/application/conversation/interaction.py", "nowtime/application/conversation/local_intent.py", "nowtime/application/modes/duplex.py",
       "tests/duplex/flows/deep_overlap.py", "CheckDeepSeek.cmd"],
-    "l1": ["tests.duplex.test_interruptions", "tests.duplex.test_deep_floor"]
+    "l1": ["tests.duplex.test_listening"]
   },
   "VoiceCancel": {
     "title": "旧话轮、审批和语音取消",
     "skills": ["nowtime-voice"],
-    "paths": ["nowtime/application/modes/duplex.py", "nowtime/application/session.py", "nowtime/adapters/audio/turn_audio.py", "nowtime/application/conversation/turns.py"],
+    "paths": ["nowtime/application/conversation/listening.py", "nowtime/application/modes/duplex.py", "nowtime/application/session.py", "nowtime/adapters/audio/turn_audio.py", "nowtime/application/conversation/turns.py"],
     "l2": ["tests.voice.test_voice_cancel"]
   },
   "Audio": {
-    "title": "音频、识别、回放与回声处理",
+    "title": "麦克风、起声检测和流式识别",
     "skills": ["nowtime-voice"],
     "paths": ["nowtime/adapters/audio/*", "tests/voice/fixtures/*", "requirements-voice.txt"],
     "l2": ["tests.voice.test_voice", "tests.voice.test_duplex", "tests.voice.test_deep_audio", "tests.voice.test_native_audio"]
   },
   "Duplex": {
-    "title": "双工、预连接、预合成与迟到事件",
+    "title": "持续输入、预定位与迟到事件",
     "skills": ["nowtime-deepseek", "nowtime-voice"],
-    "paths": ["nowtime/application/modes/duplex.py", "nowtime/adapters/audio/duplex.py", "nowtime/adapters/models/deepseek/*",
-      "tests/duplex/flows/*", "tools/diagnostics/verify_duplex.py", "CheckDeepSeek.cmd"],
-    "l1": ["tests.duplex.test_interruptions", "tests.duplex.test_deep_floor"],
-    "l2": ["tests.duplex.test_deep_link", "tests.voice.test_deep_audio", "tests.providers.test_deep_speech", "tests.voice.test_voice_cancel"]
+    "paths": ["nowtime/application/modes/duplex.py", "nowtime/adapters/audio/duplex.py",
+      "tests/duplex/flows/*", "CheckDeepSeek.cmd"],
+    "l1": ["tests.duplex.test_listening"],
+    "l2": ["tests.duplex.test_deep_link", "tests.voice.test_deep_audio", "tests.providers.test_text_output", "tests.voice.test_voice_cancel"]
   },
   "Provider": {
     "title": "模型接口、兼容协议与凭据边界",
     "skills": ["nowtime-providers"],
-    "paths": ["nowtime/adapters/models/compatible.py", "nowtime/adapters/models/tool_calls.py", "nowtime/adapters/models/deepseek/*",
+    "paths": ["nowtime/adapters/models/compatible.py", "nowtime/adapters/models/tool_calls.py",
       "tests/providers/fixtures/*", "tools/diagnostics/*deepseek.py", "CheckDeepSeek.cmd"],
     "l1": ["tests.providers.test_providers"],
-    "l2": ["tests.providers.test_deep_model", "tests.providers.test_deep_speech"],
+    "l2": ["tests.providers.test_deep_model", "tests.providers.test_text_output"],
     "cases": ["LIVE-001"]
   },
   "Native": {

@@ -33,7 +33,11 @@ class Review(TestCase):
     def test_missing_final_or_wrong_target(self):
         """暂定输入、模型修改参数、越序执行均不能通过。"""
         g = self.gate
-        for words in ("", "把缩放调到20", "依次展开分类、把缩放调到20"):
+        g.arm()
+        self.assertNotIn("ticket", g.observe())
+        with self.assertRaises(DesktopError):
+            g.propose(dict(ticket="", type="set_range", id=2, value=50))
+        for words in ("把缩放调到20", "依次展开分类、把缩放调到20"):
             g.arm(words)
             with self.assertRaises(DesktopError):
                 g.propose(dict(ticket=g.observe()["ticket"], type="set_range", id=2, value=50))

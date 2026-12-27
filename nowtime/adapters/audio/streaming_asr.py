@@ -1,4 +1,4 @@
-"""Streaming local speech recognition with optional 24 kHz reply playback."""
+"""设备与推理分开调度，仅向应用提供输入事件与转写。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from time import monotonic
 
 from nowtime.adapters.audio import voice
 from nowtime.adapters.audio.duplex import RATE
-from nowtime.adapters.audio.pcm import AudioObserver, NativeAudio
+from nowtime.adapters.audio.pcm import NativeAudio
 
 # At 20 ms per packet, never decode more than 600 ms behind the speaker.
 _LIMIT = 30
@@ -17,31 +17,13 @@ _LAG = "本地语音识别积压，已停止收音。请降低系统负载后重
 
 
 class DeepAudio:
-    """One session. The device worker never runs inference or waits for a transcript.
+    """每条识别流独占麦克风，模型推理不阻塞起声和停止通知。"""
 
-    emit runs on the calling worker, so it must enqueue UI work without blocking.
-    Only recognized text and device events reach emit. A separate optional local
-    observer receives aligned microphone and playback samples without any network I/O.
-    input_only sessions never open a speaker, even if the user toggles mute.
-    """
-
-    def __init__(
-        self,
-        emit: voice.EventSink,
-        headphones=False,
-        *,
-        adaptive=False,
-        observer: AudioObserver | None = None,
-        input_only=False,
-    ):
+    def __init__(self, emit: voice.EventSink, *, observer=None):
+        """不对外公开麦克风原始音频。"""
         self._emit = emit
-        self._io = NativeAudio(
-            self._device,
-            headphones=headphones,
-            adaptive=adaptive,
-            observer=observer,
-            input_only=input_only,
-        )
+        self._observer = observer
+        self._io = NativeAudio(self._device)
         self._cv = threading.Condition()
         self._closed = False
         self._started = False
@@ -67,6 +49,8 @@ class DeepAudio:
                     # Don't splice discontinuous speech into a possible desktop command.
                     self._finish(_LAG)
                     return
+                if self._observer:
+                    self._observer(value)
                 self._queue.append((self._generation, monotonic(), value))
                 self._cv.notify()
                 return
@@ -79,8 +63,6 @@ class DeepAudio:
                     return
                 self._listening = True
             if kind == "onset":
-                # Notify the owner before recognition completes. In adaptive mode it
-                # must decide whether to duck or stop, and cancel stale actions now.
                 self._generation += 1
             self._emit(kind, value)
 
@@ -113,22 +95,6 @@ class DeepAudio:
         except Exception:
             self._finish("本地语音识别不可用，请检查识别模型及运行环境，必要时运行 Setup.ps1。")
 
-    def play(self, pcm24: bytes):
-        self._io.play(pcm24)
-
-    def duck(self, enabled: bool):
-        self._io.duck(enabled)
-
-    def stop_playback(self):
-        self._io.stop_playback()
-
-    def set_muted(self, muted: bool):
-        self._io.set_muted(muted)
-
-    @property
-    def pending(self):
-        return self._io.pending
-
     def _finish(self, error=None):
         with self._cv:
             if self._closed:
@@ -141,8 +107,6 @@ class DeepAudio:
                 self._emit("error", error)
             if self._listening:
                 self._listening = False
-                self._emit("level", 0.0)
-                self._emit("speaking", False)
                 self._emit("listening", False)
 
     def close(self):

@@ -28,21 +28,16 @@ def _identifier(value):
 class QwenCodec:
     """One instance per connection. Call only on the socket's event loop."""
 
-    def __init__(self, model: str, voice: str, instructions: str, tools: list[dict]):
+    def __init__(self, instructions: str, tools: list[dict]):
         self._config = {
-            "modalities": ["text", "audio"],
+            "modalities": ["text"],
             "instructions": instructions,
             "audio": {
                 "input": {"format": {"type": "pcm", "sample_rate": 16000}},
-                "output": {"format": {"type": "pcm", "sample_rate": 24000}},
             },
             "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
             "turn_detection": {"type": "server_vad", "silence_duration_ms": 500},
         }
-        if model.startswith("qwen3.8-"):
-            self._config["audio"]["output"]["voice"] = voice or "Tina"
-        else:
-            self._config["voice"] = voice or "Tina"
         if tools:
             self._config["tools"] = [{"type": "function", "function": t} for t in tools]
         self._tools = {t["name"] for t in tools}
@@ -104,6 +99,11 @@ class QwenCodec:
     def text(self, text: str) -> Packets:
         if not self._ready or not text.strip():
             return []
+        # 键盘接管后，已开始的语音定稿不能替换新指令。
+        if self._input_id:
+            self._retired_inputs.append(self._input_id)
+            self._input_id = None
+            self._confirmed = ""
         result = self.interrupt()
         item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
         result.extend([self._packet("conversation.item.create", item=item), self._generate()])
@@ -191,7 +191,7 @@ class QwenCodec:
             self._confirmed = value
         events = [("heard", delta)] if delta else []
         if final:
-            events.append(("heard_end", True))
+            events.append(("heard_end", value))
         elif isinstance(packet.get("stash"), str) and packet["stash"]:
             events.append(("heard_preview", packet["stash"]))
         return events
@@ -231,6 +231,17 @@ class QwenCodec:
 
     def _receive(self, packet) -> Events:
         t = packet["type"]
+        # 必须在允许打开麦克风前确认输出类型。运行中协议变化也立即中止。
+        if t == "session.updated" and packet.get("session", {}).get("modalities") != ["text"]:
+            return [("error", "千问未确认纯文字输出，本次连接已停止。")]
+        parts = [packet.get("part") or {}, packet.get("item") or {}]
+        for item in packet.get("response", {}).get("output", []):
+            parts.append(item)
+            parts.extend(item.get("content", []))
+        if t.startswith(("response.audio", "response.output_audio")) or any(
+            part.get("type") in ("audio", "output_audio") for part in parts
+        ):
+            return [("error", "实时服务返回了未请求的音频，本次连接已停止。")]
         event_id = packet.get("event_id")
         if isinstance(event_id, str) and event_id:
             if event_id in self._seen_events:
@@ -240,7 +251,7 @@ class QwenCodec:
             # A response can finish while our cancel travels to the server.
             if packet.get("error", {}).get("event_id") in self._cancel_ids:
                 return []
-            return [("error", "千问实时请求未成功，请检查地域、工作空间、模型、音色及额度。")]
+            return [("error", "千问实时请求未成功，请检查地域、工作空间、模型及额度。")]
         if t == "session.created" and not self._created:
             self._created = True
             return [("send", self._packet("session.update", session=self._config))]
@@ -261,7 +272,7 @@ class QwenCodec:
             self._barrier = True
             return events + [("speech_start", True)]
         if t == "input_audio_buffer.speech_stopped":
-            if self._input_id and packet.get("item_id", self._input_id) != self._input_id:
+            if packet.get("item_id") in self._retired_inputs or (self._input_id and packet.get("item_id", self._input_id) != self._input_id):
                 return []
             self._barrier = False
             return [("speech_end", True)]
@@ -289,17 +300,12 @@ class QwenCodec:
             return self._ended(response) if response.get("id") == self._response else []
         if packet.get("response_id") != self._response:
             return []
-        if t == "response.audio.delta":
-            pcm = base64.b64decode(packet["delta"], validate=True)
-            if len(pcm) % 2:
-                return [("error", _BAD)]
-            return [("audio", pcm)] if pcm else []
-        if t in ("response.audio_transcript.delta", "response.text.delta"):
+        if t == "response.text.delta":
             delta = packet.get("delta")
             if isinstance(delta, str) and delta and self._caption_type in ("", t):
                 self._caption_type = t
                 return [("caption", delta)]
-        if t in ("response.audio_transcript.done", "response.text.done"):
+        if t == "response.text.done":
             if self._caption_type == t.removesuffix("done") + "delta":
                 self._caption_type = ""
                 return [("caption_end", True)]

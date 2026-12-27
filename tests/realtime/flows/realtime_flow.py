@@ -40,7 +40,7 @@ def test():
     app.setQuitOnLastWindowClosed(False)
     live2d.enableLog(False)
     live2d.init()
-    c = Companion(Settings(pos=[1090, 340], read_aloud=True), prefs_path=out / "qa-live.json")
+    c = Companion(Settings(pos=[1090, 340]), prefs_path=out / "qa-live.json")
     w = c.panel
     errors = []
 
@@ -160,7 +160,6 @@ def test():
             patch.object(desktop, "_send", side_effect=AssertionError("no injected input")),
             patch.object(providers, "stream", answer),
             patch.object(c.voice, "listen"),
-            patch.object(c.voice, "say") as speak,
             patch.object(desktop, "list_windows", lambda: [(hwnd, title)]),
             patch.object(watch, "_monitor_pixels", side_effect=AssertionError("no monitor access")),
             patch("sounddevice.RawInputStream", side_effect=AssertionError("no actual mic")),
@@ -203,7 +202,7 @@ def test():
             current = c.session
             w.mic.click()
             c.on_audio("listening", True)
-            assert w.sound.isChecked()
+            assert not hasattr(w, "sound")
             say("慢一点")
             until(lambda: c.busy)
             old = c.generation
@@ -223,7 +222,7 @@ def test():
             recent = str(calls[-1])
             assert "测试按钮" in recent and "尚未执行" in recent
             assert read_label() == "测试提示"
-            assert speak.called
+            assert c.listening
             print("PASS interrupt in-flight inference and redirect an unapproved plan", flush=True)
 
             say("点击测试按钮")

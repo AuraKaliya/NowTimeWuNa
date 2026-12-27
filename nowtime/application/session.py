@@ -76,10 +76,8 @@ class Options:
     alerts: bool = False
     topic: str = field(default="", repr=False)
     native: Engine | None = None
-    deep: str = ""
+    deep: bool = False
     early: bool = False
-    adaptive: bool = False
-    fast: bool = False
     autonomous: bool = False
     # Text rooms deliberately allow a fully local, no-provider configuration.
     provider: Provider | None = None
@@ -89,10 +87,6 @@ class Options:
     visual_explore: bool = False
     visual_memory: bool = False
     visual_gestures: tuple[str, ...] = ()
-
-    @property
-    def text_reply(self):
-        return self.deep == "text"
 
     @property
     def mode(self):
@@ -120,29 +114,23 @@ class Options:
             from nowtime.core.profiles import LOCAL_VISION
 
             if (not self.autonomous or not self.source or not self.source.hwnd or self.source.follow
-                    or self.native or self.text_reply and self.provider in (None, LOCAL_VISION)):
+                    or self.native or self.deep and self.provider in (None, LOCAL_VISION)):
                 raise ValueError("逐步规划需要使用对话模型、固定窗口和自主操作权限。")
-        if (self.adaptive or self.fast) and not self.deep:
-            raise ValueError("请先选择实时双工。")
-        if self.fast and (not self.early or self.operate):
-            raise ValueError("仅在提前分析且未授权操作时可提前合成。")
+        if self.early and not self.deep:
+            raise ValueError("提前分析仅适用于本机转写。")
         if self.source is None and (not self.deep or self.operate or self.alerts):
             raise ValueError("请先选择需要共享的窗口。")
-        if self.deep and (self.deep not in ("stella", "tide", "text") or not self.mic or self.native):
-            raise ValueError("双工会话配置无效。")
-        if not self.text_reply and (self.provider is not None or self.ocr):
-            raise ValueError("仅文字回复会话可选择模型和本机识字。")
-        if self.text_reply:
+        if type(self.deep) is not bool or self.deep and (not self.mic or self.native):
+            raise ValueError("本机转写配置无效。")
+        if not self.deep and (self.provider is not None or self.ocr):
+            raise ValueError("请在本机转写中单独选择模型和本机识字。")
+        if self.deep:
             from nowtime.core.profiles import LOCAL_VISION
 
             if self.provider == LOCAL_VISION and self.alerts:
                 raise ValueError("本机小模型暂不支持自动提醒。")
-            if (
-                self.fast
-                or (self.provider is None and (self.early or self.alerts))
-                or (self.early and self.operate)
-            ):
-                raise ValueError("文字回复会话配置无效。")
+            if (self.provider is None and (self.early or self.alerts)) or (self.early and self.operate):
+                raise ValueError("提前分析需要只读会话和可用的模型。")
             if self.ocr and not (self.source and self.source.vision):
                 raise ValueError("本机识字需要授权画面。")
             if self.provider and self.source and self.source.vision and not self.provider.vision:
@@ -393,17 +381,23 @@ class Session:
         return self.notice_stop, replace(frame, changed=True), (previous,) if previous else ()
 
     def owns(self, snap):
+        """操作必须另有授权，能观察对象不等于获准改变它。"""
+        return (self.options.operate and self.observes(snap)
+                and (not self.source.monitor or self.source.interactive))
+
+    def observes(self, snap):
+        """匹配当前共享来源，在只读状态也能复核本机预览的对象身份。"""
         from nowtime.core.observation import Screen
 
         src = self.source
-        if self.closed.is_set() or not src or not self.options.operate:
+        if self.closed.is_set() or not src or not snap:
             return False
         if src.peers:
             from nowtime.core.observation import Group
 
             return isinstance(snap, Group) and snap.source == src and self.options.autonomous
         if src.monitor:
-            return src.interactive and isinstance(snap, Screen) and snap.monitor == src.monitor
+            return isinstance(snap, Screen) and snap.monitor == src.monitor
         if src.follow:
             # Snapshots only enter this feed through the family's validated sampler.
             latest = self.feed.latest(max_age=1.5)

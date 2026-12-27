@@ -407,7 +407,7 @@ def run(tasks, typing, *, suite=None, meter=None):
     if cfg.provider != tool_calls.FLASH:
         raise RuntimeError("当前未选择许可范围内的官方 Flash 服务。")
     compatible.check_credentials(cfg.provider)
-    cfg = Settings(profiles=[cfg.provider], read_aloud=False)
+    cfg = Settings(profiles=[cfg.provider])
     report = {"构建": live_tasks.build_id(), "模型": cfg.provider.model, "并发": typing,
               "计划": [t["id"] for t in tasks], "任务": [], "已退出": False}
     if suite:

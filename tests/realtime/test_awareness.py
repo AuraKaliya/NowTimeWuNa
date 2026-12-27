@@ -94,19 +94,17 @@ class AwarenessTests(unittest.TestCase):
 
     def test_read_only_chat_never_dispatches_action(self):
         self.call("chat", question="这是什么？", reply=['{"type":"click","id":1}'])
-        self.assertTrue(all(kind in ("chunk", "say", "finish") for kind, _ in self.events))
+        self.assertTrue(all(kind in ("chunk", "finish") for kind, _ in self.events))
 
-    def test_first_clause_is_spoken_before_last_chunk(self):
+    def test_first_text_is_visible_before_last_chunk(self):
         def response():
             yield "你可以先打开设置，"
-            self.assertIn(("say", "你可以先打开设置，"), self.events)
+            self.assertIn(("chunk", "你可以先打开设置，"), self.events)
             yield "然后选择字体。"
 
         self.call("chat", question="怎么操作？", reply=response())
         self.assertEqual(self.events[-1], ("finish", "你可以先打开设置，然后选择字体。"))
-        self.assertEqual(
-            [v for k, v in self.events if k == "say"], ["你可以先打开设置，", "然后选择字体。"]
-        )
+        self.assertEqual([k for k, _ in self.events], ["chunk", "chunk", "finish"])
 
     def test_correction_carries_history_and_only_validated_snapshot(self):
         self.call(
@@ -129,7 +127,6 @@ class AwarenessTests(unittest.TestCase):
         event, proposal = self.events[-1]
         self.assertEqual(event, "proposal")
         self.assertIs(proposal.snapshot, self.current.snapshot)
-        self.assertNotIn("编译失败", turns.narrate(proposal))
         self.assertNotIn("say", [kind for kind, _ in self.events])
 
     def test_act_observational_answer_is_done(self):

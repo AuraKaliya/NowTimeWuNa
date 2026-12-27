@@ -8,13 +8,11 @@ import io
 import threading
 import wave
 from contextlib import ExitStack, contextmanager
-from pathlib import Path
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 from nowtime.adapters.audio.duplex import FRAME, FRAME_BYTES, RATE, SILENCE
-from nowtime.adapters.audio.pcm import OUT_BYTES, OUT_FRAME, OUT_RATE, _Downsample
 
 
 ROOT = PROJECT_ROOT
@@ -70,15 +68,10 @@ def _pcm(name):
                 raise ValueError("Unexpected microphone fixture format")
             pcm = file.readframes(file.getnframes())
     else:
-        # Both pinned clips are mono 24 kHz float WAV. Convert with the same
-        # low-pass filter used by the production AEC reference path.
+        # 公开样本为 24 kHz 浮点 PCM，在测试端转换为麦克风采样率。
         samples = np.frombuffer(raw, dtype="<f4", offset=raw.index(b"data") + 8)
-        source = (samples.astype(float) * 32768).round().clip(-32768, 32767).astype("<i2").tobytes()
-        down = _Downsample()
-        pcm = b"".join(
-            down.process(source[i : i + OUT_BYTES].ljust(OUT_BYTES, b"\0"))
-            for i in range(0, len(source), OUT_BYTES)
-        )
+        data = np.interp(np.arange(0, len(samples), 1.5), np.arange(len(samples)), samples)
+        pcm = (data * 32768).round().clip(-32768, 32767).astype("<i2").tobytes()
     return pcm[_CUES[name][4] * FRAME_BYTES :]
 
 
@@ -86,13 +79,13 @@ class RecordedSpeech:
     """Temporary virtual sound card for Voice or DeepAudio, driven in real time.
 
     Enter before opening the session and close it after audio workers stop.
-    Set read_aloud=False on the test Companion. No output is sent to hardware.
+    Any attempt to open a playback device fails this check.
     """
 
     def __init__(self):
         self.samples = {n: _pcm(n) for n in _CUES}
         self.started_at = self.first_voice_at = self.finished_at = 0.0
-        self._input = self._output = None
+        self._input = None
         self._active = None
         self._offset = 0
         self._closed = threading.Event()
@@ -104,7 +97,7 @@ class RecordedSpeech:
     def __enter__(self):
         try:
             self._stack.enter_context(patch("sounddevice.RawInputStream", self._capture))
-            self._stack.enter_context(patch("sounddevice.RawOutputStream", self._sink))
+            self.output = self._stack.enter_context(patch("sounddevice.RawOutputStream", side_effect=AssertionError))
             self._thread.start()
             return self
         except BaseException:
@@ -116,6 +109,7 @@ class RecordedSpeech:
         self._thread.join(3)
         self._stack.close()
         if not typ:
+            self.output.assert_not_called()
             if self._thread.is_alive():
                 raise AssertionError("Virtual device failed to stop")
             if self.error:
@@ -123,9 +117,6 @@ class RecordedSpeech:
 
     def _capture(self, **opts):
         return self._connect("_input", RATE, **opts)
-
-    def _sink(self, **opts):
-        return self._connect("_output", OUT_RATE, **opts)
 
     @contextmanager
     def _connect(self, slot, rate, *, callback, samplerate, channels, dtype, blocksize, **_):
@@ -164,7 +155,7 @@ class RecordedSpeech:
 
     def _tick(self):
         with self._lock:
-            render, push = self._output, self._input
+            push = self._input
             block = SILENCE
             if push and self._active is not None:
                 now = monotonic()
@@ -181,8 +172,6 @@ class RecordedSpeech:
                 if self._offset >= len(self._active):
                     self._active = None
                     self.finished_at = now
-        if render:
-            render(bytearray(OUT_BYTES), OUT_FRAME, None, None)
         if push:
             push(block, FRAME, None, None)
 

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from time import monotonic
 
-from nowtime.application.ports.registry import resolve as service
 from nowtime.application.ports.runtime import mailbox, QTimer
 
 from nowtime.application.conversation import turns
+from nowtime.application.conversation.listening import ListeningPreview
 from nowtime.application.actions.worklist import advance
 from nowtime.application.actions import daily
 from nowtime.application.modes.duplex import DeepRoom
@@ -19,6 +19,7 @@ class LiveLink:
     def __init__(self, owner):
         self.owner = owner
         self.current = None
+        self.listening_preview = None
         self.update_ready = mailbox(self.deliver)
         self.timer = QTimer(self)
         self.timer.setInterval(160)
@@ -31,6 +32,7 @@ class LiveLink:
         c.history.clear()
         w = c.panel
         s = self.current = Session(options, self.update_ready.emit)
+        self.listening_preview = ListeningPreview(s)
         if options.autonomous:
             from nowtime.application.routines import restore
 
@@ -39,10 +41,8 @@ class LiveLink:
         c.dock()
         w.scope_title.setText("正在连接…")
         w.scope_text.setText("Esc 停止共享")
-        if options.source is None and options.text_reply:
+        if options.source is None:
             tip = "麦克风在本机转写，不读取屏幕。可直接说话或打字，按 Esc 结束。"
-        elif options.source is None:
-            tip = "仅语音模式。麦克风在本机转写，可以直接插话。按 Esc 结束。"
         elif options.operate:
             tip = "已开启连续导航。" if options.auto else "每步操作都会先征求确认。"
             tip += "说“停一下”或直接提出修改。"
@@ -75,7 +75,7 @@ class LiveLink:
                 c.deep = DeepRoom(c, s)
                 c.deep.begin()
             except Exception:
-                self.fail("双工语音初始化失败，请检查本地语音组件。")
+                self.fail("本机转写初始化失败，请检查本地语音组件。")
                 return
         elif options.native:
             w.live.setChecked(False)
@@ -90,9 +90,16 @@ class LiveLink:
         c.refresh()
         w.entry.setFocus()
 
+    def preview(self, words=""):
+        """共享一个可撤销的预定位入口，空文本终止当前预览。"""
+        if self.listening_preview:
+            self.listening_preview.revise(self.owner, words)
+
     def end(self):
         s = self.current
         if s:
+            self.preview()
+            self.listening_preview = None
             self.current = None
             self.timer.stop()
             if self.owner.deep:
@@ -122,6 +129,8 @@ class LiveLink:
             self.fail("采样中断，未使用旧画面。")
             return
         c.commands.publish()
+        if self.listening_preview:
+            self.listening_preview.tick(c, now)
         if s.stale:
             if c.deep:
                 c.deep.tick(now, None)
@@ -161,11 +170,10 @@ class LiveLink:
             return
         if (
             c.busy
-            or c.narrating
             or c.near
             or c.modal
             or c.pending
-            or (c.deep and (c.deep.floor.waiting or c.deep.preview or c.deep.prefix))
+            or (c.deep and (c.deep.preview or c.deep.draft.prefix))
             or (c.deep and c.deep.analysis and c.deep.analysis.active)
             or now < c.not_before
             or c.panel.entry.toPlainText().strip()
@@ -178,11 +186,7 @@ class LiveLink:
         if not packet:
             return
         cancel, frame, previous = packet
-        provider = (
-            s.options.provider
-            if s.options.text_reply
-            else (service("tool_calls").FLASH if c.deep else c.cfg.provider)
-        )
+        provider = s.options.provider if c.deep else c.cfg.provider
         if provider is None:
             s.stop_notice()
             return
@@ -221,15 +225,10 @@ class LiveLink:
         if s.notice_stop is not token or token.is_set():
             return
         s.acknowledge(token)
-        if text and text != s.last_note and not (c.busy or c.near or c.narrating):
+        if text and text != s.last_note and not (c.busy or c.near):
             s.last_note = text
             c.panel.add("观察到  " + text, "hint")
             s.remember("assistant", text)
-            if c.cfg.read_aloud:
-                if c.deep:
-                    c.deep.alert(text)
-                else:
-                    c.voice.say(turns.speakable(text))
         c.refresh()
 
     def request(self):

@@ -98,13 +98,11 @@ def main():
             st.enter_context(patch(path, side_effect=AssertionError(path)))
             for path in (
                 "sounddevice.RawOutputStream",
-                "nowtime.application.modes.duplex.DeepSpeaker",
                 "nowtime.adapters.windows.watch.Watch",
                 "nowtime.adapters.windows.foreground.execute",
-                "nowtime.adapters.audio.voice._Narrator",
             )
         ]
-        c = Companion(Settings(headphones=True, read_aloud=True))
+        c = Companion(Settings())
         timer = Paint(events)
         c.panel.draft.installEventFilter(timer)
         worker = None
@@ -112,15 +110,14 @@ def main():
             c.link.begin(
                 realtime.Options(
                     None,
-                    deep="text",
+                    deep=True,
                     mic=True,
-                    adaptive=True,
                     early=True,
                     provider=providers.LOCAL_VISION,
                 )
             )
             r = c.deep
-            assert r and r.vision and not r.s.feed and r.speaker is None
+            assert r and r.vision and not r.s.feed and not hasattr(r, "speaker")
 
             def stamped(job, kind, value):
                 if kind in ("quiet", "final", "onset", "chunk", "finish", "error"):

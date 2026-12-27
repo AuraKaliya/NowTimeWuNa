@@ -77,7 +77,7 @@ def check(deep):
 
     label = "DeepAudio" if deep else "Voice"
     with RecordedSpeech() as card:
-        device = DeepAudio(record, headphones=False, adaptive=True) if deep else voice.Voice(record)
+        device = DeepAudio(record) if deep else voice.Voice(record)
         try:
             if deep:
                 device.start()
@@ -85,7 +85,7 @@ def check(deep):
                 device.listen(True)
             wait("listening", 12)
             sleep(0.35)
-            # The adaptive detector often misses the weak command on a cold
+            # The onset detector often misses the weak command on a cold
             # stream. Keep that fixture first, then test normal onset and correction.
             for cue, expected in (("weak", "暂停"), ("hold", "暂停"), ("redirect", "星期三")):
                 events.clear()

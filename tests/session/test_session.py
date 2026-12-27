@@ -17,12 +17,12 @@ class SessionTests(unittest.TestCase):
         self.p = providers.PRESETS[0]
         self.target = turns.Target(42, "empty fixture", 22, False)
 
-    def test_voice_chunks_and_complete_history(self):
+    def test_text_chunks_and_complete_history(self):
         chunks = ["我在", "这里。就", "绪！", "再见"]
         messages = []
         with patch.object(providers, "stream", return_value=iter(chunks)):
             turns.chat(self.p, [], self.stop, lambda k, v: messages.append((k, v)))
-        self.assertEqual([v for k, v in messages if k == "say"], ["我在这里。", "就绪！", "再见"])
+        self.assertNotIn("say", [k for k, _ in messages])
         self.assertEqual(messages[-1], ("finish", "".join(chunks)))
 
     def test_cancelled_chat_never_finishes(self):

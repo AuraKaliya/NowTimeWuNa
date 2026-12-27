@@ -54,7 +54,7 @@ class Turn:
                           narrating=False, not_before=0, target=None, reply=None, steps=[], text="", listening=False)
         c.commands.generation = 0
         type(c).generation = PropertyMock(side_effect=lambda: c.commands.generation)
-        c.cfg.provider, c.cfg.read_aloud, c.native.call = tool_calls.FLASH, False, None
+        c.cfg.provider, c.native.call = tool_calls.FLASH, None
         c.panel.entry.toPlainText.return_value = ""
         c.panel.add.side_effect = self.message
         c.link = Mock(owner=c, current=s, fail=self.fail)

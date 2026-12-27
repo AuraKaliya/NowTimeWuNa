@@ -29,7 +29,7 @@ class LocalTests(TestCase):
         self.session = realtime.Session(
             realtime.Options(
                 self.source,
-                deep="text",
+                deep=True,
                 mic=True,
                 operate=True,
                 ocr=True,
@@ -99,17 +99,15 @@ class LocalTests(TestCase):
         c = Mock(
             closing=False,
             busy=False,
-            narrating=False,
             near=False,
             modal=False,
             pending=None,
             not_before=0,
         )
         c.panel.entry.toPlainText.return_value = ""
-        c.deep = Mock(preview=None, prefix="", analysis=None)
-        c.deep.floor.waiting = False
+        c.deep = Mock(preview=None, draft=SimpleNamespace(prefix=""), analysis=None)
         c.launch.side_effect = lambda f: f()
-        link = SimpleNamespace(current=s, owner=c)
+        link = SimpleNamespace(current=s, owner=c, listening_preview=None)
         with patch("nowtime.application.modes.standard.turns.live") as send:
             LiveLink.tick(link)
         self.assertIs(send.call_args.args[0], profile)

@@ -110,7 +110,7 @@ def _choice(data: dict) -> tuple[str, bool]:
         raise ProviderError("回复已被截断，请缩短上下文或问题。")
     if reason and reason != "stop":
         raise ProviderError("模型未正常完成回复，请调整提问或模型。")
-    # Never pass reasoning_content, tool calls, or internal fields to TTS / the action parser.
+    # Never pass reasoning_content, tool calls, or internal fields to the UI or action parser.
     message = item.get("delta") or item.get("message") or {}
     text = message.get("content") or ""
     if not isinstance(text, str):

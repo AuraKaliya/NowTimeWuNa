@@ -324,8 +324,6 @@ def setup(c, mode, windows):
     ):
         dlg = (LivePicker if mode == "live" else DeepPicker)(c.panel, c.cfg)
         dlg.setAttribute(Qt.WA_ShowWithoutActivating)
-        if mode == "deep":
-            dlg.text_reply.setChecked(False)
         dlg.source.setCurrentIndex(1)
         dlg.mode.setCurrentIndex(3)
         dlg.peers[0].setCurrentIndex(1)
@@ -339,7 +337,7 @@ def setup(c, mode, windows):
             dlg.voice.setChecked(True)
         dlg.accept()
         options = dlg.result_options
-        assert options.text_reply == (mode == "text")
+        assert options.deep == (mode != "live")
         assert options.mic and options.autonomous and not options.source.vision
         assert options.source.hwnd == primary.hwnd
         assert tuple(s.hwnd for s in options.source.peers) == (second.hwnd, third.hwnd)
@@ -460,12 +458,7 @@ def check_flow(c, card, mode, live, web, files, base):
             guard.enter_context(patch("httpx.AsyncClient.send", side_effect=AssertionError("No HTTP")))
             guard.enter_context(patch.object(deep_model.FlashSession, "warm"))
         traps = []
-        if mode == "text":
-            traps.append(
-                guard.enter_context(
-                    patch("sounddevice.RawOutputStream", side_effect=AssertionError("No speaker"))
-                )
-            )
+        traps.append(guard.enter_context(patch("sounddevice.RawOutputStream", side_effect=AssertionError("No speaker"))))
         for obj, name in [
             (d, "activate"),
             (d, "_send"),
@@ -582,7 +575,7 @@ def main():
             files.startup_activated,
             flush=True,
         )
-        c = Companion(Settings(pos=[30, 250], read_aloud=False))
+        c = Companion(Settings(pos=[30, 250]))
         try:
             QTest.qWait(240)
             check_flow(c, card, args.mode, args.live, web, files, base)

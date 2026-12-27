@@ -15,7 +15,7 @@ set "GOOGLE_API_KEY="
 set "NOWTIME_LIVE_DEEPSEEK="
 set "NOWTIME_GUI_TEST="
 set "runtime=%CD%\build\venv\Scripts\python.exe"
-echo NowTime 原生音视频离线自检
+echo NowTime 实时音画输入离线自检
 echo 测试使用本机回环、预录语音、模拟模型与专用窗口。
 echo 不采集真实声音，不使用外部模型。请等待测试窗口自行关闭。
 if not exist "%runtime%" goto setup
@@ -24,8 +24,8 @@ if not exist "build\voice-asr-test.wav" goto sample
 if errorlevel 1 goto fail
 type "build\native-flow.log"
 echo.
-echo 自检通过。已验证双向音视频、打断、改口、窗口操作和模型切换。
-echo 真实网络和麦克风仍需在 NowTime 的「原生音视频」中验收。
+echo 自检通过。已验证音画输入与文字回复、打断、改口、窗口操作和模型切换。
+echo 真实网络和麦克风仍需在 NowTime 的「实时音画输入」中验收。
 if not "%~1"=="--ci" pause
 exit /b 0
 :setup

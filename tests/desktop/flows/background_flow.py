@@ -44,7 +44,7 @@ def test(live=False):
     app.setQuitOnLastWindowClosed(False)
     live2d.enableLog(False)
     live2d.init()
-    c = Companion(Settings(pos=[1090, 340], read_aloud=False), prefs_path=out / "qa-background.json")
+    c = Companion(Settings(pos=[1090, 340]), prefs_path=out / "qa-background.json")
     w = c.panel
     errors = []
 

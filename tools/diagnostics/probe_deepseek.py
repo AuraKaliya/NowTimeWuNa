@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import base64
 import hashlib
 import io
@@ -23,7 +22,6 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from nowtime.adapters.models.live.wire import DirectConnection  # noqa: E402
 from nowtime.paths import LIBRARY_ROOT  # noqa: E402
 
 API = "https://api.deepseek.com"
@@ -176,31 +174,6 @@ def check_sse(client, visual, model=MODEL):
         return report
 
 
-async def ws_tts(auth):
-    t = time.monotonic()
-    uri = "wss://api.deepseek.com/v1/tools/tts?voice_id=stella&format=pcm"
-    async with DirectConnection(
-        uri, additional_headers=auth, proxy=None, compression=None, open_timeout=10, close_timeout=1
-    ) as ws:
-        result = {"ws_connected": True, "chunks": 0, "bytes": 0}
-        for part in ("测试", "完成。"):
-            await ws.send(json.dumps({"event": "text", "text": part}))
-        await ws.send(json.dumps({"event": "finish_text"}))
-        while True:
-            message = await asyncio.wait_for(ws.recv(), timeout=12)
-            if isinstance(message, bytes):
-                if not result["chunks"]:
-                    result["first_pcm_ms"] = ms(t)
-                result["chunks"] += 1
-                result["bytes"] += len(message)
-            else:
-                done = json.loads(message)
-                result["verified"] = bool(
-                    result["bytes"] and done.get("event") == "finish" and done.get("code") == "success"
-                )
-                return result
-
-
 def compare_colors(client, model):
     # Reverse the same pair as a control, and score the actual answer instead of an HTTP status.
     results = []
@@ -315,7 +288,6 @@ def main():
             )
             if args.model == MODEL:
                 record("file_asr", asr)
-                record("tts_websocket", lambda: asyncio.run(ws_tts(headers)))
             else:
                 record("single_image", lambda: direct(image_data("#0044ff")))
     out = (

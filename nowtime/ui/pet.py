@@ -7,14 +7,11 @@ from time import monotonic
 
 import live2d
 import numpy as np
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor,
     QCursor,
     QImage,
-    QLinearGradient,
     QPainter,
-    QPainterPath,
     QRegion,
     QSurfaceFormat,
 )
@@ -82,7 +79,8 @@ class Pet(QWidget):
         self.setCursor(Qt.OpenHandCursor)
         self.model = None
         self.path = settings.path
-        self.energy = self.level = self.pat = 0.0
+        self.focus = self.pat = 0.0
+        self.working = False
         self.ear = False
         self.anchor = None
         self.gaze = [0.0, 0.0]
@@ -134,11 +132,6 @@ class Pet(QWidget):
             raise ValueError("无可绘制的网格。")
         self.ids = set(model.GetParamIds())
         self.is_wuna = path == DEFAULT_MODEL
-        self.face = None
-        if self.is_wuna and "ArtMeshFace" in model.GetDrawableIds():
-            face = model.GetDrawableIds().index("ArtMeshFace")
-            if model.GetDrawableVertexCount(face) == 627:
-                self.face = face
         model.SetAutoBlink(not self.is_wuna)
         model.SetAutoBreath(not self.is_wuna)
         self.idle = next(
@@ -182,7 +175,7 @@ class Pet(QWidget):
         ):
             self.gaze[i] += (clamp(v, -1.0, 1.0) - self.gaze[i]) * (1 - math.exp(-dt * 8))
         x, y = self.gaze
-        self.energy += (clamp(self.level, 0.0, 1.0) - self.energy) * (1 - math.exp(-dt * 18))
+        self.focus += (float(self.working) - self.focus) * (1 - math.exp(-dt * 8))
         pat = max(0.0, self.pat - now)
         hop = math.sin(pat * math.pi)
         m.Update(dt)
@@ -194,12 +187,11 @@ class Pet(QWidget):
 
         overlay("ParamEyeBallX", 0.78 * x, 0.8)
         overlay("ParamEyeBallY", 0.66 * y, 0.8)
-        overlay("ParamMouthOpenY", self.energy)
         if self.is_wuna:
-            overlay("ParamHead", -6 * x + 4 * hop + 2 * self.energy + (4 if self.ear else 0), 0.42)
-            if self.energy > 0.01 or pat:
-                overlay("ParamLotusHeat", 1.0, min(0.98, self.energy * 0.92 + hop))
-                overlay("ParamLPalm", -15.0, min(0.85, hop * 0.82 + self.energy * 0.25))
+            overlay("ParamHead", -6 * x + 4 * hop + 2 * self.focus + (4 if self.ear else 0), 0.42)
+            if self.focus > 0.01 or pat:
+                overlay("ParamLotusHeat", 1.0, min(0.98, self.focus * 0.92 + hop))
+                overlay("ParamLPalm", -15.0, min(0.85, hop * 0.82 + self.focus * 0.25))
                 overlay("ParamFloatY", 0.88, hop * 0.5)
         else:
             overlay("ParamAngleX", x * 24.0, 0.7)
@@ -207,8 +199,6 @@ class Pet(QWidget):
             overlay("ParamAngleZ", 12 * hop - 6 * x, 0.55)
             overlay("ParamBodyAngleX", 7 * x, 0.45)
         m.Draw()
-        if self.face is not None and self.energy > 0.055:
-            self.speak_wuna()
 
     def isValid(self):
         """与面板复用同一离屏上下文的可用状态。"""
@@ -301,45 +291,6 @@ class Pet(QWidget):
                 shape |= current
             if shape != current:
                 self.setMask(shape)
-
-    def speak_wuna(self):
-        """WhiteSun has a painted lip line. Follow its actual deformed face triangle."""
-        vertices = self.model.GetDrawableVertices(self.face)
-        matrix = self.model.GetMvp()
-
-        def screen(i):
-            x, y = vertices[2 * i : 2 * i + 2]
-            u = x * matrix[0] + y * matrix[4] + matrix[12]
-            v = x * matrix[1] + y * matrix[5] + matrix[13]
-            return QPointF((1 + u) * self.width() * 0.5, (1 - v) * self.height() * 0.5)
-
-        # Calibrated in the original mesh, independent of window size or bobbing.
-        first = screen(381)
-        tangent = screen(382) - first
-        normal = screen(414) - first
-        center = first + tangent * 0.37 + normal * 0.119
-        scale = math.hypot(tangent.x(), tangent.y()) / 11.26
-        opening = min(1.0, (self.energy - 0.055) * 1.12)
-        painter = QPainter(self._buffer)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.translate(center)
-        painter.rotate(math.degrees(math.atan2(tangent.y(), tangent.x())) + 8)
-        painter.scale(scale, scale)
-        painter.setPen(Qt.NoPen)
-        painter.setOpacity(min(1.0, opening * 4))
-        h = 1.5 + 5.6 * opening
-        half = 5.6 - 0.8 * opening
-        lip = QPainterPath(QPointF(-half, 0))
-        lip.cubicTo(-3.0, -1.4 - opening, 3.0, -1.5 - opening, half, 0)
-        lip.cubicTo(half * 0.55, h, -half * 0.55, h, -half, 0)
-        fill = QLinearGradient(0, -1.0, 0, h * 0.8)
-        fill.setColorAt(0.0, QColor("#9C4E43"))
-        fill.setColorAt(0.46, QColor("#B45E57"))
-        fill.setColorAt(0.75, QColor("#E9877A"))
-        fill.setColorAt(1.0, QColor("#EFAC8A"))
-        painter.setBrush(fill)
-        painter.drawPath(lip)
-        painter.end()
 
     def closeEvent(self, event):
         event.accept()

@@ -79,11 +79,10 @@ class Wire:
         self._audio = deque(maxlen=20)
         self._commands = deque()
         self._worker = Thread(target=self._run, name="Live audiovisual transport", daemon=True)
-        self.frames = self.mic_bytes = self.down_bytes = 0
+        self.frames = self.mic_bytes = 0
         self._encoding = None
         self._frame_start = 0.0
         self._next_frame = 0.0
-        self._sent_at = 0.0
         self._fault = None
 
     def start(self):
@@ -106,6 +105,9 @@ class Wire:
             return
         with self._lock:
             if not self.closed.is_set():
+                if len(self._audio) == self._audio.maxlen:
+                    self._fault = "音频发送积压，已停止共享。"
+                    return
                 self._audio.append((monotonic(), block))
 
     def command(self, kind, *args):
@@ -137,7 +139,6 @@ class Wire:
             while not work.done() and not self.closed.is_set():
                 await asyncio.sleep(0.02)
             if not work.done():
-                # Give the healthy socket time to send interaction.complete.
                 await asyncio.wait({work}, timeout=1.3 if self.ready.is_set() else 0.95)
             if work.done():
                 await work
@@ -148,33 +149,15 @@ class Wire:
                     await work
 
     async def _session(self):
-        resume = False
-        while not self.closed.is_set():
-            async with connect(self.engine) as ws:
-                if self.closed.is_set():
-                    return
-                try:
-                    packets = self.codec.resume() if resume else self.codec.setup()
-                    await _write(ws, packets)
-                    drain = await self._duplex(ws, resume)
-                finally:
-                    if not self.engine.region and (self.closed.is_set() or self.probe):
-                        with suppress(Exception):
-                            await asyncio.wait_for(self._complete(ws), 0.7)
-            if self.probe or self.closed.is_set():
+        if self.closed.is_set():
+            return
+        async with connect(self.engine) as ws:
+            if self.closed.is_set():
                 return
-            if not drain:
-                raise LiveError("本次原生音视频会话已结束。")
-            resume = True
+            await _write(ws, self.codec.setup())
+            await self._duplex(ws)
 
-    async def _complete(self, ws):
-        await _write(ws, [{"event_type": "interaction.complete"}])
-        async for raw in ws:
-            if _decode(raw).get("event_type") in ("interaction.completed", "interaction.cancelled"):
-                break
-
-    async def _duplex(self, ws, resume):
-        self._sent_at = monotonic()
+    async def _duplex(self, ws):
         self._next_frame = 0
         active = False
         receive = asyncio.create_task(ws.recv())
@@ -197,25 +180,10 @@ class Wire:
                         elif kind == "ready" and not active:
                             active = True
                             self.ready.set()
-                            self._sent_at = monotonic()
-                            self.emit("resumed" if resume else "ready", True)
+                            self.emit("ready", True)
                             if self.probe:
                                 return False
-                        elif kind == "drain":
-                            self.ready.clear()
-                            self.emit("drain", True)
-                            with self._lock:
-                                self._audio.clear()
-                                self._commands.clear()
-                            if self.engine.region or not self.codec.interaction_id:
-                                raise LiveError("模型会话即将结束，请重新连接。")
-                            await _write(ws, [{"event_type": "interaction.disconnect"}])
-                            return True
-                        elif kind == "ended":
-                            return False
                         elif active:
-                            if kind == "audio":
-                                self.down_bytes += len(value)
                             self.emit(kind, value)
                     receive = asyncio.create_task(ws.recv())
                 if active and not self.closed.is_set():
@@ -239,8 +207,9 @@ class Wire:
             chunks = []
             while self._audio and len(chunks) < 5:
                 at, block = self._audio.popleft()
-                if now - at < 0.40:
-                    chunks.append(block)
+                if now - at >= 0.40:
+                    raise LiveError("实时输入超时，未继续发送不完整的指令。")
+                chunks.append(block)
         for kind, args in commands:
             if self.closed.is_set():
                 return
@@ -249,14 +218,11 @@ class Wire:
         if self.closed.is_set():
             return
         data = b"".join(chunks)
-        if data or (self.engine.duplex and now - self._sent_at >= 0.12):
-            # Duplex 1 uses a continuous audio clock even during silence and tool execution.
-            await _write(ws, self.codec.audio(data or bytes(3200)))
-            self._sent_at = monotonic()
+        if data:
+            await _write(ws, self.codec.audio(data))
             self.mic_bytes += len(data)
-        if (self.engine.region and not data) or now < self._next_frame or self.closed.is_set():
+        if not data or now < self._next_frame or self.closed.is_set():
             return
-        # Do not make capture, playback, cancellation or tools wait for JPEG compression.
         if self._encoding is None:
             frame = self.latest(max_age=1.4)
             if not frame or not frame.image or self.closed.is_set():

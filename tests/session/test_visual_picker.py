@@ -40,7 +40,7 @@ def check_picker():
     def picker(vision=True):
         """模拟用户进入普通实时协作，选中唯一主窗口并开启自主操作。"""
         provider = Provider("测试", "https://example.invalid", "sample", "", vision)
-        dialog = dialogs.LivePicker(panel, SimpleNamespace(provider=provider, read_aloud=False))
+        dialog = dialogs.LivePicker(panel, SimpleNamespace(provider=provider))
         dialog.show()
         assert not dialog.ok.isEnabled()
         dialog.source.setCurrentIndex(1)
@@ -160,7 +160,7 @@ class VisualMessageTests(unittest.TestCase):
         self.session = SimpleNamespace(options=SimpleNamespace(visual_explore=True), complete=Mock())
         self.host = host = SimpleNamespace(
             session=self.session, generation=10, closing=False, stop=Event(), panel=Mock(),
-            native=SimpleNamespace(call=None), cfg=SimpleNamespace(read_aloud=False),
+            native=SimpleNamespace(call=None), cfg=SimpleNamespace(),
             steps=[], refresh=Mock(), voice=Mock(), deep=None, reply=None, pet=Mock(), working=False,
         )
         host.commands = host

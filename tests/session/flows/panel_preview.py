@@ -106,7 +106,7 @@ def check_panel(app, panel, save):
     p.sync_menu()
     p.welcome.rename("自定义的很长很长的角色名称" * 3)
     flush(app)
-    inside(p.duplex, p.welcome)
+    inside(p.cooperate, p.welcome)
     p.welcome.rename("乌娜")
     p.add("帮我检查一下渲染设置。", "user")
     p.add("场景已指定相机。分辨率为 1920 × 1080，缩放 100%。\n\n动画从第 1 帧到第 250 帧，步长为 1，共 250 帧。")
@@ -126,8 +126,8 @@ def check_panel(app, panel, save):
     owner = SimpleNamespace(panel=p, pending=None, listening=True)
     session = SimpleNamespace(source=True, latest_version=55, alerts=False, sent=0, collaboration=facts,
                               options=SimpleNamespace(autonomous=True))
-    room = SimpleNamespace(c=owner, s=session, local=None, preview=None, analysis=None, text_reply=True,
-                           floor=SimpleNamespace(waiting=False), started=0, voice_start=1, first_token=1.4, reused=0)
+    room = SimpleNamespace(c=owner, s=session, local=None, preview=None, analysis=None,
+                           started=0, voice_start=1, first_token=1.4, reused=0, draft=SimpleNamespace(joins=0))
     DeepRoom.tick(room, 95, sample)
     assert "暂停" in p.scope_text.text() and "采样" not in p.scope_text.text()
     assert all(t in p.scope_text.toolTip() for t in ("采样 55", "编辑模式", "首字 400 ms"))
@@ -146,7 +146,7 @@ def check_panel(app, panel, save):
     assert "1/2" in p.scope_text.text() and "让出目标" in p.scope_text.toolTip()
     assert "已上传 3 帧" in p.scope_text.toolTip()
     p.wait_for_frame()
-    p.scope_status("语音对话")
+    p.scope_status("本机转写")
     assert "恢复" in p.scope_text.text() and not p.overlay.isVisible()
     p.set_live(False)
     assert not p.scope_text.text() and not p.scope_text.toolTip()
@@ -208,14 +208,10 @@ def check_dialogs(app, panel, save):
             assert d.source.currentData() is None
             if cls is dialogs.DeepPicker:
                 save(d, name)
-                assert d.text_reply.isChecked() and not d.advanced.body.isVisible()
-                d.spoken_reply.click()
-                assert d.spoken_reply.isChecked() and d.voices.isVisible() and not d.text_reply.isChecked()
-                assert "计费" in d.notice.text()
+                assert d.models.isVisible() and not d.advanced.body.isVisible()
+                assert not hasattr(d, "voices") and not hasattr(d, "spoken_reply")
                 d.advanced.toggle.click()
                 assert d.early.isVisible()
-                d.text_reply.click()
-                assert d.models.isVisible() and not d.spoken_reply.isChecked()
             d.source.setCurrentIndex(1)
             if cls is not dialogs.PickWindow:
                 assert d.mode.currentIndex() == 0

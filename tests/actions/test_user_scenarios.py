@@ -59,7 +59,6 @@ class UserScenarios(TestCase):
                               target=None, reply=None, steps=[], text="", listening=False)
         c.commands.generation = 0
         c.native.call = None
-        c.cfg.read_aloud = False
         c.link = Mock(owner=c, current=session)
         c.link.request.side_effect = lambda: LiveLink.request(c.link)
         c.analyze.side_effect = lambda: coordination.analyze(c)

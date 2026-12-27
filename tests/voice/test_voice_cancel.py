@@ -5,10 +5,9 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import Qt
-
 from nowtime.ui.controller import Companion
-from nowtime.application.modes.duplex import Decision, DeepRoom, VoiceTurns
+from nowtime.application.modes.duplex import Decision, DeepRoom
+from nowtime.application.conversation.listening import VoiceTurns
 from nowtime.application.session import ActionFence
 
 
@@ -20,8 +19,6 @@ def owner():
         pending=None,
         closing=False,
         near=False,
-        muted_turn=False,
-        narrating=False,
         deep=None,
         generation=11,
         mic_epoch=5,
@@ -30,8 +27,6 @@ def owner():
         action_fence=ActionFence(),
     )
     c.native.call = None
-    c.cfg.headphones = True
-    c.cfg.read_aloud = True
     return c
 
 
@@ -60,7 +55,6 @@ class VoiceCancellation(TestCase):
                 c.want_audio = armed
                 Companion.receive_audio(c, kind, value)
                 self.assertFalse(c.stop.is_set())
-                c.voice.stop.assert_not_called()
 
     def test_expired_mic_event_cannot_reach_new_round(self):
         c = owner()
@@ -103,6 +97,37 @@ class VoiceCancellation(TestCase):
         Companion.checked_audio(c, *c.audio.emit.call_args.args)
         c.on_audio.assert_called_with("final", "星期三")
 
+    def test_late_final_queued_before_new_onset_is_retired(self):
+        c = owner()
+        Companion.receive_audio(c, "final", "开启面板")
+        previous = c.audio.emit.call_args.args
+        Companion.receive_audio(c, "onset", True)
+        Companion.checked_audio(c, *previous)
+        c.on_audio.assert_not_called()
+        Companion.checked_audio(c, *c.audio.emit.call_args.args)
+        c.on_audio.assert_called_once_with("onset", True)
+
+    def test_primary_route_defers_previous_final_until_correction_arrives(self):
+        c = owner()
+        c.modal = None
+        c.listening, c.busy = True, False
+        for kind, value in (("onset", True), ("partial", "把它移到草稿"), ("quiet", True),
+                            ("onset", True), ("final", "把它移到草稿")):
+            Companion.on_audio(c, kind, value)
+        c.direct.assert_not_called()
+        Companion.on_audio(c, "partial", "等等")
+        Companion.on_audio(c, "final", "等等，只看一下，别移动")
+        c.direct.assert_called_once_with("把它移到草稿 等等，只看一下，别移动")
+
+    def test_device_error_preempts_steps_before_qt_and_does_not_cancel_a_new_session(self):
+        c = owner()
+        Companion.receive_audio(c, "error", "设备已断开")
+        self.assertTrue(c.stop.is_set())
+        c.want_audio = False
+        c.stop = Event()
+        Companion.receive_audio(c, "error", "迟到通知")
+        self.assertFalse(c.stop.is_set())
+
     def test_idle_listening_does_not_cancel(self):
         c = owner()
         c.busy = False
@@ -115,21 +140,16 @@ class VoiceCancellation(TestCase):
 class DeepCancellation(TestCase):
     def setUp(self):
         for target in (
-            "nowtime.application.modes.floor.QTimer",
-            "nowtime.application.modes.floor.TurnAudio",
             "nowtime.application.modes.duplex.QTimer",
             "nowtime.application.modes.duplex.DeepAudio",
-            "nowtime.application.modes.duplex.DeepSpeaker",
         ):
             self.enterContext(patch(target))
         self.c = owner()
         self.options = SimpleNamespace(
-            operate=True, autonomous=False, adaptive=True, early=False, fast=False, deep="stella", text_reply=False
+            operate=True, autonomous=False, early=False, deep=True, provider=None, ocr=False
         )
         self.room = self.c.deep = DeepRoom(self.c, Mock(options=self.options))
         self.addCleanup(self.room.close)
-        self.room.speaker.pending = False
-        self.room.io.pending = True
         # Explicitly drain the same signal packets a delayed Qt event loop would receive.
         self.events = []
         self.room.signal.emit = lambda *args: self.events.append(args)
@@ -147,9 +167,7 @@ class DeepCancellation(TestCase):
         self.c.direct.assert_not_called()
 
     def test_queued_final_never_launches_analysis_over_a_later_onset(self):
-        self.room.text_reply = True
         self.options.operate = False
-        self.room.io.pending = False
         self.room.hear("onset", True)
         self.room.hear("final", "后台分析第一段")
         self.room.hear("onset", True)
@@ -161,9 +179,6 @@ class DeepCancellation(TestCase):
 
     def test_readonly_analysis_held_after_resume_and_another_pause(self):
         self.c.busy = self.options.operate = False
-        self.room.text_reply = True
-        self.room.io.pending = False
-        self.room.floor.detector.last = None
         for kind, value in [
             ("onset", True),
             ("partial", "后台分析第一段"),
@@ -175,12 +190,10 @@ class DeepCancellation(TestCase):
             self.room.hear(kind, value)
             self.deliver()
         self.c.direct.assert_not_called()
-        self.assertEqual(self.room.prefix, "后台分析第一段")
+        self.assertEqual(self.room.draft.prefix, "后台分析第一段")
 
     def test_resume_then_revised_final_is_not_authorization(self):
         self.c.busy = False
-        self.room.io.pending = False
-        self.room.floor.detector.last = None
         for kind, value in [
             ("onset", True),
             ("partial", "勾选显示行"),
@@ -192,7 +205,7 @@ class DeepCancellation(TestCase):
             self.room.hear(kind, value)
             self.deliver()
         self.c.direct.assert_not_called()
-        self.assertEqual(self.room.prefix, "勾选显示行号")
+        self.assertEqual(self.room.draft.prefix, "勾选显示行号")
         self.room.rest.start.assert_called_with(1650)
         self.room.hear("final", "停止")
         self.deliver()
@@ -200,8 +213,6 @@ class DeepCancellation(TestCase):
 
     def test_resume_then_previous_partial_gets_an_extra_character(self):
         self.c.busy = False
-        self.room.io.pending = False
-        self.room.floor.detector.last = None
         for kind, value in [
             ("onset", True),
             ("partial", "勾选自动换"),
@@ -213,7 +224,7 @@ class DeepCancellation(TestCase):
             self.room.hear(kind, value)
             self.deliver()
         self.c.direct.assert_not_called()
-        self.assertEqual(self.room.prefix, "勾选自动换行")
+        self.assertEqual(self.room.draft.prefix, "勾选自动换行")
 
     def test_missing_onset_revokes_current_and_uncommitted_work_before_dispatch(self):
         r = self.room
@@ -223,17 +234,11 @@ class DeepCancellation(TestCase):
                     self.c.busy = state == "busy"
                     self.c.working = state == "working"
                     self.c.pending = object() if state == "pending" else None
-                    r.cut.clear()
                     self.c.stop.clear()
-                    r.speaker.stop.reset_mock()
-                    r.io.stop_playback.reset_mock()
                     r.preview = Decision("旧提议")
                     r.hear(kind, value)
                     self.assertTrue(self.c.stop.is_set())
                     self.assertTrue(r.preview.stop.is_set())
-                    self.assertTrue(r.cut.is_set())
-                    r.speaker.stop.assert_called_once()
-                    r.io.stop_playback.assert_called_once()
                     self.c.direct.assert_not_called()
 
     def test_weak_command_dispatches_final_only(self):
@@ -265,7 +270,6 @@ class DeepCancellation(TestCase):
         self.deliver()
         r.supersede_voice()
         self.c.stop = Event()
-        r.cut.clear()
         self.c.hold.reset_mock()
         r.hear("partial", "改成星期一")
         r.hear("final", "改成星期一")
@@ -286,7 +290,6 @@ class DeepCancellation(TestCase):
         r.hear("final", "改成星期一")
         r.supersede_voice()
         self.c.stop = Event()
-        r.cut.clear()
         self.deliver()
         self.assertFalse(self.c.stop.is_set())
         self.c.direct.assert_not_called()
@@ -315,28 +318,11 @@ class DeepCancellation(TestCase):
         self.assertTrue(self.c.stop.is_set())
         self.c.direct.assert_called_once_with("星期三")
 
-    def test_readonly_backchannel_keeps_playback(self):
-        r = self.room
-        self.options.operate = False
-        r.hear("onset", True)
-        self.deliver()
-        r.io.duck.assert_called_once_with(True)
-        r.hear("partial", "对")
-        r.hear("quiet", True)
-        r.hear("final", "对")
-        self.deliver()
-        self.assertEqual(r.floor.kept, 1)
-        self.assertFalse(self.c.stop.is_set())
-        self.c.direct.assert_not_called()
-        self.c.hold.assert_not_called()
-        r.io.stop_playback.assert_not_called()
-
     def test_readonly_partial_has_no_forced_worker_cancellation(self):
         r = self.room
         self.options.operate = False
         r.hear("partial", "你好")
         self.assertFalse(self.c.stop.is_set())
-        self.assertFalse(r.cut.is_set())
         r.hear("final", "你好")
         self.deliver()
         self.c.direct.assert_called_once_with("你好")
@@ -349,6 +335,6 @@ class DeepCancellation(TestCase):
         self.deliver()
         r.hear("final", "对")
         self.deliver()
-        self.assertEqual(r.floor.muted_steps, 1)
-        self.c.direct.assert_not_called()
-        r.io.duck.assert_not_called()
+        self.c.hold.assert_called()
+        self.c.execute.assert_not_called()
+        self.c.approve.assert_not_called()

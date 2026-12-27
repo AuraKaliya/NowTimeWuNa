@@ -304,7 +304,7 @@ def main():
         with offline(), FileFixture() as fixture:
             check_session_input()
             left = max(0, app.primaryScreen().availableGeometry().right() - 295)
-            c = Companion(Settings(pos=[left, 32], size=260, read_aloud=False), prefs_path=BASE / "qa-pointer.json")
+            c = Companion(Settings(pos=[left, 32], size=260), prefs_path=BASE / "qa-pointer.json")
             try:
                 until(lambda: gui.GetForegroundWindow() not in (0, fixture.root), 5)
                 exercise(c, fixture)

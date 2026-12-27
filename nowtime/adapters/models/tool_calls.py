@@ -26,7 +26,7 @@ _INSTRUCTION = """你是桌宠乌娜，正在与用户一起看屏幕。用用�
 只有用户明确要求你动手时才调用 act_window，每次最多提议一步。用户改口时放弃冲突的旧计划，按新要求重新判断。
 动手前可简短说明打算，勿声称已完成。已执行的步骤仅代表已提交输入，结合最新帧核实结果再回答。
 只从当前帧选控件和坐标，优先使用 id。已有勾选状态符合要求时不要再次点击。
-不得操作禁用控件、填写隐私、提交、支付、删除、运行命令或绕过限制。不要朗读工具参数和拟输入文字。"""
+不得操作禁用控件、填写隐私、提交、支付、删除、运行命令或绕过限制。不要展示工具参数和拟输入文字。"""
 
 
 def _tool(vision, files=False, commands=()):
@@ -56,7 +56,7 @@ def _tool(vision, files=False, commands=()):
     return {"type": "function", "function": declaration}
 
 
-def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLASH, text_reply=False):
+def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLASH):
     if not question.strip():
         raise ValueError("请先说明想做什么。")
     if operate and provider == providers.LOCAL_VISION:
@@ -64,26 +64,20 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
     if operate and (frame is None or frame.snapshot is None):
         raise ValueError("请先选择共享范围并开启操作权限。")
     if frame is None:
-        messages = turns.conversation("乌娜", dialogue, question, text_reply=text_reply)
+        messages = turns.conversation("乌娜", dialogue, question)
     else:
         # Reuse the shared timeline, including the optional previous thumbnail for comparisons.
         messages = awareness.messages(
             frame, history, question, dialogue, steps, "act" if operate else "chat", provider.vision
         )
-        if text_reply:
-            messages[0]["content"] = (
-                awareness.RULES + "\n只能观察和对话，不能操作。根据画面回答，看不到就说明。"
-            )
+        messages[0]["content"] = (
+            awareness.RULES + "\n只能观察和对话，不能操作。根据画面回答，看不到就说明。"
+        )
         if operate:
             messages[0]["content"] = awareness.RULES + "\n" + _INSTRUCTION
             if frame.autonomous:
                 messages[0]["content"] += awareness.BACKGROUND
-    if text_reply:
-        messages[0]["content"] += "\n用文字回复，首句直接给出结论、观察或关键问题。"
-    else:
-        messages[0]["content"] += (
-            "\n语音回答时，首句尽量用简短完整的口语，直接给出结论、观察或需要澄清的关键点。"
-        )
+    messages[0]["content"] += "\n用文字回复，首句直接给出结论、观察或关键问题。"
     messages[0]["content"] += "不要用寒暄或填充句开头，不复述用户的问题。"
     body = {
         "model": provider.model,
@@ -211,13 +205,12 @@ def _client():
 class FlashSession:
     """A single room's direct HTTP pool. Only the private loop touches the client."""
 
-    def __init__(self, provider=FLASH, *, text_reply=False, local_server=None):
+    def __init__(self, provider=FLASH, *, local_server=None):
         providers.validate(provider)
         if local_server and provider != providers.LOCAL_VISION:
             raise ProviderError("本机视觉与服务地址不匹配。")
         self.local_server = local_server
         self.provider = provider
-        self.text_reply = text_reply
         self.closed = Event()
         self._ready = Event()
         self._lock = Lock()
@@ -451,7 +444,7 @@ def run(
     def cancelled():
         return stop.is_set() or (channel is not None and channel.closed.is_set())
 
-    # 自主操作先汇总模型文字，再依据本轮回执生成可显示、可朗读的回答。
+    # 自主操作先汇总模型文字，再依据本轮回执生成可显示的回答。
     audit = bool(operate and frame and frame.autonomous)
 
     def deliver(kind, value):
@@ -468,7 +461,6 @@ def run(
         steps,
         operate,
         provider=channel.provider if channel else FLASH,
-        text_reply=bool(channel and channel.text_reply),
     )
     if cancelled():
         return

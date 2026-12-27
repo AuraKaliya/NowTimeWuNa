@@ -4,7 +4,7 @@ from nowtime.application.ports.registry import resolve
 
 
 def NativeAudio(*args, **kwargs):
-    """建立原生模式音频输入输出。"""
+    """建立原生模式麦克风输入。"""
     return resolve("native_audio")(*args, **kwargs)
 
 
@@ -16,8 +16,3 @@ def DeepAudio(*args, **kwargs):
 def TurnAudio(*args, **kwargs):
     """在启用停顿预判时创建独立检测器。"""
     return resolve("turn_audio")(*args, **kwargs)
-
-
-def DeepSpeaker(*args, **kwargs):
-    """按本轮语音偏好建立朗读队列。"""
-    return resolve("speaker")(*args, **kwargs)

@@ -60,7 +60,7 @@ def direct(self, text):
     elif self.deep and self.deep.analysis and self.deep.analysis.handle(text):
         return
     else:
-        if self.busy or self.pending or self.narrating:
+        if self.busy or self.pending:
             self.hold()
         self.start(text)
 
@@ -100,16 +100,12 @@ def cancel(self):
         self.session.worklist = None
         self.session.review = None
     self.commands.generation += 1
-    self.voice.stop()
     if self.deep:
         self.deep.cancel()
     if self.reply and not self.text:
         self.reply.setText("已停止。")
     self.reply = None
     self.busy = False
-    if not self.native.call or not self.native.call.io.pending:
-        self.speaking = False
-        self.pet.level = 0.0
     self.activity = ""
     self.target = self.pending = None
     self.panel.target.setText(" ")
@@ -131,7 +127,6 @@ def start(self, text):
     self.cancel()
     self.stop = threading.Event()
     self.busy = True
-    self.muted_turn = False
     self.target = target
     if target:
         self.label_target()
@@ -140,7 +135,7 @@ def start(self, text):
     self.text = ""
     if self.session:
         self.session.begin(text)
-        if not self.session.options.operate and not self.session.options.text_reply:
+        if not self.session.options.operate and not self.session.options.deep:
             self.reply = self.panel.add("…")
         self.analyze()
     elif target:
@@ -215,7 +210,6 @@ def on_message(self, token, kind, value):
             note, location = "画面已经变化，请重新定位。", None
         if not active.options.operate:
             self.on_message(token, "chunk", note)
-            self.on_message(token, "say", note)
             self.on_message(token, "finish", note)
         else:
             self.on_message(token, "result", note)
@@ -311,11 +305,6 @@ def on_message(self, token, kind, value):
             self.activity = "回复中"
             self.refresh()
         return
-    if kind == "say":
-        if self.cfg.read_aloud and not self.muted_turn:
-            self.voice.say(value)
-            self.refresh()
-        return
     if kind == "status":
         self.activity = value
     elif kind == "finish":
@@ -364,9 +353,7 @@ def on_message(self, token, kind, value):
             active.complete(value, self.steps)
         self.cancel()
         self.panel.add(value)
-        if active and self.cfg.read_aloud and not self.muted_turn:
-            self.voice.say(turns.speakable(value))
-        elif not active:
+        if not active:
             self.panel.add("已停止共享。", "hint")
     elif kind == "error":
         if self.session:

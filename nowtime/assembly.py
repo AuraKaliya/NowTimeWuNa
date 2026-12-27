@@ -101,13 +101,6 @@ def turn_audio():
     return TurnAudio
 
 
-def speaker():
-    """按需加载 DeepSpeaker，保持原模块和类型身份。"""
-    from nowtime.adapters.models.deepseek.speech import DeepSpeaker
-
-    return DeepSpeaker
-
-
 def vision():
     """按需加载 local_vision，保持原模块和类型身份。"""
     from nowtime.adapters.vision import local_vision
@@ -175,7 +168,6 @@ def configure():
         native_audio=native_audio,
         deep_audio=deep_audio,
         turn_audio=turn_audio,
-        speaker=speaker,
         vision=vision,
         ocr=ocr,
         snapshot=snapshot,

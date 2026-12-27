@@ -202,9 +202,9 @@ class TaskCycle(TestCase):
         with patch.object(turns.providers, "stream", return_value=iter(['{"type":"click","id":1}'])):
             with self.assertRaises(DesktopError):
                 turns.live(tool_calls.FLASH, self.f, (), "只讲解如何展开", [], [], "act", Event(), post)
-        channel = Mock(provider=tool_calls.FLASH, closed=Event(), text_reply=True)
+        channel = Mock(provider=tool_calls.FLASH, closed=Event())
         def simulate(body, reply, stop, deliver):
-            """模拟错误完成声明，不能在完成判断之前被朗读。"""
+            """模拟错误完成声明，不能在完成判断之前显示。"""
             deliver("chunk", "已完成")
             reply.content, reply.reason = "已完成", "stop"
         channel.request.side_effect = simulate

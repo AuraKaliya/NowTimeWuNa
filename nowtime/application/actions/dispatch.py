@@ -5,7 +5,6 @@ from nowtime.core.observation import DesktopError, Takeover
 from nowtime.application.ports.registry import resolve
 from nowtime.application.ports.actions import ActionRequest
 from nowtime.application.actions.execution import ExecutionContext
-from nowtime.application.conversation import turns
 from nowtime.application.actions import pointer as virtual_pointer
 
 
@@ -81,7 +80,7 @@ def execute(c, automatic):
         return
     c.pending = None
     exact_toggle = bool(
-        c.deep and c.deep.text_reply and c.deep.active and c.deep.active.local
+        c.deep and c.deep.active and c.deep.active.local
         and c.deep.active.local.plan is item
     )
     dispatcher = resolve("actions")
@@ -124,12 +123,6 @@ def execute(c, automatic):
     c.working = True
     c.activity = "正在后台操作…" if virtual else "正在操作…"
     c.panel.close_plan()
-    if c.session and not item.object_action and not c.native.call and c.cfg.read_aloud and not c.muted_turn:
-        if c.deep:
-            if not c.text:
-                c.deep.say(turns.narrate(item), end=True)
-        else:
-            c.voice.say(turns.narrate(item))
     c.refresh()
     if target:
         c.avoid_overlap(target)

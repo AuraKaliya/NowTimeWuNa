@@ -4,7 +4,6 @@ All media is in-memory test data. No WebSocket, real credentials or devices.
 """
 
 import base64
-import json
 import random
 import unittest
 from dataclasses import replace
@@ -17,15 +16,8 @@ from PIL import Image
 from nowtime.adapters.models.live import protocol as live
 from nowtime.adapters.models import compatible as providers
 
-DUPLEX = next(e for e in live.ENGINES if e.model == "gemini-live-duplex-1")
-MULTILINGUAL = next(e for e in live.ENGINES if e.model == "gemini-live-1")
+OTHER = next(e for e in live.ENGINES if not e.workspace)
 QWEN = next(e for e in live.ENGINES if e.workspace)
-TOOL = {
-    "name": "inspect",
-    "description": "核实最新画面",
-    "parameters": {"type": "object", "properties": {}},
-}
-INSTRUCTION = "请用普通话回应。"
 
 
 def jpeg(size=(120, 90), noisy=False):
@@ -50,15 +42,16 @@ class ProfileTests(unittest.TestCase):
         self.setting = mock.start()
         self.addCleanup(mock.stop)
 
-    def test_google_key_only_to_pinned_host_and_never_url(self):
-        url = "wss://generativelanguage.googleapis.com/v1beta/interactions/live"
-        for profile in DUPLEX, MULTILINGUAL:
-            self.assertEqual(profile.connection(), (url, {"x-goog-api-key": "gemini-unit"}))
-        self.values.pop("GEMINI_API_KEY")
-        self.assertEqual(DUPLEX.connection(), (url, {"x-goog-api-key": "fallback-unit"}))
-        self.values.pop("GOOGLE_API_KEY")
-        with self.assertRaisesRegex(live.LiveError, "GEMINI_API_KEY"):
-            DUPLEX.connection()
+    def test_every_profile_requests_text_only_and_refuses_retired_models(self):
+        for engine in live.ENGINES:
+            code = engine.protocol("", [])
+            config = code.receive({"type": "session.created"})[0][1]["session"]
+            self.assertEqual(config["modalities"], ["text"])
+            self.assertNotIn("output", config["audio"])
+            self.assertNotIn("voice", config)
+        for model in ("gemini-live-duplex-1", "gemini-live-1"):
+            with self.assertRaises(live.LiveError):
+                live.Engine("原有连接", model).protocol("", [])
 
     def test_dashscope_regions_cannot_receive_google_or_chat_keys(self):
         for profile in live.ENGINES:
@@ -85,7 +78,7 @@ class ProfileTests(unittest.TestCase):
     def test_untrusted_profiles_rejected_before_secret_read(self):
         for profile in (
             replace(QWEN, region="cn-beijing.invalid"),
-            replace(DUPLEX, model="another-model"),
+            replace(OTHER, model="another-model"),
             replace(QWEN, model=QWEN.model + "&next=evil.invalid"),
         ):
             with self.assertRaises(live.LiveError):
@@ -93,10 +86,10 @@ class ProfileTests(unittest.TestCase):
         self.setting.assert_not_called()
 
     def test_temporary_key_never_appears_in_profile_and_is_scoped_to_provider(self):
-        access = live.Access(DUPLEX, "once-only", "")
-        one = replace(DUPLEX, access=access)
+        access = live.Access(OTHER, "once-only", "")
+        one = replace(OTHER, access=access)
         self.assertNotIn("once-only", repr(one))
-        self.assertEqual(one.connection()[1]["x-goog-api-key"], "once-only")
+        self.assertEqual(one.connection()[1]["Authorization"], "Bearer once-only")
         with self.assertRaises(live.LiveError):
             replace(QWEN, access=access).connection()
         access.clear()
@@ -128,7 +121,7 @@ class ProfileTests(unittest.TestCase):
         self.setting.assert_not_called()
 
     def test_invalid_secret_values_are_not_disclosed(self):
-        for profile in DUPLEX, QWEN:
+        for profile in OTHER, QWEN:
             for secret in ("token\r\nx-test: 1", "invalid token", "非ASCII", "x" * 4097):
                 self.values[profile.key] = secret
                 with self.assertRaises(live.LiveError) as err:
@@ -157,90 +150,7 @@ class WindowsSettingTests(unittest.TestCase):
             self.assertTrue(all(call.args[1] == name for call in read.call_args_list))
 
 
-class GeminiWireTests(unittest.TestCase):
-    def setUp(self):
-        self.c = DUPLEX.protocol(INSTRUCTION, [TOOL])
-
-    def receive(self, event_type, **data):
-        return self.c.receive({"event_type": event_type, **data})
-
-    def test_raw_websocket_create_without_persistence(self):
-        self.assertTrue(DUPLEX.duplex)
-        self.assertFalse(MULTILINGUAL.duplex)
-        for profile in DUPLEX, MULTILINGUAL:
-            codec = profile.protocol(INSTRUCTION, [TOOL])
-            [setup] = json.loads(json.dumps(codec.setup()))
-            self.assertEqual(setup["event_type"], "interaction.create")
-            self.assertIs(setup["store"], False)
-            self.assertEqual(setup["model"], profile.model)
-            self.assertEqual(setup["system_instruction"], INSTRUCTION)
-            self.assertEqual(setup["tools"], [dict(TOOL, type="function")])
-            config = setup["generation_config"]
-            self.assertEqual(config["thinking_level"], "low")
-            self.assertEqual(config["speech_config"][0]["voice"], "Fola")
-            self.assertEqual(config["audio_config"]["input_stream"], "audio/pcm;rate=16000")
-            self.assertNotIn("previous_interaction_id", setup)
-            self.assertNotIn("tools", profile.protocol(INSTRUCTION, []).setup()[0])
-        self.assertNotIn("type", TOOL)
-
-    def test_single_stream_text_support(self):
-        with self.assertRaises(live.LiveError):
-            self.c.text("停止")
-        self.assertEqual(
-            MULTILINGUAL.protocol("", []).text("换一项"),
-            [{"event_type": "input", "content": [{"type": "text", "text": "换一项"}]}],
-        )
-        # interaction.cancel would terminate the whole peer, not just barge in.
-        self.assertEqual(self.c.interrupt(), [])
-
-    def test_drain_reconnect_reuses_interaction_and_resumes_without_audio_start(self):
-        self.assertEqual(
-            self.receive("interaction.created", interaction_id="active-1"), [("ready", True)]
-        )
-        self.receive("output.transcript.start", transcript_id="before", source="user")
-        self.assertEqual(self.receive("interaction.requires_reconnection"), [("drain", True)])
-        self.assertEqual(self.c.resume(), [{"event_type": "interaction.connect", "id": "active-1"}])
-        self.assertEqual(self.receive("interaction.connected"), [("ready", True)])
-        self.assertEqual(self.c.interaction_id, "active-1")
-        self.assertEqual(self.receive("output.audio.append", data="AAA="), [("audio", b"\x00\x00")])
-        self.assertEqual(
-            self.receive(
-                "output.transcript.delta", source="model", transcript_id="before", text="继续"
-            ),
-            [("caption", "继续")],
-        )
-
-    def test_silence_stays_pcm_and_output_is_24khz(self):
-        for ms in (20, 40, 100, 200, 500):
-            pcm = bytes(16 * 2 * ms)
-            [message] = self.c.audio(pcm)
-            self.assertEqual(message["event_type"], "input.audio.append")
-            self.assertEqual(base64.b64decode(message["data"], validate=True), pcm)
-        self.assertEqual(self.receive("output.audio.start", mime_type="audio/pcm;rate=24000"), [])
-        zeros = bytes(24 * 2 * 20)
-        self.assertEqual(
-            self.receive("output.audio.append", data=base64.b64encode(zeros).decode("ascii")),
-            [("audio", zeros)],
-        )
-        self.assertEqual(self.receive("output.audio.stop"), [])
-        self.assertEqual(self.receive("interaction.status_update", status="idle"), [("turn_end", True)])
-
-    def test_corrupt_output_audio_never_reaches_playback(self):
-        for mime in ("audio/pcm;rate=16000", "audio/pcm;rate=240000", "audio/mpeg"):
-            with self.assertRaises(live.LiveError):
-                self.receive("output.audio.start", mime_type=mime)
-        for data in ("!not-base64!", "AA=="):
-            with self.assertRaises(ValueError):
-                self.receive("output.audio.append", data=data)
-
-    def test_continuous_jpeg_payload(self):
-        data = jpeg()
-        self.assertEqual(live.video_image(data), data)
-        self.assertEqual(
-            self.c.video(data),
-            [{"event_type": "input.video.append", "mime_type": "image/jpeg", "data": data}],
-        )
-
+class ImageTests(unittest.TestCase):
     def test_non_jpeg_visual_payload_is_rejected(self):
         image = BytesIO()
         Image.new("RGB", (8, 8), "navy").save(image, "PNG")
@@ -261,67 +171,3 @@ class GeminiWireTests(unittest.TestCase):
                     self.assertLessEqual(max(im.size), 1280)
                     self.assertLessEqual(min(im.size), 720)
                     self.assertAlmostEqual(im.width / im.height, size[0] / size[1], delta=0.01)
-
-    def test_interleaved_model_and_user_transcripts(self):
-        for tid, owner in (("x", "model"), ("y", "user")):
-            self.assertEqual(
-                self.receive("output.transcript.start", transcript_id=tid, source=owner), []
-            )
-        for tid, channel, mode, text in (
-            ("x", "caption_preview", "interim", "一"),
-            ("y", "heard_preview", "interim", "先"),
-            ("x", "caption", "final", "一共"),
-            ("y", "heard", "final", "先停一下"),
-            ("x", "caption", "final", "两项"),
-        ):
-            event = self.receive(
-                "output.transcript.delta", transcript_id=tid, transcription_type=mode, text=text
-            )
-            self.assertEqual(event, [(channel, text)])
-        self.assertEqual(
-            self.receive("output.transcript.stop", transcript_id="y"), [("heard_end", True)]
-        )
-        self.assertEqual(
-            self.receive("output.transcript.stop", transcript_id="x"), [("caption_end", True)]
-        )
-
-    def test_async_call_identity_and_tool_failures(self):
-        for args in ({"request": 1}, '{"request":1}'):
-            self.assertEqual(
-                self.receive("function_call", name="inspect", arguments=args, call_id="id-42"),
-                [("call", ("id-42", "inspect", {"request": 1}))],
-            )
-        for result, failed in (({"ok": True}, False), ({"error": "expired"}, True)):
-            self.assertEqual(
-                self.c.result("id-42", "inspect", result),
-                [
-                    {
-                        "event_type": "function_result",
-                        "name": "inspect",
-                        "call_id": "id-42",
-                        "result": result,
-                        "is_error": failed,
-                    }
-                ],
-            )
-
-    def test_error_payload_never_echoes_server_text(self):
-        for code in (400, "401", 403, 429, "RESOURCE_EXHAUSTED", "unknown"):
-            [(kind, message)] = self.receive(
-                "error", error={"code": code, "message": "private-fixture"}
-            )
-            self.assertEqual(kind, "error")
-            self.assertNotIn("private-fixture", message)
-
-    def test_status_transitions_and_non_executable_echoes(self):
-        self.assertEqual(self.receive("output.interrupted"), [("interrupted", True)])
-        for status in ("in_progress", "requires_action"):
-            self.assertEqual(self.receive("interaction.status_update", status=status), [])
-        for status in ("completed", "cancelled", "failed"):
-            self.assertEqual(
-                self.receive("interaction.status_update", status=status), [("ended", True)]
-            )
-        for kind in ("interaction.completed", "interaction.cancelled"):
-            self.assertEqual(self.receive(kind), [("ended", True)])
-        for kind in ("step.start", "step.delta", "step.stop", "usage_update", "unrelated"):
-            self.assertEqual(self.receive(kind, name="inspect", arguments={}, call_id="id-42"), [])

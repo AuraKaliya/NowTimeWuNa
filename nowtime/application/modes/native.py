@@ -26,8 +26,7 @@ class Call:
         self.emit = emit
         self.s = s
         self.gate = native_tools.Gate(s)
-        self.io = NativeAudio(self.receive, c.cfg.headphones, overlap=self.engine.duplex)
-        self.io.set_muted(not c.cfg.read_aloud)
+        self.io = NativeAudio(self.receive)
         self.wire = Wire(
             self.engine,
             native_tools.instructions(c.cfg.name, s.options.operate)
@@ -44,7 +43,6 @@ class Call:
         self.limit = 0.0
         self.began = monotonic()
         self.rows = {}
-        self.local_onset = 0
         self.working_after = None
         self.queued_auto = False
         self.due = 0.0
@@ -56,21 +54,12 @@ class Call:
         if kind == "pcm":
             self.wire.pcm(value)
             return
-        if kind == "audio":
-            if not self.suspended:
-                self.io.play(value)
-            return
-        if kind in ("onset", "interrupted", "speech_start", "error", "drain"):
-            # Stop queued input even while the UI thread is handling activation.
+        if kind in ("onset", "interrupted", "speech_start", "error"):
+            # 先阻止下一次提交，再交给界面注销审批与票据。
             self.cancel.set()
             if kind == "onset":
-                self.local_onset = monotonic()
-                self.suspended = False
-                if self.engine.region:
-                    self.wire.command("interrupt")
-            elif kind in ("interrupted", "speech_start", "drain", "error"):
-                self.io.stop_playback()
-            if kind != "interrupted" or not self.engine.region:
+                self.wire.command("interrupt")
+            if kind != "interrupted":
                 self.epoch += 1
         self.emit(self, self.epoch, kind, value)
 
@@ -117,8 +106,6 @@ class NativeHub:
         self.c.panel.partial.hide()
         self.c.near = False
         self.c.listening = False
-        self.c.speaking = False
-        self.c.pet.level = 0
 
     def _answer(self, call, data):
         if call.request:
@@ -133,11 +120,11 @@ class NativeHub:
         call = self.call
         if not call:
             return
+        c.link.preview()
         call.cancel.set()
         if manual:
             call.epoch += 1
             call.suspended = True
-            call.io.stop_playback()
             call.wire.command("interrupt")
         call.gate.retire()
         call.s.after = monotonic()
@@ -150,7 +137,7 @@ class NativeHub:
 
     def typed(self, text):
         call = self.call
-        if not call or call.engine.duplex or not call.active:
+        if not call or not call.active:
             return
         self.abort(manual=True)
         call.suspended = False
@@ -165,20 +152,31 @@ class NativeHub:
         channel = kind.split("_")[0]
         if kind.endswith("_end"):
             row = call.rows.pop(channel, None)
-            if row and channel == "heard":
-                final = row[1].strip()
+            if channel == "heard" and not call.suspended:
+                self.c.link.preview()
+                # 定稿可改写整句，绝不能拿临时前缀或显示截断的片段授权操作。
+                final = value.strip() if isinstance(value, str) else ""
+                if row:
+                    row[0].setText(final or "未听清")
+                if not final:
+                    self.abort()
+                    return
                 intent = realtime.command(final)
                 if intent == "end":
                     self.c.disarm()
                 elif intent == "hold":
                     self.abort(manual=True)
-                elif call.gate.armed and self.c.session and self.c.session.options.autonomous:
+                elif call.gate.armed and self.c.session:
                     if call.gate.final_text and call.gate.final_text != final:
                         self.abort()
                         return
                     call.gate.ticket = call.gate.snapshot = None
                     call.gate.final_text = final
-                    self.c.session.collaboration.begin(final)
+                    # 定稿时抬高时间下界，不能把定稿前的窗口读数转成操作凭据。
+                    call.s.after = monotonic()
+                    call.s.feed.refresh()
+                    if self.c.session.options.autonomous:
+                        self.c.session.collaboration.begin(final)
             return
         if channel == "caption" and call.suspended:
             return
@@ -192,6 +190,8 @@ class NativeHub:
         if not preview:
             row[1] += value[:1200]
         row[0].setText(row[1] + (value[:160] if preview else ""))
+        if channel == "heard" and not call.suspended:
+            self.c.link.preview(row[1] + (value if preview else ""))
 
     def deliver(self, call, epoch, kind, value):
         c = self.c
@@ -202,26 +202,14 @@ class NativeHub:
             return
         if kind == "ready":
             call.active = True
-            c.activity = "正在连接音频设备…"
-            c.panel.entry.setReadOnly(call.engine.duplex)
+            c.activity = "正在连接麦克风…"
+            c.panel.entry.setReadOnly(False)
             call.io.start()
-        elif kind == "drain":
-            call.active = False
-            self.abort()
-            c.activity = "正在恢复实时连接…"
-            c.panel.entry.setReadOnly(True)
-        elif kind == "resumed":
-            call.active = True
-            c.activity = ""
-            c.panel.entry.setReadOnly(call.engine.duplex)
         elif kind == "listening":
             c.listening = bool(value)
             if value:
                 c.activity = ""
-        elif kind == "speaking":
-            c.speaking = bool(value)
-        elif kind == "level":
-            c.pet.level = float(value)
+        elif epoch != call.epoch and kind != "call":
             return
         elif kind in ("onset", "speech_start"):
             self.abort()
@@ -230,12 +218,9 @@ class NativeHub:
             call.gate.arm()
             c.near = True
             c.heard_until = monotonic() + 45
-            if kind == "onset":
-                call.rows.pop("heard", None)
+            call.rows.pop("heard", None)
         elif kind == "interrupted":
             self.abort()
-            if not call.engine.region and monotonic() - call.local_onset < 4:
-                call.gate.arm()
         elif kind in ("quiet", "speech_end"):
             c.near = False
         elif kind.startswith(("heard", "caption")):
@@ -292,6 +277,8 @@ class NativeHub:
                 return
             if name != native_tools.ACT:
                 raise desktop.DesktopError("不支持的工具。")
+            if c.near:
+                raise desktop.DesktopError("请等待当前指令定稿后再操作。")
             plan = call.gate.propose(args)
         except (desktop.DesktopError, ValueError, KeyError, TypeError) as exc:
             message = str(exc) if isinstance(exc, desktop.DesktopError) else "动作参数无效。"
@@ -342,13 +329,13 @@ class NativeHub:
             w.show_frame(frame, mode, 0, False,
                          collaboration=call.s.collaboration if call.s.options.autonomous else None)
             seconds = int(now - call.began)
-            state = "通话中" if c.listening else "正在连接"
+            state = "实时输入" if c.listening else "正在连接"
             w.scope_status(f"{state} · {seconds // 60:02d}:{seconds % 60:02d}",
                            f"已上传 {call.wire.frames} 帧画面")
         if call.request and call.request[1] == native_tools.READ:
-            if not call.cancel.is_set() and not c.near and frame and frame.created > call.s.after:
+            if not call.cancel.is_set() and frame and frame.created > call.s.after:
                 try:
-                    self._answer(call, call.gate.observe())
+                    self._answer(call, call.gate.observe(preview=c.near))
                 except desktop.DesktopError as exc:
                     self._answer(call, {"error": str(exc)})
             elif now > call.limit:

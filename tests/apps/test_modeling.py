@@ -94,8 +94,10 @@ class ModelingTests(TestCase):
         with self.assertRaises(DesktopError):
             gate.propose(dict(ticket=gate.observe()["ticket"], type=modeling.CYLINDER))
         gate.arm()
+        session.feed.latest.return_value = replace(scene(), created=session.after + 0.001)
+        self.assertNotIn("ticket", gate.observe())
         with self.assertRaises(DesktopError):
-            gate.propose(dict(ticket=gate.observe()["ticket"], type=modeling.CYLINDER))
+            gate.propose(dict(ticket="", type=modeling.CYLINDER))
 
     def test_occupation_precedes_lost_capability(self):
         """用户进入编辑模式导致授权命令消失时，先报告接管。"""

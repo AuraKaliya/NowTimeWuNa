@@ -64,9 +64,6 @@ QPushButton#tool::menu-indicator {image:none; width:0;}
 QPushButton#mic:checked {background:#D6F4E8; color:#106654;}
 QPushButton#disclosure {text-align:left; color:#405699; padding:5px 3px;}
 QPushButton#disclosure:checked {background:rgba(255,255,255,90);}
-QFrame#segments {background:rgba(145,165,221,44); border:1px solid rgba(255,255,255,153); border-radius:15px;}
-QPushButton#reply {color:#475879; padding:7px 6px;}
-QPushButton#reply:checked {background:white; color:#3A51AA; font-weight:600;}
 QPushButton#header:focus, QPushButton#tile:focus, QPushButton#flat:focus, QPushButton#tool:focus,
 QPushButton#mic:focus, QPushButton#disclosure:focus {border-color:#6477D8;}
 QFrame#composer {border-radius:22px; border:1px solid white; background:rgba(255,255,255,194);}
@@ -134,8 +131,6 @@ PATHS = {
     "share": '<rect x="2" y="4" rx="2" width="20" height="14"/><path d="M8 21h8M12 18v3M6 14l4-4-4-4m6 8h5"/>',
     "orbit": '<path d="M3 12q7-1 9-9 1 7 9 9-8 1-9 9-2-8-9-9Z"/><path d="M18 2v5m-2.5-2.5h5"/>',
     "mic": '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M9 21h6"/>',
-    "sound": '<path d="M3 10v5h4l5 4V5L7 10zM16 9a5 5 0 0 1 0 6M19 6a9 9 0 0 1 0 12"/>',
-    "mute": '<path d="M3 10v5h4l5 4V5L7 10zM16 10l5 5m-5 0 5-5"/>',
     "deep": '<path d="M3 12h2m3-5v10m4-14v18m4-14v10m3-5h2"/>',
     "native": '<rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-4v12l-6-4M6 11v2m3-5v8m3-6v4"/>',
     "live": '<path d="M3 10V6a3 3 0 0 1 3-3h4m4 0h4a3 3 0 0 1 3 3v4m0 4v4a3 3 0 0 1-3 3h-4m-4 0H6a3 3 0 0 1-3-3v-4M6 12h2l2-4 3 8 2-4h3"/>',

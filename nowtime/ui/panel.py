@@ -125,8 +125,8 @@ class Greeting(QFrame):
         layout.addWidget(self.subtitle)
         layout.addSpacing(20)
         self.before_call = layout.itemAt(layout.count() - 1)
-        self.call = btn("语音对话 · 选择文字或语音回复", "deep", " 语音对话", "deep")
-        self.call.setIcon(icon("deep", "#FFFFFF"))
+        self.call = btn("实时协作 · 选择共享范围", "live", " 实时协作", "deep")
+        self.call.setIcon(icon("live", "#FFFFFF"))
         self.call.setIconSize(QSize(21, 21))
         self.call.setFixedHeight(42)
         layout.addWidget(self.call, 0, Qt.AlignLeft)
@@ -141,7 +141,7 @@ class Greeting(QFrame):
         self.schedule()
 
     def arrange(self, height, width):
-        """高度不足时将问候与语音入口放到同一行，长角色名按实际余量省略。"""
+        """高度不足时将问候与协作入口放到同一行，长角色名按实际余量省略。"""
         inline = height < 100
         self.title.setProperty("compact", inline or width < 355)
         self.title.style().unpolish(self.title)
@@ -462,19 +462,19 @@ class Panel(QWidget):
         scroll.valueChanged.connect(lambda v: setattr(self, "scroll_lock", v >= scroll.maximum() - 9))
         self.welcome = Greeting(cfg.name)
         self.log.addWidget(self.welcome)
-        self.duplex = self.welcome.call
+        self.cooperate = self.welcome.call
         self.quick = QFrame(objectName="shortcuts")
         actions = box(self.quick, True, 0, (6, 5, 6, 5))
-        self.cooperate = shortcut(
-            "实时协作", "一起看屏幕，按需开启后台操作", "screen", "#3666CE", "#B9D9FF"
+        self.dictation = shortcut(
+            "本机转写", "开麦听写，选择模型或仅用本机控件", "deep", "#3666CE", "#B9D9FF"
         )
         self.connect_model = shortcut(
-            "音视频通话", "和模型实时分享声音与画面", "native", "#8D4FC4", "#E1C5FF"
+            "实时音画输入", "把声音和画面共享给千问，文字回复", "native", "#8D4FC4", "#E1C5FF"
         )
         self.control = shortcut(
             "单次操作", "选好窗口，每一步都由你确认", "pointer", "#107D80", "#AEEAE9"
         )
-        for i, action in enumerate((self.cooperate, self.control, self.connect_model)):
+        for i, action in enumerate((self.dictation, self.control, self.connect_model)):
             if i:
                 line = QFrame(objectName="divider")
                 line.setFixedHeight(1)
@@ -539,21 +539,19 @@ class Panel(QWidget):
         bar = box(gap=2)
         self.talk = self.mic = btn("开启麦克风", "mic", " 麦克风", "mic", check=True)
         self.mic.toggled.connect(self.mic_state)
-        self.sound = btn("朗读回复", "sound", " 朗读", "tool", check=True)
-        self.sound.setChecked(cfg.read_aloud)
         self.screen = btn("选择窗口或屏幕进行单次操作", "screen")
         self.live = btn("实时协作 · 选择共享范围", "live", check=True)
-        self.native = btn("音视频通话", "native", check=True)
-        self.deep = btn("语音对话 · 选择回复方式", "deep", check=True)
+        self.native = btn("实时音画输入", "native", check=True)
+        self.deep = btn("本机转写 · 选择模型或仅本机", "deep", check=True)
         self.more = btn("更多协作方式", "tools", " 更多", "tool")
         menu = QMenu(self.more)
         self.more.setMenu(menu)
         self.routes = []
         self.entries = (
-            ("语音对话", "deep", self.deep, self.duplex),
             ("实时协作", "live", self.live, self.cooperate),
+            ("本机转写", "deep", self.deep, self.dictation),
             ("单次操作", "pointer", self.screen, self.control),
-            ("音视频通话", "native", self.native, self.connect_model),
+            ("实时音画输入", "native", self.native, self.connect_model),
         )
         for caption, glyph, button, home in self.entries:
             button.setParent(self)
@@ -573,7 +571,7 @@ class Panel(QWidget):
         self.go.setFixedSize(38, 38)
         self.go.setIconSize(QSize(21, 21))
         self.go.clicked.connect(self.send)
-        for w in (self.mic, self.sound, self.more):
+        for w in (self.mic, self.more):
             bar.addWidget(w)
         bar.addStretch()
         bar.addWidget(self.revise)
@@ -582,8 +580,6 @@ class Panel(QWidget):
         main.addWidget(self.composer)
         self.busy(False)
         self.messages = []
-        self.sound.toggled.connect(self.update_sound)
-        self.update_sound(cfg.read_aloud)
         self.last = None
         self._fit_intro()
 
@@ -604,7 +600,7 @@ class Panel(QWidget):
         self.scope.layout().setContentsMargins(11, 5 if tight else 9, 10, 5 if tight else 9)
         self.review.layout().setContentsMargins(12, 4 if tight else 10, 12, 4 if tight else 10)
         self.review.layout().setSpacing(3 if tight else 7)
-        for action in (self.cooperate, self.control, self.connect_model):
+        for action in (self.dictation, self.control, self.connect_model):
             action.setFixedHeight(tile)
             action.findChild(QLabel, "purpose").setVisible(not brief)
             action.findChild(QLabel, "symbol").setFixedSize(QSize(30, 30) if brief else QSize(40, 40))
@@ -845,10 +841,6 @@ class Panel(QWidget):
         text = self.entry.toPlainText().strip()
         if text:
             self.submit.emit(text)
-
-    def update_sound(self, enabled):
-        self.sound.setIcon(icon("sound" if enabled else "mute", "#4159BF" if enabled else "#465373"))
-        self.sound.setToolTip("关闭朗读" if enabled else "开启朗读")
 
     def show_plan(self, plan, step):
         self.proposal.setPlainText(review_text(plan))

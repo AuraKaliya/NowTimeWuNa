@@ -1,4 +1,4 @@
-"""Local 16 kHz microphone / playback turn detector. No transport or disk recording."""
+"""可选的本机句尾检测，只给只读预分析提供时机提示。"""
 
 from __future__ import annotations
 
@@ -22,12 +22,7 @@ _HASHES = {
 @dataclass(frozen=True)
 class Cue:
     when: float
-    action: str
     complete: float
-    acknowledgment: float
-    interrupt: float
-    ms: float
-    paired: bool
 
 
 def load_detector():
@@ -44,95 +39,59 @@ def load_detector():
     return duplexturn.StreamingTurnDetector(model)
 
 
-class Analyzer:
-    def __init__(self):
-        self.net = load_detector()
-        self.tail = 0
-
-    def tick(self, stamp, near, far):
-        user = np.frombuffer(near, dtype="<i2").astype(np.float32) / 32768.0
-        agent = np.frombuffer(far, dtype="<i2").astype(np.float32) / 32768.0
-        self.tail = 6 if np.max(np.abs(agent)) > 0.003 else max(0, self.tail - 1)
-        paired = bool(self.tail)
-        if self.net.agent_speaking != paired:
-            self.net.reset_turn(agent_speaking=paired)
-        self.net.push_audio(user, agent if paired else None)
-        result = self.net.tick()
-        return Cue(
-            stamp,
-            result.action,
-            result.p_complete,
-            result.p_backchannel,
-            result.p_true_interrupt,
-            result.latency_ms,
-            paired,
-        )
-
-
 class TurnAudio:
-    """Background observer. Each tick is four device blocks; stale data never stops playback."""
+    """每两个输入包分析一次。检测器不可用时，保留常规静音等待。"""
 
-    def __init__(self, notify):
-        self.notify = notify
+    def __init__(self):
+        """单独限制积压，迟到的提示不得影响操作权限。"""
         self.closed = Event()
         self.ready = Event()
         self._queue = Queue(maxsize=24)
         self._worker = Thread(target=self._run, daemon=True, name="NowTime local duplex detector")
         self._seq = 0
-        self.ticks = self.paired = self.dropped = 0
-        self.compute_ms = 0.0
+        self.ticks = self.dropped = 0
         self.last = None
 
     def start(self):
         self._worker.start()
 
-    def __call__(self, near, far):
+    def __call__(self, near):
         if self.ready.is_set() and not self.closed.is_set():
             self._seq += 1
             try:
-                self._queue.put_nowait((self._seq, monotonic(), near, far))
+                self._queue.put_nowait((self._seq, monotonic(), near))
             except Full:
                 self.dropped += 1
 
     def _run(self):
         try:
-            engine = Analyzer()
+            net = load_detector()
             near = bytearray()
-            far = bytearray()
             last = 0
             self.ready.set()
             while not self.closed.is_set():
                 try:
-                    seq, stamp, mic, reference = self._queue.get(timeout=0.1)
+                    seq, stamp, mic = self._queue.get(timeout=0.1)
                 except Empty:
                     continue
                 if monotonic() - stamp > 0.20:
                     self.dropped += 1
                     continue
                 if seq != last + 1:
-                    engine.net.reset_turn()
-                    engine.tail = 0
+                    net.reset_turn()
                     near.clear()
-                    far.clear()
                 last = seq
                 near.extend(mic)
-                far.extend(reference)
                 if len(near) < 1280:
                     continue
-                signal = engine.tick(stamp, near, far)
+                net.push_audio(np.frombuffer(near, dtype="<i2").astype(np.float32) / 32768.0)
                 near.clear()
-                far.clear()
+                result = net.tick()
                 self.ticks += 1
-                self.paired += int(signal.paired)
-                self.compute_ms += signal.ms
-                if monotonic() - stamp > 0.20 or self.closed.is_set():
-                    continue
-                self.last = signal
-                if signal.action in ("BARGE_IN", "BACKCHANNEL"):
-                    self.notify(signal)
+                if monotonic() - stamp <= 0.20 and not self.closed.is_set():
+                    self.last = Cue(stamp, result.p_complete)
         except Exception:
-            if not self.closed.is_set():
-                self.notify(None)
+            self.last = None
         finally:
             self.ready.clear()
             while True:

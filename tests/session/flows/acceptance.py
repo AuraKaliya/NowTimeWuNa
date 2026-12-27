@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 import time
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 import win32api
 import win32con
@@ -43,7 +43,7 @@ def run(opts):
     app.setQuitOnLastWindowClosed(False)
     live2d.enableLog(False)
     live2d.init()
-    cfg = Settings(read_aloud=False)
+    cfg = Settings()
     cfg.pos = [1000, 380]
     c = Companion(cfg, prefs_path=out / "qa-settings.json")
     w = c.panel
@@ -67,12 +67,12 @@ def run(opts):
         assert first.pixelColor(first.width() // 2, first.height() // 2).alpha() > 40
         assert not c.pet.mask().isEmpty() and not c.pet.mask().contains(c.pet.rect().topLeft())
         assert c.pet.mask().contains(c.pet.rect().center())
-        assert c.pet.face is not None
+        assert not hasattr(c.pet, "speak_wuna")
         first.save(str(out / "character.png"))
-        c.pet.level = 0.8
+        c.pet.working = True
         QTest.qWait(150)
-        assert c.pet.energy > 0.45
-        c.pet.level = 0.0
+        assert c.pet.focus > 0.45
+        c.pet.working = False
         w.grab().save(str(out / "panel.png"))
         QTest.qWait(370)
         assert c.pet.grabFramebuffer() != first
@@ -110,25 +110,20 @@ def run(opts):
         w.fresh.click()
         c.on_message(old, "chunk", "late")
         assert not c.history and not w.messages
-        with patch.object(c.voice, "listen"), patch.object(c.voice, "say") as speak, offline():
+        with patch.object(c.voice, "listen"), offline():
             w.mic.click()
             c.on_audio("listening", True)
-            w.sound.click()
+            assert not hasattr(w, "sound")
             c.on_audio("partial", "你好")
             assert w.partial.isVisible() and not c.busy
             c.on_audio("final", "你好")
             until(lambda: not c.busy)
-            assert speak.called
-            with patch.object(type(c.voice), "pending", new_callable=PropertyMock, return_value=True):
-                c.on_audio("speaking", True)
-                assert c.speaking and w.go.objectName() == "stop"
-                c.cfg.headphones = True
-                c.on_audio("partial", "再来")
-                assert not c.speaking
+            assert c.listening and w.last.toPlainText()
+            c.on_audio("partial", "再来")
+            assert w.partial.isVisible()
             c.on_audio("final", "再来")
             until(lambda: not c.busy)
             assert len(c.history) == 4
-            w.sound.click()
             c.dismiss()
             assert not w.mic.isChecked()
         c.open()
@@ -141,7 +136,7 @@ def run(opts):
             assert w.entry.toPlainText() == "private draft" and not send.called and not c.busy
         w.entry.clear()
         print(
-            "PASS partial, final, TTS dispatch, interruption, stale replies and unsent drafts",
+            "PASS partial, final, text feedback, interruption, stale replies and unsent drafts",
             flush=True,
         )
 
@@ -169,7 +164,7 @@ def run(opts):
 
                 deadline = time.monotonic()
                 for i in range(0, len(blocks), FRAME_BYTES):
-                    callback(blocks[i : i + FRAME_BYTES], FRAME, None, None)
+                    callback(blocks[i : i + FRAME_BYTES].ljust(FRAME_BYTES, b"\0"), FRAME, None, None)
                     deadline += 0.010
                     app.processEvents()
                     time.sleep(max(0, deadline - time.monotonic()))

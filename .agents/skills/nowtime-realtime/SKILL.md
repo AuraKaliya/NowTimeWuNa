@@ -11,7 +11,7 @@ description: 修改 NowTime 的持续观察、画面时序、主动提醒、全�
 
 delegation.Analysis 只读。前台补充问题不应终止独立分析，替换、取消、超时和关会话必须忽略迟到回复。用 Qt 排队 final 后紧接停止、弱声仅 final 取消后台分析、语音续说和快速切换窗口的序列覆盖。后台自动提醒需要走同一配置的服务。
 
-本技能中的分句识别和模型请求适用于普通实时协作。原生音视频采用独立长连接和服务端工具调用，参照 [nowtime-native](../nowtime-native/SKILL.md)。DeepSeek 双工见 [nowtime-deepseek](../nowtime-deepseek/SKILL.md)。DeepSeek 智能插话期间的只读降音、短附和、句中衔接与提前合成以该技能为准。三种模式共用窗口权限、动作复核与 ActionFence。仅语音模式不创建 Watch。
+三种输入方式复用 ListeningPreview。普通协作与[本机转写](../nowtime-deepseek/SKILL.md)共用语音轮次和停顿衔接。[实时音画输入](../nowtime-native/SKILL.md)使用独立的连接和服务端转写。三者共用窗口权限、动作复核与 ActionFence。仅麦克风模式不创建 Watch。
 
 先读 `nowtime/application/session.py` 的 Session、`nowtime/application/modes/standard.py` 的 LiveLink，再沿 `nowtime/ui/controller.py` 中的 receive_audio、hold、execute 追踪一次打断。UIA、声音和协议的修改分别配合 [desktop](../nowtime-desktop/SKILL.md)、[voice](../nowtime-voice/SKILL.md)、[providers](../nowtime-providers/SKILL.md)。
 
@@ -19,7 +19,7 @@ delegation.Analysis 只读。前台补充问题不应终止独立分析，替换
 
 1. 本机观察只在显式选定范围内运行。Watch 保存最新帧和有限变化帧。Qt 定时拉取最新版本，禁止把高频帧或 base64 逐个放进 Qt 队列。单窗口来源失效时结束共享。整屏短暂缺帧保留同一会话，清除旧预览和提醒，等待新画面。显示器断开或范围改变须重选。整屏默认只读。用户显式选择操作时按 [nowtime-background](../nowtime-background/SKILL.md) 同时校验显示器和每帧的可见窗口。
 2. 模型请求使用当前帧、有限的近期变化和会话内对话。只读问答、操作和提醒使用独立协议。只有操作模式允许提议单步动作。提醒不接收先前工具结果，不得生成动作。首次采样只建立基准。有变化时合并事件，空闲且用户已开启时每十秒最多请求一次。两次连续变化不应丢掉前一个尚未被分析的基准。仅在当前请求有效返回后 acknowledge。用取消后的迟到回调测试下一次提醒仍会触发。
-3. 播放和采集并行。onset 设置当前 stop 并切断播放，Qt 处理 hold，partial 只更新字幕，final 才能提交。提醒、合成、审阅、连续导航预告、后台操作预告和分批输入期间均应能打断。不要把语音“继续”解释为批准高风险步骤。
+3. 操作和收音并行。onset 在设备侧设置当前 stop，Qt 处理 hold。partial 可以查询和预定位，final 才能提交。提醒、审阅、连续导航、后台操作和分批输入期间都要能打断。语音回应不能批准已经失效的提案。
 
 ## 改口时保留事实
 

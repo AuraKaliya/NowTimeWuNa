@@ -28,7 +28,7 @@ class RecoveryTests(unittest.TestCase):
         self.c.stop = threading.Event()
         self.c.generation = 8
         self.c.working = False
-        self.bridge = SimpleNamespace(current=self.s, owner=self.c, fail=Mock())
+        self.bridge = SimpleNamespace(current=self.s, owner=self.c, fail=Mock(), listening_preview=None)
 
     def test_missing_then_back(self):
         """缺帧时不关闭对话，恢复后显示新的采集版本。"""

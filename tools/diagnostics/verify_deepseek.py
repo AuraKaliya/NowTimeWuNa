@@ -1,4 +1,4 @@
-"""Exercise the actual Flash + TTS adapters on a synthetic, two-state window only."""
+"""Exercise the actual Flash text and action adapter on a synthetic, two-state window only."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from nowtime.adapters.models import tool_calls as deep_model  # noqa: E402
 from nowtime.adapters.windows import foreground as desktop, watch  # noqa: E402
-from nowtime.adapters.models.deepseek.speech import DeepSpeaker  # noqa: E402
 
 
 def fixture(checked):
@@ -39,55 +38,33 @@ def fixture(checked):
 def verify():
     stats = {}
     steps = []
-    done = Event()
-    errors = []
     prompt = "如果自动换行未勾选，请按控件编号帮我勾选它。若已经勾选，只回复已开启。"
 
-    def audio(kind, data):
-        if kind == "pcm":
-            stats.setdefault("first_pcm_ms", round((monotonic() - start) * 1000))
-            stats["pcm_bytes"] = stats.get("pcm_bytes", 0) + len(data)
-        elif kind == "error":
-            errors.append("TTS")
-        elif kind == "done":
-            done.set()
+    for checked in (False, True):
+        frame = fixture(checked)
+        result = []
+        start = monotonic()
 
-    speaker = DeepSpeaker(audio)
-    try:
-        for checked in (False, True):
-            frame = fixture(checked)
-            result = []
-            start = monotonic()
-            if checked:
-                speaker.begin()
-
-            def event(kind, value, checked=checked, start=start, result=result):
-                if kind == "chunk":
-                    if checked:
-                        stats.setdefault("first_token_ms", round((monotonic() - start) * 1000))
-                        speaker.feed(value)
-                else:
-                    result.append((kind, value))
-
-            deep_model.run(frame, (), prompt, [], steps, True, Event(), event)
-            if len(result) != 1:
-                raise ValueError("incomplete decision")
-            kind, value = result[0]
-            if not checked:
-                if kind != "proposal" or value.action != {"type": "click", "id": 1}:
-                    raise ValueError("wrong proposal")
-                steps.append(value.summary)
-                stats["proposal_ms"] = round((monotonic() - start) * 1000)
+        def event(kind, value, checked=checked, start=start, result=result):
+            if kind == "chunk":
+                if checked:
+                    stats.setdefault("first_token_ms", round((monotonic() - start) * 1000))
             else:
-                if kind != "finish" or "已开启" not in value:
-                    raise ValueError("wrong verification")
-                stats["verification_ms"] = round((monotonic() - start) * 1000)
-                speaker.finish()
-                if not done.wait(25) or errors or not stats.get("pcm_bytes"):
-                    raise ValueError("no complete audio response")
-    finally:
-        speaker.close()
-        speaker.wait_closed()
+                result.append((kind, value))
+
+        deep_model.run(frame, (), prompt, [], steps, True, Event(), event)
+        if len(result) != 1:
+            raise ValueError("incomplete decision")
+        kind, value = result[0]
+        if not checked:
+            if kind != "proposal" or value.action != {"type": "click", "id": 1}:
+                raise ValueError("wrong proposal")
+            steps.append(value.summary)
+            stats["proposal_ms"] = round((monotonic() - start) * 1000)
+        else:
+            if kind != "finish" or "已开启" not in value:
+                raise ValueError("wrong verification")
+            stats["verification_ms"] = round((monotonic() - start) * 1000)
     return stats
 
 
