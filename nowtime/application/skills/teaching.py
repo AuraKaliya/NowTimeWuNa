@@ -5,7 +5,7 @@ from time import monotonic, perf_counter
 from nowtime.application.actions.worklist import Checkbox
 from nowtime.application.ports.registry import resolve
 from nowtime.application.routines import Routine
-from nowtime.application.skills import library, run
+from nowtime.application.skills import controls, library, run
 from nowtime.application.skills.options import Display
 from nowtime.core.observation import DesktopError
 
@@ -14,6 +14,12 @@ class Lesson:
     """同一授权内的有限示范。捕获中断、缺帧、重名和不连续的示范事件均须重来。"""
 
     def __init__(self, snap):
+        self.started = self.last = snap.created
+        self.items = []
+        if not snap.capabilities:
+            self.kind = "controls"
+            self.state = controls.capture(snap)
+            return
         if len(snap.capabilities) != 1:
             raise DesktopError("请单独共享支持示范的专业软件窗口。")
         cap, = snap.capabilities
@@ -28,8 +34,6 @@ class Lesson:
         self.key = (snap.hwnd, snap.pid, cap.identity, cap.provider, cap.version, cap.unit_scale)
         self.armed = perf_counter()
         self.serial = cap.example[0] if cap.example else 0
-        self.started = self.last = snap.created
-        self.items = []
         self.state = self._checks(snap) if self.kind == "checkbox" else {}
         if self.kind == "checkbox" and not self.state:
             raise DesktopError("当前页面没有可明确核实的普通显示选项。")
@@ -48,13 +52,19 @@ class Lesson:
 
     def observe(self, snap):
         """按采样顺序提炼状态；同一个采样中多项一起变动不猜顺序。"""
-        if (len(snap.capabilities) != 1 or snap.created < self.last or snap.created - self.last > 2
+        if (snap.created < self.last or snap.created - self.last > 2
                 or snap.created - self.started > 300):
             raise DesktopError("示范超时或观察不连续，未保存。")
+        self.last = snap.created
+        if self.kind == "controls":
+            self.state = controls.learn(self.state, snap, self.items)
+            self._limit()
+            return
+        if len(snap.capabilities) != 1:
+            raise DesktopError("示范所需的插件已断开。")
         cap, = snap.capabilities
         if self.key != (snap.hwnd, snap.pid, cap.identity, cap.provider, cap.version, cap.unit_scale):
             raise DesktopError("软件身份、版本或单位已改变，已丢弃示范。")
-        self.last = snap.created
         if self.kind == "geometry":
             if not cap.example or cap.example[0] == self.serial:
                 return
@@ -79,6 +89,10 @@ class Lesson:
                 raise DesktopError("同一选项重复改变，请重新示范最终目标。")
             self.items.append(Display(cap.provider, cap.version, self.plugin.knowledge.edition, name, seen[name][1]))
             self.state = seen
+        self._limit()
+
+    def _limit(self):
+        """所有示范使用相同的长度约束。"""
         if len(self.items) > library.STEPS:
             raise DesktopError("示范超过八步，未保存。请分段示范。")
 
@@ -106,6 +120,7 @@ def command(owner, text):
                 owner.deep.analysis.cancel()
             s.lesson = lesson
             cue = ("请在 Blender 侧栏点「向乌娜示范选中形体的参数」。" if lesson.kind == "geometry"
+                   else "请逐个调值、展开折叠或勾选。连续调值取末次观察，结束后请核对。" if lesson.kind == "controls"
                    else "请依次改变可见的普通显示选项，每步等到出现记录提示。")
             owner.panel.add("示范中，仅在本机暂存已授权的变化。" + cue + "完成后点「任务 → 结束示范」。", "hint")
         elif s.lesson:

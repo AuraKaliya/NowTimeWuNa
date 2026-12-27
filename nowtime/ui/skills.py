@@ -91,6 +91,7 @@ class SkillDialog(Dialog):
         self.parameters.clear()
         self.name.setText(self.draft.name if self.draft else "")
         if self.draft:
+            self.parameters.setPlaceholderText("本次使用的控件数值" if self.draft.generic else "本次修改，如高度 8 厘米")
             for j, item in enumerate(self.draft.steps):
                 if item.values:
                     self.step.addItem(f"第 {j+1} 步 · {item.describe()}", j)

@@ -6,6 +6,7 @@ import re
 import unicodedata
 
 from nowtime.application import routines
+from nowtime.application.skills import controls
 from nowtime.application.skills.options import Display, restore as restore_display
 from nowtime.application.ports import settings
 from nowtime.core.observation import DesktopError
@@ -47,7 +48,11 @@ class Skill:
 
     @property
     def provider(self):
-        return self.steps[0].plugin().name
+        return self.steps[0].provider if self.generic else self.steps[0].plugin().name
+
+    @property
+    def generic(self):
+        return isinstance(self.steps[0], controls.Setting)
 
     @property
     def display(self):
@@ -60,12 +65,16 @@ class Skill:
     def description(self):
         """展示真实数值和使用条件，明确新增和修改原件的差别。"""
         items = [f"{i}. {step.describe()}" for i, step in enumerate(self.steps, 1)]
+        if self.generic:
+            items.append(self.provider + " · 同一安装与版本，重新核对同名控件，跳过已满足项。")
         if self.steps[0].scale is not None:
             items.append(f"尺寸为场景内部单位，每单位 {self.steps[0].scale:g} 米。")
         return "\n".join(items)
 
     def match(self, snap, *, available=True):
         """预演、参数调整和每步执行都使用同一版本、单位和插件许可。"""
+        if self.generic:
+            return controls.bind(self.steps, snap)
         caps = [c for c in snap.capabilities if c.provider == self.provider]
         if len(caps) != 1 or any(not step.matches(caps[0]) for step in self.steps):
             raise DesktopError("软件、插件版本、场景单位或能力不匹配，未运行技能。")
@@ -95,6 +104,9 @@ class Skill:
             raise DesktopError("当前步骤没有可调参数。")
         steps = list(self.steps)
         old = steps[key]
+        if self.generic:
+            steps[key] = old.adjust(changes)
+            return replace(self, steps=tuple(steps))
         revise = getattr(old.plugin(), "revise", None)
         if not revise:
             raise DesktopError("当前插件不支持更改参数。")
@@ -117,15 +129,23 @@ def decode(entry):
         raise DesktopError("请用 1 至 40 个字符命名，最多八步，不使用路径或控制字符。")
     steps = []
     for raw in items:
-        current = (restore_display(raw),) if isinstance(raw, dict) else routines.restore([raw])
+        if isinstance(raw, dict):
+            current = (controls.restore(raw) if "kind" in raw else restore_display(raw),)
+        else:
+            current = routines.restore([raw])
         if not current or current[0].export() != raw:
             raise DesktopError("步骤或参数不受当前插件支持，请重新核对。")
         item, = current
-        if steps and (type(steps[0]) is not type(item) or steps[0].plugin() is not item.plugin() or steps[0].scale != item.scale
-                      or steps[0].version != item.version):
-            raise DesktopError("单个技能只能在同一软件版本和场景单位下使用。")
-        if isinstance(item, Display) and (entry["origin"] != "示范" or any(x.label == item.label for x in steps)):
-            raise DesktopError("示范中的目标有重复或来源不符。")
+        if steps:
+            head = steps[0]
+            if type(head) is not type(item) or head.version != item.version or head.scale != item.scale:
+                raise DesktopError("单个技能只能在同一软件版本和场景单位下使用。")
+            if (head.source != item.source if isinstance(head, controls.Setting)
+                    else head.plugin() is not item.plugin()):
+                raise DesktopError("不能混用不同软件的步骤。")
+        if isinstance(item, (Display, controls.Setting)):
+            if entry["origin"] == "操作" or any(x.label == item.label for x in steps):
+                raise DesktopError("示范中的目标有重复或来源不符。")
         steps.append(item)
     return Skill(name, tuple(steps), entry["origin"], revision)
 

@@ -167,3 +167,46 @@ class Workflows(TestCase):
             task.next_plan(self.s,self.base.snapshot)
         self.c.cancel()
         self.assertIsNone(self.s.skill_run)
+
+    def test_unadapted_window_from_menu_to_persisted_replay(self):
+        from nowtime.application.actions import worklist
+        from nowtime.application.skills import teaching
+        from tests.actions.test_software import palette
+
+        self.feed.latest.return_value = palette()
+        coordination.quick(self.c, self.s.collaboration, "我来教你")
+        self.feed.latest.return_value = palette(2, 78)
+        teaching.tick(self.c, self.feed.latest.return_value)
+        self.feed.latest.return_value = palette(3, 78, True)
+        coordination.quick(self.c, self.s.collaboration, "结束示范")
+        item = self.c.open_skills.call_args.args[0][0]
+        saved = library.change(self.c, None, replace(item, name="素描参数"))
+        self.c.cfg = Settings.load(self.c.prefs_path)
+        self.c.open_skills.reset_mock()
+        self.feed.latest.return_value = f = palette(4, fresh=True)
+        self.assertTrue(requests.handle(self.c, "运行技能素描参数"))
+        self.assertIsNone(self.c.pending)
+        s = self.c.open_skills.call_args.args[0][0]
+        self.assertEqual(s, saved)
+        issued = []
+
+        def apply(snap, action, *, stop):
+            """替代系统写入，保留调度、权限和提交前校验。"""
+            stop.before_write()
+            issued.append((snap.controls[action["id"]-1].name, action["type"]))
+            return True
+
+        with patch("nowtime.adapters.windows.handler.background.execute", side_effect=apply):
+            run.start(self.c, s, s.match(f.snapshot), "运行本次")
+            task = self.s.worklist
+            for i in (5, 6):
+                self.assertIsNotNone(self.c.pending, task.status())
+                dispatch.execute(self.c, True)
+                self.assertFalse(task.complete)
+                sample = palette(i, 78, i == 6, fresh=True)
+                at = self.s.after + .01
+                self.feed.latest.return_value = g = replace(sample, created=at, snapshot=replace(sample.snapshot, created=at))
+                worklist.advance(self.c, g, monotonic())
+        self.assertEqual(issued, [("涟漪强度", "set_range"), ("自动换行", "set_checked")])
+        self.assertTrue(task.complete)
+        self.assertIsNone(self.s.worklist)

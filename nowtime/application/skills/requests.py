@@ -3,15 +3,16 @@
 import re
 
 from nowtime.application.actions.evidence import advice_only
-from nowtime.application.skills import library, run
+from nowtime.application.skills import discovery, library, run
 from nowtime.core.observation import DesktopError
 
 
 def suggest(owner, text, snap):
     """查找名称、说明、软件对象和最近的同类操作，重名、多个可变步骤时交用户选择。"""
-    if len(snap.capabilities) != 1:
+    try:
+        cap = discovery.subject(snap)
+    except DesktopError:
         return ()
-    cap, = snap.capabilities
     cfg, s = owner.cfg, owner.session
     options = list(library.search(cfg, text, cap.provider))
     if not re.search("同款|上次|刚才|照旧|再做一个一样的", text):
@@ -71,7 +72,7 @@ def handle(owner, text):
         chosen = options[0]
         revised = chosen
         changes = ""
-        for step in chosen.steps:
+        for step in (() if chosen.generic else chosen.steps):
             extract = getattr(step.plugin(), "suggest_parameters", None)
             if extract and step.values:
                 changes = extract(text)

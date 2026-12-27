@@ -85,12 +85,13 @@ def start(owner, skill, original, question):
     if cap != original:
         raise DesktopError("预览后现场已改变，请重新预演。")
     checklist = None
-    if skill.display:
+    if skill.display or skill.generic:
         from dataclasses import replace
-        from nowtime.application.skills.options import goals
+        from nowtime.application.skills import controls, options
         frame = s.feed.latest(max_age=1.5)
-        if not frame or not frame.snapshot or not s.owns(frame.snapshot) or frame.snapshot.capabilities != snap.capabilities:
+        if not frame or not frame.snapshot or not s.owns(frame.snapshot) or frame.snapshot.created != snap.created:
             raise DesktopError("页面已变化，请重新审阅。")
+        goals = controls.goals if skill.generic else options.goals
         checklist = goals(skill.steps, replace(frame, snapshot=snap, autonomous=True), cap)
     owner.cancel()
     owner.stop = Event()

@@ -8,9 +8,9 @@ from unittest.mock import Mock, patch
 from nowtime.adapters.windows import experience
 from nowtime.application import coordination
 from nowtime.application.session import Session, Options
-from nowtime.application.skills import discovery, references
-from nowtime.core.observation import Activity, Software
-from tests.support.session_frames import SRC, frame
+from nowtime.application.skills import controls, discovery, library, references, teaching
+from nowtime.core.observation import Activity, DesktopError, Software
+from tests.support.session_frames import NODE, SRC, frame
 
 
 def canvas(number=1, **kwargs):
@@ -56,3 +56,92 @@ class Discovery(TestCase):
                  patch("nowtime.adapters.apps.browser.controls.is_browser", return_value=False), \
                  patch("nowtime.adapters.apps.explorer.controls.explorer", return_value=False):
                 self.assertEqual(experience.identify(snap).generic, allowed)
+
+
+def palette(number=1, value=12, checked=False, *, fresh=False, **kw):
+    """改变顺序、对象、几何位置和运行编号。保留一项不可修改的状态。"""
+    slider = replace(NODE, name="涟漪强度", role=50015, checked=None, range_value=value, runtime_id=(97,),
+                     box=(22, 6, 93, 24))
+    protected = replace(NODE, name="保留边缘", enabled=False, runtime_id=(34,), box=(100, 6, 125, 30))
+    nodes = (slider, replace(NODE, checked=checked), protected)
+    if fresh:
+        nodes = tuple(replace(n, runtime_id=(i+407,), box=(30*i, 62, 30*i+23, 80))
+                      for i, n in enumerate(reversed(nodes)))
+    return replace(canvas(number, controls=nodes, **kw), autonomous=True)
+
+
+def learn():
+    lesson = teaching.Lesson(palette().snapshot)
+    for i, value in enumerate((20, 45, 65), 2):
+        lesson.observe(palette(i, value).snapshot)
+    lesson.observe(palette(5, 65, True).snapshot)
+    return lesson.draft()
+
+
+class GenericLessons(TestCase):
+    def test_coalesce_rebind_and_skip(self):
+        skill = library.decode(learn().export())
+        self.assertTrue(skill.generic)
+        self.assertEqual([x.value for x in skill.steps], [65, True])
+        for term in ("fixture", "runtime_id", "保留边缘", "pid", "hwnd", "box"):
+            self.assertNotIn(term, str(skill.export()))
+        f = palette(fresh=True)
+        app = replace(f.snapshot.software, instance=(8, 55, 99))
+        other = replace(f.snapshot, hwnd=8, pid=55, software=app)
+        self.assertEqual(skill.match(other).software, app)
+        self.assertEqual(skill.adjust(other, "61.5").steps[0].value, 61.5)
+        with self.assertRaises(DesktopError):
+            skill.adjust(other, "NaN")
+        f = palette(value=65, checked=True, fresh=True)
+        task = controls.goals(skill.steps, f, skill.match(f.snapshot))
+        self.assertIsNone(task.choose(f))
+        self.assertTrue(task.complete)
+
+    def test_unique_expansion_and_no_ambiguous_source(self):
+        node = replace(NODE, role=50024, name="小组乙", expanded=False, checked=None)
+        original = canvas(controls=(node,)).snapshot
+        lesson = teaching.Lesson(original)
+        lesson.observe(canvas(controls=(replace(node, expanded=True),)).snapshot)
+        self.assertEqual(lesson.draft().steps[0].intent()["type"], "expand")
+        for controls_ in ((node, node), (replace(node, name="API_key=xyz"),), (replace(node, blocked=True),),
+                          (replace(node, runtime_id=()),), (replace(node, enabled=False),)):
+            with self.assertRaises(DesktopError):
+                teaching.Lesson(replace(original, controls=controls_))
+
+    def test_must_not_infer_multiple_changes_or_forge_authority(self):
+        f = palette()
+        skill = learn()
+        for row in (dict(coverage="未知"), dict(coverage="部分"), dict(software=None),
+                    dict(software=replace(f.snapshot.software, generic=False)),
+                    dict(software=replace(f.snapshot.software, build="f"*64)), dict(activity=Activity(False)),
+                    dict(controls=f.snapshot.controls * 2)):
+            with self.assertRaises(DesktopError):
+                skill.match(replace(f.snapshot, **row))
+        for candidate in (palette(2, 33, True), palette(2, 33, fresh=True), palette(2, title="另一个窗口")):
+            with self.assertRaises(DesktopError):
+                teaching.Lesson(f.snapshot).observe(candidate.snapshot)
+        for forgery in (dict(role=50030), dict(value=False), dict(value=float("inf")), dict(command="type"),
+                        dict(label="密码"), dict(version=[True, 1]), dict(build="")):
+            entry = skill.export()
+            entry["steps"][0].update(forgery)
+            with self.assertRaises(DesktopError):
+                library.decode(entry)
+        with self.assertRaises(DesktopError):
+            library.decode(dict(skill.export(), origin="操作"))
+
+    def test_missing_receipt_takeover_and_collateral_change(self):
+        s, f = learn(), palette()
+        for change in ("丢回执", "已接管", "副作用", "换实例"):
+            task = controls.goals(s.steps, f, s.match(f.snapshot))
+            self.assertEqual(task.choose(f).action["value"], 65)
+            task.submitted()
+            g = palette(2, 12 if change == "丢回执" else 65)
+            snap = g.snapshot
+            if change == "副作用":
+                snap = replace(snap, controls=(*snap.controls[:2], replace(snap.controls[2], checked=True)))
+            if change == "已接管":
+                snap = replace(snap, activity=Activity(True, entered=((SRC.hwnd, g.created),)))
+            if change == "换实例":
+                snap = replace(snap, software=replace(snap.software, instance=(SRC.hwnd, SRC.pid, 77)))
+            self.assertIsNone(task.choose(replace(g, snapshot=snap)))
+            self.assertFalse(task.complete)
