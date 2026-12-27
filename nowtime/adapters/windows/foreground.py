@@ -198,7 +198,7 @@ def _indices(nodes, strict, stop, started):
     check()
 
 
-def _scan(api, hwnd, rect, vision, *, complete=False, stop=None):
+def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None):
     """完整采集用于本机复核。普通快照仅保留一页，启用图像时仍检查后续敏感字段。"""
     from nowtime.adapters.windows.window_tree import process
 
@@ -244,6 +244,7 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None):
             if not delay or exc.hresult & 0xffffffff != 0x80004005:
                 raise
             _checkpoint(stop, delay)
+    omitted = not (vision or complete) and nodes.Length > _SCAN_BATCH
     controls = []
     row_index = None
     x, y, right, bottom = rect
@@ -259,10 +260,12 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None):
             process(pid)
             verified.add(pid)
         if obj.CachedIsPassword or _SECRET.search(obj.CachedName or ""):
+            omitted = True
             if vision or complete:
                 raise DesktopError("页面含敏感字段，已阻止截图。请关闭视觉或切换窗口。")
             continue
         if len(controls) >= SUMMARY_LIMIT and not file_view and not complete:
+            omitted = True
             if not vision:
                 break
             continue
@@ -322,6 +325,8 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None):
     if file_view and len(controls) > SUMMARY_LIMIT:
         # 资源管理器可能在文件列表之前返回大量工具栏与导航控件。
         controls.sort(key=lambda node: (node.role not in (50007, 50029), node.selected is not True))
+    if coverage is not None:
+        coverage.append("部分" if omitted or not complete and len(controls) > SUMMARY_LIMIT else "可见范围")
     return tuple(controls if complete else controls[:SUMMARY_LIMIT])
 
 
@@ -400,7 +405,8 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False, 
     _checkpoint(stop)
     try:
         # 文本探索也需遇到密码控件即停止，检查完整可见树但不因此采集图像。
-        nodes = _scan(api, hwnd, rect, vision or strict_text, complete=strict_text, stop=stop)
+        coverage = []
+        nodes = _scan(api, hwnd, rect, vision or strict_text, complete=strict_text, stop=stop, coverage=coverage)
         _checkpoint(stop)
         if vision:
             # 单图和多分辨率入口都要在截图后复核敏感字段。未核实前保留在本机内存。
@@ -429,7 +435,7 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False, 
         raise DesktopError("观察期间目标已变化，请重新选择。")
     if rect != _rect(hwnd) or title != current_title:
         raise FrameMoved("观察期间窗口正在变化，请重试。")
-    return Snapshot(hwnd, title, pid, rect, nodes, image, started)
+    return Snapshot(hwnd, title, pid, rect, nodes, image, started, coverage=coverage[0] if coverage else "未知")
 
 
 def observe(hwnd: int, vision: bool = False) -> Snapshot:

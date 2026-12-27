@@ -21,7 +21,8 @@ def local_answer(self, text):
         frame = session.feed.latest(max_age=1.5)
         if not frame or not frame.snapshot or not session.owns(frame.snapshot):
             return "正在等待当前共享画面，暂时无法核实软件能力。"
-        return session.collaboration.help(frame.snapshot)
+        from nowtime.application.skills.discovery import profile
+        return profile(self, frame.snapshot)
     return routines.manage(self, text) or session.collaboration.local(text)
 
 

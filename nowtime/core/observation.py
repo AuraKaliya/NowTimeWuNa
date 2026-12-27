@@ -132,6 +132,17 @@ class Capability:
 
 
 @dataclass(frozen=True)
+class Software:
+    """固定窗口的本机观察。安装与版本摘要用于重新绑定，实例只在本次授权有效。"""
+
+    provider: str
+    version: tuple[int, ...]
+    build: str = field(repr=False)
+    instance: tuple[int, int, int] = field(repr=False)
+    generic: bool = False
+
+
+@dataclass(frozen=True)
 class Snapshot:
     hwnd: int
     title: str
@@ -142,6 +153,9 @@ class Snapshot:
     created: float
     activity: Activity | None = field(default=None, kw_only=True, repr=False, compare=False)
     capabilities: tuple[Capability, ...] = field(default=(), kw_only=True, repr=False)
+    software: Software | None = field(default=None, kw_only=True, repr=False, compare=False)
+    # 仅指本帧可见 UIA 控件。不能推断未展开、屏幕外或自绘的内容。
+    coverage: str = field(default="未知", kw_only=True, repr=False, compare=False)
 
     @property
     def text(self):

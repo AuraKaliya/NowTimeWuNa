@@ -237,8 +237,10 @@ class SamplingTests(unittest.TestCase):
                 with self.subTest(size=n):
                     cache.Length = n
                     cache.GetElement.side_effect = lambda index: node if index < n-1 else blocked
-                    self.assertEqual(len(d._scan(api, 10, RECT, True)), min(n, 128))
-                    all_items = d._scan(api, 10, RECT, True, complete=True)
+                    coverage = []
+                    self.assertEqual(len(d._scan(api, 10, RECT, True, coverage=coverage)), min(n, 128))
+                    all_items = d._scan(api, 10, RECT, True, complete=True, coverage=coverage)
+                    self.assertEqual(coverage, ["部分" if n > 128 else "可见范围", "可见范围"])
                     self.assertEqual(len(all_items), n)
                     self.assertTrue(all_items[-1].blocked)
                     blocked.CachedIsPassword = True

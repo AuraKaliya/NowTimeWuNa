@@ -65,7 +65,7 @@ def _revision(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def _binding(hwnd, expected):
+def _binding(hwnd, expected, *, details=False):
     """前后核对进程出生时间。前半摘要区分安装，后半区分版本和被替换的程序文件。"""
     try:
         pid = win32process.GetWindowThreadProcessId(hwnd)[1]
@@ -90,9 +90,30 @@ def _binding(hwnd, expected):
             return None
         app = sha256(str(path).casefold().encode()).hexdigest()[:32]
         build = sha256(str(info + numbers).encode()).hexdigest()[:32]
+        if details:
+            version_pair = (numbers[0] >> 16, numbers[0] & 65535) if numbers else ()
+            return owner, version_pair, app + build
         return pid, owner[0], app + build
     except (*_ERRORS, KeyError, TypeError):
         return None
+
+
+def identify(snapshot):
+    """只核实已授权窗口的软件来源。专用窗口不能因插件缺失而改用通用示范。"""
+    from nowtime.core.observation import Software
+    from nowtime.adapters.apps.browser.controls import is_browser
+    from nowtime.adapters.apps.explorer.controls import explorer
+
+    data = _binding(snapshot.hwnd, snapshot.pid, details=True)
+    if not data:
+        return None
+    (birth, name), version, key = data
+    try:
+        generic = (not snapshot.capabilities and not is_browser(snapshot) and not explorer(snapshot)
+                   and name.casefold() != "blender")
+    except _ERRORS:
+        return None
+    return Software(name, version, key, (snapshot.hwnd, snapshot.pid, birth), generic)
 
 
 def _valid(kind, keys):

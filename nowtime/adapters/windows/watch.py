@@ -350,7 +350,10 @@ class Watch:
                             activity = visits.merge(frame.snapshot, activity)
                         snapshot = replace(frame.snapshot, activity=activity)
                         if self._inspect and not self._stop.is_set():
+                            from nowtime.adapters.windows.experience import identify
                             snapshot = replace(snapshot, capabilities=self._inspect(snapshot))
+                            if not (self.source.follow or self.source.monitor or self.source.peers):
+                                snapshot = replace(snapshot, software=identify(snapshot))
                         frame = replace(frame, snapshot=snapshot)
                     thumb = _thumbnail(frame)
                     changed = (

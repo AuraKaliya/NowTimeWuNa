@@ -61,7 +61,8 @@ class Reference:
         """未指定版本时仅作为通用资料，指定版本时以分段数字精确比对。"""
         if not cap or normalize(self.software) != normalize(cap.provider):
             return False
-        return self.version in ("", str(cap.version[0]), ".".join(map(str, cap.version)))
+        return not self.version or bool(cap.version and self.version in (
+            str(cap.version[0]), ".".join(map(str, cap.version))))
 
 
 def records(cfg):
@@ -212,11 +213,9 @@ def answer(owner, words):
     cap = None
     if query[1]:
         from nowtime.application.skills.run import current
+        from nowtime.application.skills.discovery import subject, version
         try:
-            snap = current(owner)
-            if len(snap.capabilities) != 1:
-                raise DesktopError("请先共享一个可识别的专业窗口，或说“查资料”搜索全部软件。")
-            cap, = snap.capabilities
+            cap = subject(current(owner))
         except DesktopError as exc:
             owner.panel.add(str(exc), "hint")
             return True
@@ -226,7 +225,7 @@ def answer(owner, words):
         return True
     note = items[0].text()
     if cap:
-        note = f"按 {cap.provider} {'.'.join(map(str, cap.version))} 筛选\n" + note
+        note = f"按 {cap.provider} {version(cap)} 筛选\n" + note
     if len(items) > 1:
         note += "\n还找到 · " + "、".join(v.name for v in items[1:4])
     owner.panel.add(note, "hint")
