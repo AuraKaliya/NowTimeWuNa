@@ -3,7 +3,7 @@
 bl_info = {
     "name": "NowTime · 视口协作",
     "author": "NowTime",
-    "version": (0, 4, 0),
+    "version": (0, 5, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > NowTime",
     "category": "3D View",
@@ -190,6 +190,57 @@ def matches(obj, spec, position):
             and all(tuple(p.vertices) == face for p, face in zip(mesh.polygons, faces)))
 
 
+def example_geometry(obj):
+    """从用户点选示范的标准网格反推尺寸，顶点、面、边都要与基础几何相符。"""
+    if (not obj or obj.type != "MESH" or obj.mode != "OBJECT" or obj.modifiers or obj.parent
+            or obj.constraints or obj.data.shape_keys or tuple(obj.scale) != (1, 1, 1)
+            or tuple(obj.rotation_euler) != (0, 0, 0) or obj.rotation_mode != "XYZ"
+            or obj.animation_data or obj.library):
+        raise ValueError("只支持未变换的本地基础网格")
+    mesh = obj.data
+    n = len(mesh.vertices)
+    if n < 6 or n > 482 or len(mesh.polygons) > 512 or len(mesh.edges) > 1000:
+        raise ValueError("几何超出可示范范围")
+    coords = [tuple(v.co) for v in mesh.vertices]
+    if not all(math.isfinite(x) for point in coords for x in point):
+        raise ValueError("网格坐标异常")
+    height = 2 * max(abs(z) for _, _, z in coords)
+    radius = max(math.hypot(x, y) for x, y, _ in coords)
+    phase = 0.
+    if _cube(obj):
+        spec = dict(shape="cube", size=height)
+    elif n == 482:
+        spec = dict(shape="sphere", radius=radius)
+        phase = math.atan2(*max(coords, key=lambda v: math.hypot(*v[:2]))[1::-1])
+    elif n % 2 == 0 and n <= 256:
+        spec = dict(shape="cylinder", segments=n//2, height=height, radius=radius)
+        phase = math.atan2(coords[0][1], coords[0][0])
+    else:
+        raise ValueError("只支持标准基础几何体")
+    points, faces = geometry(spec)
+    if len(points) != n or len(faces) != len(mesh.polygons):
+        raise ValueError("面数不匹配")
+    # 将任意顶点顺序映射至标准几何，允许用户原始网格绕中心轴的起始角不同。
+    sx, sy = math.cos(phase), math.sin(phase)
+    scale = height if spec["shape"] == "cube" else radius
+    if not height or not scale:
+        raise ValueError("几何尺寸无效")
+    expected = [(x/scale, y/scale, z/height) for x,y,z in points]
+    mapping = []
+    for x, y, z in coords:
+        point = ((x*sx+y*sy)/scale, (y*sx-x*sy)/scale, z/height)
+        indices = [j for j, p in enumerate(expected) if math.dist(p, point) < 1e-5]
+        if len(indices) != 1:
+            raise ValueError("不是标准基础形体")
+        mapping.append(indices[0])
+    edges = {frozenset((v, face[i-1])) for face in faces for i,v in enumerate(face)}
+    if (len(set(mapping)) != n or len(mesh.edges) != len(edges)
+            or {frozenset(mapping[i] for i in p.vertices) for p in mesh.polygons} != set(map(frozenset, faces))
+            or {frozenset(mapping[i] for i in e.vertices) for e in mesh.edges} != edges):
+        raise ValueError("拓扑与标准形体不符")
+    return spec
+
+
 def add_mesh(data, window, spec, position):
     """通过数据接口创建未选中的独立物体，不切换模式、不保存文件。失败只回收本次新建数据。"""
     points, faces = geometry(spec)
@@ -374,6 +425,7 @@ class Viewport:
         self.pending = None
         self.result = None
         self.last_mesh = None
+        self.example = None
         self.view_layer = window.view_layer.as_pointer()
         self.identity = secrets.token_hex(12)
         self.scene = window.scene.session_uid
@@ -457,7 +509,7 @@ class Viewport:
                                render=render, ack=self.ack, version=self.version, modeling=self.modeling,
                                ready=bool(model and model[0]), scale=model[1] if model else None,
                                selection=bool(self.selected), transform=self.transform, pose=self.pose,
-                               result=self.result))
+                               result=self.result, example=self.example))
 
     def apply(self, request, overlay):
         """不接收脚本、路径或任意属性。固定操作无需改变活动物体、模式或选区。"""
@@ -654,6 +706,29 @@ def register():
                 return {"CANCELLED"}
             return {"FINISHED"}
 
+    class NOWTIME_OT_example(bpy.types.Operator):
+        bl_idname = "nowtime.share_example"
+        bl_label = "向乌娜示范选中形体的参数"
+        bl_description = "仅共享形体、局部尺寸及边数。新建时使用当时的 3D 游标位置"
+
+        def execute(self, context):
+            """没有主动点选就不读取网格，示范本身不修改任何场景对象。"""
+            host = _host
+            if (not host or not host.modeling or context.area != host.area or context.window != host.window
+                    or not _belongs(host.hwnd)):
+                return {"CANCELLED"}
+            try:
+                host.sample()
+                if not host.last[-1][0]:
+                    raise ValueError("场景未就绪")
+                spec = example_geometry(selected_mesh(host.window, host.area))
+                host.example = [(host.example[0] if host.example else 0) + 1, spec]
+            except (ValueError, ReferenceError, AttributeError, RuntimeError):
+                self.report({"ERROR"}, "请选择单个标准立方体、圆柱或默认 UV 球，保持原始旋转和比例")
+                return {"CANCELLED"}
+            self.report({"INFO"}, "已提供基础形体参数，请在乌娜中核对示范")
+            return {"FINISHED"}
+
     class NOWTIME_PT_view(bpy.types.Panel):
         bl_label = "视口协作"
         bl_idname = "NOWTIME_PT_view"
@@ -670,6 +745,7 @@ def register():
                     ui.label(text="含相机是否已指定、尺寸与帧范围")
                 if _host.modeling:
                     ui.label(text="允许在 3D 游标处新增基础物体")
+                    ui.operator("nowtime.share_example", text="向乌娜示范选中形体的参数")
                 elif _host.selected:
                     ui.label(text="允许变换授权时的选中物体" if _host.transform else "只读授权物体的位置、角度与比例")
                     if not _host.pose:
@@ -695,7 +771,7 @@ def register():
                 ui.label(text="附加相机是否已指定、尺寸与帧范围")
                 ui.operator("nowtime.viewport", text="只读共享视口与渲染设置").mode = "CHECK"
 
-    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_transform_selection, NOWTIME_OT_view, NOWTIME_PT_view)
+    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_transform_selection, NOWTIME_OT_view, NOWTIME_OT_example, NOWTIME_PT_view)
     for cls in _classes:
         bpy.utils.register_class(cls)
     bpy.app.handlers.load_pre.append(bpy.app.handlers.persistent(_stop))

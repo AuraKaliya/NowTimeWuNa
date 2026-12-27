@@ -6,6 +6,7 @@ import re
 import unicodedata
 
 from nowtime.application import routines
+from nowtime.application.skills.options import Display, restore as restore_display
 from nowtime.application.ports import settings
 from nowtime.core.observation import DesktopError
 
@@ -48,6 +49,10 @@ class Skill:
     def provider(self):
         return self.steps[0].plugin().name
 
+    @property
+    def display(self):
+        return isinstance(self.steps[0], Display)
+
     def export(self):
         return dict(name=self.name, steps=[s.export() for s in self.steps],
                     origin=self.origin, revision=self.revision)
@@ -65,6 +70,13 @@ class Skill:
         if len(caps) != 1 or any(not step.matches(caps[0]) for step in self.steps):
             raise DesktopError("软件、插件版本、场景单位或能力不匹配，未运行技能。")
         cap = caps[0]
+        if self.display:
+            from nowtime.application.actions.worklist import Checkbox
+            if cap.paused or cap.yielded or not snap.activity or not snap.activity.known or snap.activity.occupied:
+                raise DesktopError("请核对独立页面的授权和后台状态。")
+            for step in self.steps:
+                Checkbox.locate(snap, step.label)
+            return cap
         if available and (cap.paused or cap.yielded or any(
                 step.command not in cap.available(snap.activity) for step in self.steps)):
             raise DesktopError("请先核对授权、后台状态与当前对象。")
@@ -105,13 +117,15 @@ def decode(entry):
         raise DesktopError("请用 1 至 40 个字符命名，最多八步，不使用路径或控制字符。")
     steps = []
     for raw in items:
-        current = routines.restore([raw])
+        current = (restore_display(raw),) if isinstance(raw, dict) else routines.restore([raw])
         if not current or current[0].export() != raw:
             raise DesktopError("步骤或参数不受当前插件支持，请重新核对。")
         item, = current
-        if steps and (steps[0].plugin() is not item.plugin() or steps[0].scale != item.scale
+        if steps and (type(steps[0]) is not type(item) or steps[0].plugin() is not item.plugin() or steps[0].scale != item.scale
                       or steps[0].version != item.version):
             raise DesktopError("单个技能只能在同一软件版本和场景单位下使用。")
+        if isinstance(item, Display) and (entry["origin"] != "示范" or any(x.label == item.label for x in steps)):
+            raise DesktopError("示范中的目标有重复或来源不符。")
         steps.append(item)
     return Skill(name, tuple(steps), entry["origin"], revision)
 

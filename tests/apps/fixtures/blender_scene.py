@@ -25,6 +25,15 @@ def main():
     globals_ = view.apply.__globals__
     globals_["_active"] = lambda: 1
     globals_["_belongs"] = lambda hwnd: hwnd == slot
+    # 无头宿主没有 Windows GUI 线程。替换路由采集，保留插件本身的接管判断。
+    native = globals_["_api"]
+
+    def routing(_, ref):
+        """模拟固定参照窗及测试脚本明确改变的前台。"""
+        ref._obj.active = globals_["_active"]()
+        return True
+
+    globals_["_api"] = lambda dll, name, *args: routing if name == "GetGUIThreadInfo" else native(dll, name, *args)
     try:
         view.tick()
         print("FIXTURE ready", flush=True)
@@ -56,12 +65,27 @@ def main():
                 w.scene.frame_end = 13
                 w.scene.frame_step = 2
                 w.scene.render.resolution_percentage = 50
+            if instruction == "model":
+                view.close()
+                bpy.ops.object.mode_set(mode="OBJECT")
+                view = addon["Viewport"](w, a, slot, False, modeling=True)
+                globals_["_host"] = view
+            if instruction == "example":
+                with bpy.context.temp_override(window=w,area=a):
+                    assert "FINISHED" in bpy.ops.nowtime.share_example()
+                globals_["_active"] = lambda: 1
             view.tick()
+            if instruction == "verify-example":
+                assert len(w.scene.objects) == 4 and view.verify_mesh()
+                assert addon["example_geometry"](obj)["size"] == 2 and obj.select_get()
+                assert addon["example_geometry"](view.last_mesh[0])["size"] == 4
+                assert not bpy.data.filepath
             assert w.view_layer.objects.active == obj
             if view.render_check:
                 assert obj.mode == "EDIT" and overlay.show_stats and not bpy.data.filepath
             print("FIXTURE", int(overlay.show_stats), view.revision, flush=True)
     finally:
+        globals_["_host"] = None
         view.close()
         addon["unregister"]()
     print("FIXTURE closed", flush=True)

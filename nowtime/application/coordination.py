@@ -28,8 +28,16 @@ def local_answer(self, text):
 def quick(self, facts, text):
     """菜单操作绑定打开菜单时的共享。只读回查不会打断执行、清空草稿或发送模型请求。"""
     if (self.closing or not self.session or self.session.collaboration is not facts
-            or self.session.closed.is_set() or text not in (
-                "查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "切换本次提前滚动")):
+            or self.session.closed.is_set() or not self.session.options.autonomous):
+        return
+    if text in ("我来教你", "结束示范", "放弃示范"):
+        from nowtime.application.skills.teaching import command
+        command(self, text)
+        return
+    if getattr(self.session, "lesson", None) is not None:
+        self.panel.add("请先结束或放弃本次示范。", "hint")
+        return
+    if text not in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "切换本次提前滚动"):
         return
     if text == "专业技能库":
         self.open_skills()
@@ -53,12 +61,28 @@ def _skill_request(owner, text):
 def direct(self, text):
     """处理暂停、改口与正式指令。"""
     intent = realtime.command(text)
+    if self.session and getattr(self.session, "lesson", None) is not None:
+        from nowtime.application.skills.teaching import Lesson, command
+        if isinstance(self.session.lesson, Lesson) and intent != "end":
+            if intent == "hold":
+                command(self, "放弃示范")
+            else:
+                self.panel.add("示范中，未提交指令。请先在任务菜单结束或放弃示范。", "hint")
+            return
     if self.session and getattr(self.session, "navigation", None) and self.session.navigation.attempt:
         if intent == "direct":
             text = self.session.navigation.finish(self, text)
             if not text:
                 return
             intent = realtime.command(text)
+    if self.session and getattr(self.session, "lesson", None) is not None:
+        from nowtime.application.skills.teaching import Lesson, command
+        if isinstance(self.session.lesson, Lesson) and intent != "end":
+            if intent == "hold":
+                command(self, "放弃示范")
+            else:
+                self.panel.add("示范中，未提交指令。请先在任务菜单结束或放弃示范。", "hint")
+            return
         else:
             self.session.navigation.reset()
     if self.deep and self.stop.is_set() and (self.busy or self.working or self.pending):

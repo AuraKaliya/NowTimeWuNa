@@ -121,6 +121,8 @@ class Capability:
     unit_scale: float | None = field(default=None, kw_only=True)
     version: tuple[int, int] = field(default=(0, 0), kw_only=True)
     yielded: bool = field(default=False, kw_only=True, compare=False)
+    # 用户经软件端明确提供的本机示范，仅包含序号与封闭参数，不能作为动作许可。
+    example: tuple = field(default=(), kw_only=True, compare=False, repr=False)
 
     def available(self, activity):
         """工具声明、协作状态和面板统一按现场过滤，执行时仍须完整复核。"""

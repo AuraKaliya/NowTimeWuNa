@@ -288,7 +288,10 @@ class Companion(QObject):
         w = self.panel
         native = self.native.call
         state = self.activity
-        if self.near:
+        teaching = self.session and self.session.lesson is not None
+        if teaching:
+            state = "示范中 · 仅本机记录"
+        elif self.near:
             state = "听你说…"
         elif view.action_id and operations.autonomous(self):
             state = "正在后台操作…"
@@ -311,7 +314,7 @@ class Companion(QObject):
         w.status.setToolTip(escape(f"{state}\n{service}"))
         self.pet.ear = self.listening
         self.pet.working = view.executing
-        w.busy(self.busy)
+        w.busy(bool(self.busy or teaching))
         w.native.setEnabled(bool(native) or (not self.busy and not self.session))
         w.screen.setEnabled(not self.busy and not self.session)
         w.deep.setEnabled(bool(self.deep) or (not self.session and not self.busy))
@@ -533,6 +536,10 @@ class Companion(QObject):
         self.supersede_voice()
         if self.deep and self.deep.analysis:
             self.deep.analysis.cancel()
+        if self.session and self.session.lesson is not None:
+            from nowtime.application.skills.teaching import command
+            command(self, "放弃示范")
+            return
         self.hold()
 
     def hold(self):

@@ -467,8 +467,14 @@ class DeepRoom:
             if value:
                 c.activity = ""
         elif kind in VoiceTurns.KINDS:
-            if self.s.reviewing is True:
+            if getattr(self.s, "reviewing", False) is True:
                 return
+            if getattr(self.s, "lesson", None) is not None:
+                from nowtime.application.skills.teaching import Lesson
+                if isinstance(self.s.lesson, Lesson):
+                    if kind == "final" and realtime.command(value) in ("end", "hold"):
+                        c.direct(value)
+                    return
             if kind == "onset":
                 self.s.navigation.reset()
                 c.link.preview()

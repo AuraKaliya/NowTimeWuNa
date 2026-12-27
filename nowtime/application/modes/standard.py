@@ -149,6 +149,10 @@ class LiveLink:
                 mode += " · 文字"
             c.panel.show_frame(frame, mode, s.sent, s.alerts,
                                collaboration=s.collaboration if s.options.autonomous else None)
+        if s.lesson is not None:
+            from nowtime.application.skills.teaching import tick as teaching_tick
+            teaching_tick(c, frame)
+            return
         if s.deferred is not None and s.feed.latest(max_age=1.5):
             token, proposal, automatic = s.deferred
             if token != c.generation or c.pending is not proposal or c.stop.is_set():

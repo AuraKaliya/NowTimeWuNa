@@ -96,8 +96,7 @@ class SkillDialog(Dialog):
                     self.step.addItem(f"第 {j+1} 步 · {item.describe()}", j)
         for field in (self.parameters, self.step, self.revise):
             field.setVisible(self.step.count() > 0)
-        for field in (self.update, self.forget):
-            field.setEnabled(bool(self.selected))
+        self.forget.setEnabled(bool(self.selected))
         self.create.setEnabled(bool(self.draft))
         self.rehearse.setEnabled(bool(self.draft))
         self.invalidate()
@@ -117,7 +116,15 @@ class SkillDialog(Dialog):
             self.details.setText(text)
         else:
             self.details.setText("尚无匹配项。完成一次专业操作后，从这里选择最近核实的步骤。")
+        self.update.setEnabled(bool(self.replacement()))
         self.note("", False)
+
+    def replacement(self):
+        """允许选中旧技能后编辑，也可把新示范与同名旧技能比较后替换。"""
+        if self.selected or not self.draft:
+            return self.selected
+        return next((v for v in library.entries(self.owner.cfg)
+                     if v.name == self.name.text().strip() and v.provider == self.draft.provider), None)
 
     def active(self):
         """模态窗口期间发生共享结束或切换，不可保存和派发。"""
@@ -147,9 +154,9 @@ class SkillDialog(Dialog):
         """创建与修订分离，用户确认后才替换原版本。"""
         try:
             self.ensure_applied()
-            old = self.selected if overwrite else None
+            old = self.replacement() if overwrite else None
             if overwrite and (not old or QMessageBox.question(self, "更新技能",
-                    f"用当前草案替换「{old.name}」第 {old.revision} 版？") != QMessageBox.Yes):
+                    f"用当前草案替换「{old.name}」第 {old.revision} 版？\n原步骤\n{old.description()}\n新步骤\n{self.draft.description()}") != QMessageBox.Yes):
                 return
             self.active()
             item = library.change(self.owner, old, replace(self.draft, name=self.name.text().strip()))

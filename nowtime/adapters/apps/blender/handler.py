@@ -133,9 +133,22 @@ def _decode(data):
                 raise DesktopError(_CHANGED)
             commands += (VERIFY,)
             state += "。最近新增物体的局部网格和位置" + ("仍吻合" if result["current"] else "待核对")
+    example = ()
+    if data.get("example") is not None:
+        sample = data["example"]
+        if (not data.get("modeling") or not isinstance(sample, list) or len(sample) != 2
+                or type(sample[0]) is not int or not 0 < sample[0] <= 1000000 or not isinstance(sample[1], dict)):
+            raise DesktopError(_CHANGED)
+        mesh = dict(sample[1])
+        shape = mesh.pop("shape", None)
+        command = "app_blender_" + shape if type(shape) is str else ""
+        if command not in modeling.NAMES or "type" in mesh:
+            raise DesktopError(_CHANGED)
+        modeling.spec(dict(type=command, **mesh))
+        example = (sample[0], command, tuple(mesh.items()))
     return Capability("Blender", data["identity"], data["revision"],
                       f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes,
-                      version=tuple(version), unit_scale=scale, paused=paused)
+                      version=tuple(version), unit_scale=scale, paused=paused, example=example)
 
 
 def _verify(snap):
@@ -152,6 +165,7 @@ class Blender:
     name = "Blender"
     knowledge = PACK
     local_commands = tuple(modeling.NAMES) + tuple(transforms.NAMES)
+    teaching = "geometry"
     revise = staticmethod(modeling.revise)
     suggest_parameters = staticmethod(modeling.suggest_parameters)
     reusable = tuple(modeling.NAMES) + (READ, CHECK)

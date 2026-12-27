@@ -84,14 +84,25 @@ def start(owner, skill, original, question):
     cap = skill.match(snap)
     if cap != original:
         raise DesktopError("预览后现场已改变，请重新预演。")
+    checklist = None
+    if skill.display:
+        from dataclasses import replace
+        from nowtime.application.skills.options import goals
+        frame = s.feed.latest(max_age=1.5)
+        if not frame or not frame.snapshot or not s.owns(frame.snapshot) or frame.snapshot.capabilities != snap.capabilities:
+            raise DesktopError("页面已变化，请重新审阅。")
+        checklist = goals(skill.steps, replace(frame, snapshot=snap, autonomous=True), cap)
     owner.cancel()
     owner.stop = Event()
     owner.question = question
     owner.busy, owner.text = True, ""
     s.begin(question)
-    s.skill_run = Run(skill, cap, snap.created, monotonic() + 3.5)
     owner.panel.add("本次执行 · " + (skill.name or "草案") + "\n" + skill.description(), "hint")
-    advance(owner, monotonic())
+    if checklist is not None:
+        owner.on_message(owner.generation, "proposal", checklist)
+    else:
+        s.skill_run = Run(skill, cap, snap.created, monotonic() + 3.5)
+        advance(owner, monotonic())
 
 
 def advance(owner, now):

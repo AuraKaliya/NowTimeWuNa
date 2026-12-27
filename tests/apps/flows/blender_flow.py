@@ -51,6 +51,8 @@ def main():
             assert (snap.pid, snap.hwnd) == (process.pid, hwnd) and process.poll() is None
 
         stack.enter_context(patch.object(handler, "_verify", side_effect=check))
+        stack.enter_context(patch.object(handler.foreground, "_target",
+                                         side_effect=lambda key: (process.pid, "合成场景") if key == hwnd else (0, "")))
         stack.enter_context(patch.object(input_focus, "current", return_value=input_focus.Routing(1, 0, 0)))
         stack.enter_context(patch.object(input_focus.d, "within", side_effect=lambda a, b: a == b))
 
@@ -147,9 +149,39 @@ def main():
         assert "未指定场景相机" in report.message and "缩放 50%" in report.message and "共 5 帧" in report.message
         assert "编辑" in run(read).message
         refuse(off, "tick")
+        # 出厂场景的立方体由宿主显式示范，真实通道读取，审阅后换边长，核对原立方体未变。
+        from nowtime.application.skills.teaching import Lesson
+        from nowtime.application.skills.run import Run
+        from types import SimpleNamespace
+        from nowtime.application.collaboration import Collaboration
+        host("model")
+        _, req = prepare(read)
+        lesson = Lesson(req.plan.snapshot)
+        host("example")
+        _, req = prepare(read)
+        snap = req.plan.snapshot
+        lesson.observe(snap)
+        draft = lesson.draft()
+        assert draft.steps[0].action["size"] == 2
+        skill = draft.adjust(snap, "边长4")
+        task = Run(skill, skill.match(snap), snap.created, monotonic() + 3)
+        local = SimpleNamespace(collaboration=Collaboration(), skill_run=task, closed=Event())
+        plan = task.next_plan(local, snap)
+        assert plan.action["size"] == 4
+        backend, bound = router.bind(ActionRequest(plan, True), snap)
+        ctx = ExecutionContext(plan.action_id, Event(), None)
+        done = pool.submit(backend.execute, bound, ctx)
+        until = monotonic() + 2
+        while ctx.submission == "未发出" and not done.done() and monotonic() < until:
+            ctx.wait(.01)
+        if done.done():
+            done.result()
+            raise AssertionError("未收到新增请求")
+        host("verify-example")
+        assert task.accept(plan, done.result(3))
         assert host("end") == "closed"
         assert process.wait(8) == 0
-        print("PASS Blender: mode, counts, stats on/off, takeover, cancel, deadline, user edit, read-only render check")
+        print("PASS Blender: mode, counts, stats on/off, takeover, cancel, deadline, user edit, read-only render check, example, adjusted dimensions")
 
 
 if __name__ == "__main__":

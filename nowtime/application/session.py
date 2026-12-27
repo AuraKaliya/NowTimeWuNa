@@ -160,6 +160,7 @@ class Session:
         from nowtime.application.skills.library import History
         self.skill_history = History()
         self.reviewing = False
+        self.lesson = None
         self.skill_run = None
         self.collaboration = Collaboration()
         self.routines = ()
@@ -208,6 +209,7 @@ class Session:
     def close(self):
         self.closed.set()
         self.navigation.reset()
+        self.lesson = None
         self.skill_history.steps = ()
         self.skill_history.binding = None
         self.skill_run = None
