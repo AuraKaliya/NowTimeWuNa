@@ -573,6 +573,64 @@ class PointerLab(TestCase):
         for row in d["takeover"]:
             self.assertEqual((row["action"], row["held"], row["leaked"]), ("blocked", [829, 829, True], 0))
 
+    def test_binding_inventory(self):
+        """独立发现无父级模型和代理，销毁后重扫，不把缺少包装当作不存在。"""
+        d = self.probe("binding_inventory_probe")
+        self.assertEqual(d["relations"]["direct"]["source"], [0, 0])
+        self.assertEqual(d["relations"]["transposed"]["source"], [2, 1])
+        self.assertEqual(d["relations"]["notices"], [0]*6)
+        self.assertEqual(d["lifetime"]["reattachments"], 64)
+        self.assertTrue(all(d["affinity"].values()))
+        self.assertEqual([v[1] for v in d["limits"]], [False, True, True, True])
+        self.assertEqual((d["nativeOnly"]["modelsBefore"], d["nativeOnly"]["modelsAfter"]), (0, 1))
+
+    def test_async_tool(self):
+        """按需复用工具，允许取消已投递的松手。指标只实测，不写机器相关的耗时阈值。"""
+        d = self.probe("async_tool_probe")
+        speed, race, failure = d["latency"], d["races"], d["failures"]
+        self.assertGreater(speed["coldTicks"], 0)
+        self.assertEqual(speed["merged"], 1999)
+        self.assertEqual(speed["coldOwner"][-1], [373, 373, False])
+        self.assertEqual(race["cancelled"], ["down", "cancelled"])
+        self.assertEqual(race["preempted"][-1], "preempted")
+        self.assertGreaterEqual(race["stats"]["late"], 1)
+        self.assertEqual(race["overflow"], ["overflow"])
+        self.assertEqual(failure["noNotification"][-1], "timeout")
+        self.assertEqual(failure["exit"][-1], "lost")
+        self.assertEqual(failure["nextGesture"], ["down", "up"])
+        self.assertEqual(d["hold"]["events"].count("move"), 4)
+        for section in (speed, race, failure, d["hold"]):
+            self.assertEqual(section["stats"]["starts"], section["stats"]["exits"])
+
+    def test_cell_gesture(self):
+        """单元格、文件、视图与主端输入分别核验。对照位置和表结构变化、旧票和在编内容。"""
+        d = self.probe("cell_gesture_probe")
+        self.assertEqual(d["original"], dict(attribute="mapped", written=[814, 814],
+                                             refreshed=[814, 814], undone=[700, 700]))
+        self.assertEqual(d["disposed"], 2)
+        self.assertEqual(len(d["matrix"]), 72)
+        self.assertEqual(d["stats"]["starts"], d["stats"]["exits"])
+        for item in d["matrix"]:
+            col = 1 + item["variant"]
+            self.assertEqual(item["mapping"][-1], [0, col])
+            if item["vertical"]:
+                self.assertEqual(item["mapping"][0], [col, 2])
+            start, end, undo, last = item["trace"]
+            self.assertEqual(start["peer"], 700)
+            self.assertEqual(end["peer"], end["rows"][0][col])
+            self.assertEqual(end["peer"] == 700, item["status"] == "cancelled")
+            self.assertTrue(undo["user"][2])
+            self.assertEqual(undo["rows"][0], [7, 700, 700])
+            self.assertEqual(last["user"], [last["rows"][1][1], last["rows"][1][1], False])
+        self.assertEqual(d["guards"], dict(
+            same_value="scope", same_table="shared_table", alias="table_name", temp="namespace",
+            read_only="read_only", trigger="schema_effect", pending_model="model_pending", hook="update_hook",
+            sibling="coupled", wrong="scope", proxy="other_proxy", owner="coupled", late_view="view",
+            rebind="interrupted", listener="listener", takeover="interrupted", aba="interrupted",
+            queued_cancel="cancelled", lock="store_unavailable", changed="external_change",
+            sql_undo="external_change", late_alias="shared_table", unknown_source="ambiguous",
+            undo="interrupted", owner_draft="coupled"))
+
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
         self.assertEqual(self.probe("quick_probe", "1.5")["independent"]["passed"], 64)

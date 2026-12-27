@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractSlider, QApplication, QCommonStyle, QDat
                                QScrollBar, QSlider, QWidget)
 from shiboken6 import isValid
 
+from .binding_inventory import inventory
 from .repeat_context import settings
 from .tool_process import ToolProcess, fits
 
@@ -51,7 +52,7 @@ def _trigger_signals(w):
             yield bytes(method.methodSignature()).decode("ascii")
 
 
-def _admissible(w, links=None):
+def _tool_status(w, links=None):
     """发现额外连接即拒绝。只容许能逐一验证仍然有效的自有订阅，不能推测未知回调安全。"""
     root = _root()
     if not root or not isValid(w) or w.window() is not root or type(w) not in _TOOLS:
@@ -68,6 +69,28 @@ def _admissible(w, links=None):
             or w.style() is not QApplication.style() or type(w.style()) is not QCommonStyle
             or QApplication.instance().styleSheet() or w.styleSheet()):
         return "unsupported"
+    if links is not None and not all(links.values()):
+        return "detached"
+    for signature in _trigger_signals(w):
+        expected = int(links is not None and signature in links)
+        if w.receivers(SIGNAL(signature)) != expected:
+            return "listener"
+    return "ready"
+
+
+def _admissible(w, links=None):
+    """属性写入不能代替真实数据源。树外可见映射也必须排除。"""
+    status = _tool_status(w, links)
+    if status != "ready":
+        return status
+    try:
+        scan = inventory()
+    except RuntimeError:
+        return "unknown"
+    if scan.incomplete:
+        return "unknown"
+    if any(m.mappedSection(w) >= 0 for m in scan.mappers):
+        return "mapped"
     # 映射器可能只单向刷新控件。即使控件本身无监听也不能视作底层模型。
     app = QApplication.instance()
     roots = (app, *app.topLevelWidgets(), *app.allWindows())
@@ -76,12 +99,6 @@ def _admissible(w, links=None):
     # 原生模型与编辑器的关系并非都能逆向枚举，只有控件自持值的表单在本路径内。
     if any(node.findChildren(QAbstractItemModel) for node in roots):
         return "model"
-    if links is not None and not all(links.values()):
-        return "detached"
-    for signature in _trigger_signals(w):
-        expected = int(links is not None and signature in links)
-        if w.receivers(SIGNAL(signature)) != expected:
-            return "listener"
     return "ready"
 
 
@@ -120,22 +137,16 @@ def _others(root, w):
                  for v in root.findChildren(QAbstractSlider) if v is not w and type(v) in _TOOLS)
 
 
-class FormGesture(QObject):
-    """单笔操作，用户可在另一个控件按住、移动、释放。第二路只写获准对象的原生值属性。"""
+class _GestureGuard(QObject):
+    """共用原端优先、范围复查和观察生命周期，写入与取消由具体入口提供。"""
 
-    def __init__(self, candidate, *, process, authorized=None):
-        if (type(process) is not ToolProcess or type(candidate) is not Candidate or candidate.status != "ready" or authorized is not candidate.tool
-                or _root() is not candidate.root or not isValid(candidate.tool)
-                or candidate.root.childAt(candidate.point) is not candidate.tool
-                or _admissible(candidate.tool) != "ready" or candidate.tool.value() != candidate.initial
-                or _signature(candidate.tool) != candidate.signature):
-            raise ValueError("需要准确授权的同一份空闲控件观察")
+    def __init__(self, candidate, cancel):
         super().__init__()
         self.origin, self.tool = candidate, candidate.tool
-        self._process = process
+        self._cancel = cancel
         # 销毁回调只保留本笔票和进程。旧控制器不能取消进程后续接受的其它手势。
         self._lease = lease = [None]
-        self.destroyed.connect(lambda *_: process.advance(lease[0], "cancel"))
+        self.destroyed.connect(lambda *_: cancel(lease[0]) if lease[0] is not None else None)
         self._ticket = self._undo = None
         self._busy = False
         self._closed = False
@@ -171,8 +182,9 @@ class FormGesture(QObject):
             for link in (*self._links.values(), self._destroy):
                 if link:
                     QObject.disconnect(link)
+            self._lease[0] = None
             if self._ticket is not None:
-                self._process.advance(self._ticket, "cancel")
+                self._cancel(self._ticket)
             self._ticket = self._undo = None
 
     def close(self):
@@ -204,7 +216,7 @@ class FormGesture(QObject):
             if not self._confirmed:
                 self._stop("takeover")
                 return False
-        status = _admissible(w, self._links)
+        status = self._eligibility(w)
         if status != "ready":
             self._stop(status)
             return False
@@ -235,6 +247,24 @@ class FormGesture(QObject):
         elif (obj is self.tool or obj is self.origin.root) and kind in _INTERRUPT:
             self._interrupt()
         return False
+
+
+class FormGesture(_GestureGuard):
+    """单笔操作，用户可在另一个控件按住、移动、释放。第二路只写获准对象的原生值属性。"""
+
+    def __init__(self, candidate, *, process, authorized=None):
+        if (type(process) is not ToolProcess or type(candidate) is not Candidate or candidate.status != "ready" or authorized is not candidate.tool
+                or _root() is not candidate.root or not isValid(candidate.tool)
+                or candidate.root.childAt(candidate.point) is not candidate.tool
+                or _admissible(candidate.tool) != "ready" or candidate.tool.value() != candidate.initial
+                or _signature(candidate.tool) != candidate.signature):
+            raise ValueError("需要准确授权的同一份空闲控件观察")
+        super().__init__(candidate, lambda t: process.advance(t, "cancel"))
+        self._process = process
+
+    def _eligibility(self, w):
+        """无底层模型的属性路径必须在每次使用前核对。"""
+        return _admissible(w, self._links)
 
     @property
     def preview(self):
@@ -291,7 +321,7 @@ class FormGesture(QObject):
         value = self._frame(ticket, "up", point)
         if value is None:
             return "blocked"
-        self._ticket = None
+        self._ticket = self._lease[0] = None
         status = self._publish(value)
         if status == "property_written":
             self._undo = ticket
