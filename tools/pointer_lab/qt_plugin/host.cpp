@@ -11,7 +11,11 @@
 #include <QTextLayout>
 #include <QInputMethodEvent>
 #include <cstdio>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include "model_cases.h"
+#include "canvas_cases.h"
 
 // 根据原生文档光标查询测试位置，避免依赖字体宽度或固定像素。
 template<typename Editor>
@@ -125,6 +129,10 @@ int main(int argc, char **argv) {
         !qgetenv("QT_QPA_GENERIC_PLUGINS").isEmpty() || QByteArray(qVersion()) != "5.15.2" ||
         !(argc == 1 || (argc == 3 && QByteArray(argv[1]) == "-plugin" && !QByteArray(argv[2]).startsWith('-'))))
         return 2;
+#ifdef Q_OS_WIN
+    // 故障只以进程退出码上报，禁止本离屏夹具弹出系统错误对话框。
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
     QCoreApplication::setAttribute(Qt::AA_UseSoftwareOpenGL);
     QApplication app(argc, argv);
     if (app.platformName() != "offscreen") return 3;
@@ -137,7 +145,8 @@ int main(int argc, char **argv) {
     QJsonObject output{{"qt", qVersion()}, {"platform", app.platformName()},
                        {"scale", app.devicePixelRatio()}, {"cases", cases}, {"models", Models::trials()},
                        {"reversals", Models::reversals()}, {"refreshes", Models::refreshes()},
-                       {"drags", Models::drags()}, {"lifetimes", Models::lifetimes()}};
+                       {"drags", Models::drags()}, {"lifetimes", Models::lifetimes()},
+                       {"canvas", Canvas::trials()}};
     puts(QJsonDocument(output).toJson(QJsonDocument::Compact).constData());
     return 0;
 }

@@ -108,6 +108,55 @@ function Test-ModelObservations($data, [bool]$enabled) {
     }
 }
 
+# The same user drag is run alone and with peer events. Compare every sample, not just the final position.
+function Test-CanvasObservations($data, [bool]$enabled) {
+    $writes = 'held','after','other_view','typing','normal','replayed','serial'
+    $modes = $writes + @('control','early','cross','withdraw','locked','selected','focus','caret','overlap',
+        'preedit','cold','redo','open','alias','away','widget','late_alias','takeover','late_focus','late_cursor',
+        'move','obstruct','escape','outside','ordinary','spacing','join','late_open','late_view','detach','rebuild',
+        'unmounted','grab','no_change','override')
+    if ($data.canvas.Count -ne 84) { throw 'Incomplete canvas observations or font unavailable.' }
+    foreach ($rotated in $false,$true) {
+        $cases = @($data.canvas | Where-Object rotated -eq $rotated)
+        if ((($cases.mode | Sort-Object) -join ',') -ne (($modes | Sort-Object) -join ',')) {
+            throw 'Missing canvas variant.'
+        }
+        $control = ($cases | Where-Object mode -eq 'control').path
+        $early = ($cases | Where-Object mode -eq 'early').path
+        foreach ($row in $cases) {
+            $mode = $row.mode
+            $drag = $mode -in 'control','early','held','after','other_view','cross','withdraw','rebuild'
+            $alone = $mode -in 'control','early'
+            $native = -not $enabled -or $mode -in 'ordinary','outside'
+            $received = if ($alone -or -not $native -or $mode -eq 'ordinary') { 0 } else { 3 }
+            $change = $enabled -and $mode -in $writes
+            $partial = $enabled -and $mode -eq 'override'
+            $serial = $change -and $mode -eq 'serial'
+            $diverted = $native -and $mode -eq 'typing'
+            $ended = $native -and $mode -eq 'preedit'
+            $commands = [int]($change -or $diverted) + 2 * [int]$partial
+            $delta = $commands + [int]($ended -or $mode -in 'open','join','late_open')
+            $track = if ($mode -in 'early','after') { $early } else { $control }
+            if (-not ($row.ready -and $row.history) -or $row.received -ne $received -or
+                $row.deferred -eq ($diverted -or $ended) -or $row.layout -eq ($diverted -or $ended) -or
+                $row.diverted -ne $diverted -or $row.sibling -eq $diverted -or
+                $row.preserved -ne ($drag -or -not $native) -or $row.typed -ne ($change -and $mode -eq 'typing') -or
+                $row.composition -ne ($enabled -and $mode -eq 'preedit') -or
+                $row.shift -ne ($mode -eq 'spacing') -or $row.revision -ne $delta -or
+                $row.linked -ne ($enabled -and $mode -eq 'widget') -or
+                $row.partial -ne $partial -or $row.retryChanged -or $row.serial -ne $serial -or
+                $row.marked -ne $change -or $row.pristine -eq ($change -or $partial -or $diverted) -or
+                ($row.ink -gt 0) -ne ($change -or $partial) -or $row.commands -ne $commands -or
+                $row.notices -ne ($commands + [int]$ended) -or $row.replay -ne (6 * [int]($change -and -not $serial)) -or
+                $row.held -ne ($change -and $mode -in 'held','other_view') -or $row.moved -ne $drag -or
+                ($drag -and (($row.path -split '\|').Count -ne 6 -or ($row.path -ceq $track) -ne ($alone -or $enabled))) -or
+                ($change -and ($row.lines -gt 1) -ne $rotated)) {
+                throw ("Canvas mismatch [$enabled] " + ($row | ConvertTo-Json -Compress))
+            }
+        }
+    }
+}
+
 # The host is unaware of the expected result. Evaluate its native observations here.
 function Test-InputExperiment([string]$spec) {
     $raw = if ($spec) { & $exe -plugin $spec } else { & $exe }
@@ -129,6 +178,7 @@ function Test-InputExperiment([string]$spec) {
         }
     }
     Test-ModelObservations $data $enabled
+    Test-CanvasObservations $data $enabled
     return $data
 }
 
@@ -171,6 +221,15 @@ try {
     $plain = Test-InputExperiment ''
     $denied = Test-InputExperiment 'nowtime-lab5:other'
     $active = Test-InputExperiment 'nowtime-lab5:trial'
+    foreach ($rotated in $false,$true) {
+        foreach ($mode in 'control','early') {
+            $sample = ($plain.canvas | Where-Object { $_.mode -eq $mode -and $_.rotated -eq $rotated }).path
+            foreach ($group in $denied,$active) {
+                $actual = ($group.canvas | Where-Object { $_.mode -eq $mode -and $_.rotated -eq $rotated }).path
+                if ($sample -cne $actual) { throw 'Canvas user-only trajectory changed.' }
+            }
+        }
+    }
     foreach ($editor in 'QTableView','QTreeView') {
         $raw = ($plain.drags | Where-Object { $_.editor -eq $editor -and $_.order -eq 'control' }).trace
         foreach ($group in $denied,$active) {
@@ -185,6 +244,7 @@ try {
         lifetimes = @{ baseline = $plain.lifetimes; refused = $denied.lifetimes; enabled = $active.lifetimes }
         refreshes = @{ baseline = $plain.refreshes; refused = $denied.refreshes; enabled = $active.refreshes }
         reversals = @{ baseline = $plain.reversals; refused = $denied.reversals; enabled = $active.reversals }
+        canvas = @{ baseline = $plain.canvas; refused = $denied.canvas; enabled = $active.canvas }
         drags = @{ baseline = $plain.drags; refused = $denied.drags; enabled = $active.drags } } | ConvertTo-Json -Depth 7 -Compress
 } finally {
     Pop-Location

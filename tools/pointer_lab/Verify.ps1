@@ -52,7 +52,8 @@ try {
             }
             $moves = ($handle.cases.PSObject.Properties.Value | Measure-Object -Sum).Sum
             $edits = ($text.widgets.PSObject.Properties.Value.edits | Measure-Object -Sum).Sum
-            if (-not $plugin.verified -or $plugin.models.enabled.Count -ne 64 -or $plugin.drags.enabled.Count -ne 6 -or
+            if (-not $plugin.verified -or $plugin.canvas.enabled.Count -ne 84 -or
+                $plugin.models.enabled.Count -ne 64 -or $plugin.drags.enabled.Count -ne 6 -or
                 $plugin.lifetimes.enabled.Count -ne 10 -or $plugin.refreshes.enabled.Count -ne 8 -or
                 $plugin.reversals.enabled.Count -ne 12 -or $designer.trials.Count -ne 8 -or $designer.guards.Count -ne 6 -or
                 $designer.property_commands.Count -ne 16 -or -not $designer.boundary.takeover_preserved -or
@@ -74,6 +75,9 @@ try {
                     PluginControls = $plugin.controls.baseline.Count + $plugin.controls.refused.Count
                     PluginEnabled = $plugin.enabled.Count
                     ModelCases = $plugin.models.enabled.Count
+                    CanvasCases = $plugin.canvas.enabled.Count
+                    CanvasEdits = @($plugin.canvas.enabled | Where-Object marked).Count
+                    CanvasTakeovers = @($plugin.canvas.enabled | Where-Object partial).Count
                     InterleavedDrags = @($plugin.drags.enabled | Where-Object order -ne 'control').Count
                     RebuiltViews = $plugin.lifetimes.enabled.Count
                     RefreshControls = $plugin.refreshes.enabled.Count

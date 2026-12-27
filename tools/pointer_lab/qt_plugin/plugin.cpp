@@ -16,6 +16,7 @@
 #include <QTextBlock>
 #include <QTextLayout>
 #include "fixture.h"
+#include "canvas_tool.h"
 
 static_assert(QT_VERSION == QT_VERSION_CHECK(5, 15, 2));
 
@@ -33,10 +34,13 @@ static bool matchesFixture() {
 
 class SecondCursor final : public QObject {
     bool busy = false, waiting = false;
-    std::unique_ptr<CellGesture> gesture;
+    CanvasHistory documents;
+    std::unique_ptr<ViewportGesture> gesture;
     QMetaObject::Connection idle, turn;
     QTimer expiry;
     QPointer<QObject> capturedPort;
+    // 视口销毁时弱引用会清空，已消费的按下仍欠一次释放。
+    bool captured = false;
     quint64 cancellation = 0;
 
     void disarm() {
@@ -80,6 +84,17 @@ class SecondCursor final : public QObject {
         });
     }
 
+    // 本地持有采样中的对象，避免布局查询同步触发停止时销毁执行中的手势。
+    void advance(QAbstractScrollArea *view, QPoint position, bool release) {
+        if (!gesture || busy || waiting) return;
+        QScopedValueRollback<bool> guard(busy, true);
+        auto pending = std::move(gesture);
+        const auto request = cancellation;
+        if (!pending->sample(view, position) || cancellation != request) return;
+        gesture = std::move(pending);
+        if (release) defer();
+    }
+
     // 使用内置文本引擎校正用户选区的偏移。拒绝改写用户已选范围和已有重做分支。
     template<typename Editor> bool mark(Editor *editor, QMouseEvent *event) {
         if (busy || editor->isReadOnly() || !editor->isEnabled() || !editor->isUndoRedoEnabled()
@@ -94,6 +109,7 @@ class SecondCursor final : public QObject {
             if (auto *plain = qobject_cast<QPlainTextEdit *>(view))
                 if (plain->textCursor().document() == editor->document()) return true;
         }
+        if (documents.uses(editor->document())) return true;
         QScopedValueRollback<bool> guard(busy, true);
         auto peer = editor->cursorForPosition(event->pos());
         peer.select(QTextCursor::WordUnderCursor);
@@ -119,6 +135,10 @@ class SecondCursor final : public QObject {
             cancel();
             return false;
         }
+        if (type == QEvent::Show) {
+            auto *graph = qobject_cast<QGraphicsView *>(receiver);
+            if (graph && graph->objectName() == "trial") documents.observe(graph->scene());
+        }
         if (event->spontaneous()) return false;
         if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
             || type == QEvent::MouseMove || type == QEvent::MouseButtonDblClick) {
@@ -127,28 +147,35 @@ class SecondCursor final : public QObject {
             // 只跟踪夹具中唯一的第二路鼠标。未标记的主端输入仍按原路径分发。
             const bool secondary = mouse->source() == Qt::MouseEventSynthesizedByApplication;
             const bool left = mouse->button() == Qt::LeftButton;
-            auto *view = qobject_cast<QAbstractItemView *>(receiver->parent());
-            const bool registered = view && view->viewport() == receiver && view->objectName() == "trial";
-            if (secondary && capturedPort && (type == QEvent::MouseMove ||
+            auto *view = qobject_cast<QAbstractScrollArea *>(receiver->parent());
+            auto *cells = qobject_cast<QAbstractItemView *>(view);
+            auto *canvas = qobject_cast<QGraphicsView *>(view);
+            const bool registered = (cells || canvas) && view->viewport() == receiver && view->objectName() == "trial";
+            if (secondary && captured && (type == QEvent::MouseMove ||
                     (left && type == QEvent::MouseButtonRelease))) {
                 const bool abandoned = receiver != capturedPort || !registered;
-                if (type == QEvent::MouseButtonRelease) capturedPort.clear();
+                if (type == QEvent::MouseButtonRelease) {
+                    captured = false;
+                    capturedPort.clear();
+                }
                 if (abandoned) {
                     cancel();
                     return true;
                 }
             }
             if (secondary && left && type == QEvent::MouseButtonPress) {
-                if (capturedPort && !registered) cancel();
+                if (captured && !registered) cancel();
+                captured = registered;
                 capturedPort = registered ? receiver : nullptr;
             }
             if (!registered || !secondary) {
                 if (type != QEvent::MouseButtonDblClick) return false;
                 return textClick(receiver, mouse);
             }
-            // 只支持单击。移动出起点后即使又回到原格，也不得提交，或把拖选漏给用户视口。
             if (type == QEvent::MouseMove) {
-                if (gesture && !gesture->matches(view, mouse->pos())) cancel();
+                if (mouse->buttons() != Qt::LeftButton || mouse->modifiers() != Qt::NoModifier)
+                    cancel();
+                else advance(view, mouse->pos(), false);
                 return true;
             }
             if (mouse->button() != Qt::LeftButton) return false;
@@ -167,13 +194,10 @@ class SecondCursor final : public QObject {
                 QScopedValueRollback<bool> guard(busy, true);
                 if (gesture && gesture->detached()) gesture.reset();
                 if (gesture) gesture.reset();
-                else gesture = std::make_unique<CellGesture>(view, mouse->pos(), cancellation);
-            } else if (gesture) {
-                if (!gesture->matches(view, mouse->pos())) {
-                    gesture.reset();
-                    return true;
-                }
-                defer();
+                else if (cells) gesture = std::make_unique<CellGesture>(cells, mouse->pos(), cancellation);
+                else gesture = std::make_unique<CanvasGesture>(canvas, mouse->pos(), cancellation, documents);
+            } else {
+                advance(view, mouse->pos(), true);
             }
             return true;
         }

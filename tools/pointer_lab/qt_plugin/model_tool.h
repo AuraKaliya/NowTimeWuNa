@@ -1,5 +1,6 @@
 // 内存模型的一次性编辑手势。只由已有离屏插件在核验过的宿主中创建。
 #pragma once
+#include "viewport_gesture.h"
 #include <QAbstractItemView>
 #include <QAbstractProxyModel>
 #include <QHeaderView>
@@ -14,7 +15,7 @@
 #include <QUndoStack>
 #include <memory>
 
-class CellGesture final : public QObject {
+class CellGesture final : public ViewportGesture {
     // 每个视口拥有独立的代理顺序、当前项与选择。最后一项是实际存储数据的模型。
     struct Binding {
         QPointer<QAbstractItemView> view;
@@ -208,14 +209,14 @@ public:
     }
 
     // 宿主可能在按住期间关闭，不能把旧的半次点击带给重建的视图。
-    bool detached() const { return !origin || !viewport; }
+    bool detached() const override { return !origin || !viewport; }
 
-    bool matches(QAbstractItemView *view, QPoint p) const {
+    bool sample(QAbstractScrollArea *view, QPoint p) override {
         return !revoked && origin == view && start == p;
     }
 
     // 标准委托创建独立的原生编辑器，保存在私有未显示的父控件下。只提交一次。
-    bool commit() {
+    bool commit() override {
         if (!ready()) return false;
         QWidget local;
         QStyleOptionViewItem option;
