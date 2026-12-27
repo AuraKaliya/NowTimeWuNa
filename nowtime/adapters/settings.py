@@ -24,6 +24,7 @@ class Settings:
     pointer_mode: str = "desktop"
     routines: list = field(default_factory=list)
     skills: list = field(default_factory=list)
+    references: list = field(default_factory=list)
 
     @property
     def provider(self):
@@ -57,6 +58,8 @@ class Settings:
                 cfg.routines = []
             if not isinstance(cfg.skills, list):
                 cfg.skills = []
+            if not isinstance(cfg.references, list):
+                cfg.references = []
             if cfg.pointer_mode not in ("desktop", "preview", "hidden"):
                 cfg.pointer_mode = "desktop"
             from nowtime.adapters.models.live.protocol import ENGINES

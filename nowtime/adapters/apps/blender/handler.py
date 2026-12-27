@@ -12,7 +12,7 @@ import pywintypes
 
 from nowtime.adapters.apps.blender.nowtime_blender import Channel, transform_target, transformed, validate_pose
 from nowtime.adapters.apps.blender.knowledge import PACK
-from nowtime.adapters.apps.blender import modeling, transforms
+from nowtime.adapters.apps.blender import examples, modeling, transforms
 from nowtime.adapters.windows import foreground, input_focus, window_tree
 from nowtime.core.observation import Capability, DesktopError
 
@@ -166,6 +166,7 @@ class Blender:
     knowledge = PACK
     local_commands = tuple(modeling.NAMES) + tuple(transforms.NAMES)
     teaching = "geometry"
+    references = {".obj": examples.read_obj}
     revise = staticmethod(modeling.revise)
     suggest_parameters = staticmethod(modeling.suggest_parameters)
     reusable = tuple(modeling.NAMES) + (READ, CHECK)

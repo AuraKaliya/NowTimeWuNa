@@ -109,6 +109,8 @@ class Companion(QObject):
         if PATHS.work_session is None and not PATHS.installed:
             self.menu.addAction("工作桌面…", self.open_workspace)
             w.more.menu().addAction("工作桌面…", self.open_workspace)
+        self.menu.addAction("资料学习…", self.open_references)
+        w.more.menu().addAction("资料学习…", self.open_references)
         self.menu.addAction("模型与偏好", self.preferences)
         self.menu.addMenu(w.pointer_menu)
         self.menu.addAction("停止任务并关麦", self.stop_all)
@@ -730,6 +732,30 @@ class Companion(QObject):
                 self.modal.note(err or "连接成功，模型已返回文字。", bool(err))
         except providers.ProviderError:
             pass
+
+    def open_references(self):
+        """资料管理与模型请求、桌面操作隔离。"""
+        from nowtime.ui.references import ReferenceDialog
+
+        s = self.session
+        if (self.modal or self.busy or self.pending or self.working or self.near or self.native.call or self.target
+                or not self.action_fence.released.is_set() or s and (s.lesson or s.navigation.attempt)):
+            self.panel.add("请在当前任务结束后打开资料学习。", "hint")
+            return
+        if s:
+            s.silence()
+            s.reviewing = True
+        self.supersede_voice()
+        self.modal = dialog = ReferenceDialog(self)
+        try:
+            if dialog.exec():
+                self.panel.add("资料已保存，可用“查资料”加关键词查阅。", "hint")
+        finally:
+            if s:
+                s.reviewing = False
+            self.modal = None
+            self.supersede_voice()
+            dialog.deleteLater()
 
     def open_skills(self, suggested=None):
         """只在任务空闲时审阅。关闭对话框后再次绑定当前授权，丢弃期间排队的旧语音。"""

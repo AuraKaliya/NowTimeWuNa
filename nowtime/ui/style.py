@@ -69,11 +69,11 @@ QPushButton#mic:focus, QPushButton#disclosure:focus {border-color:#6477D8;}
 QFrame#composer {border-radius:22px; border:1px solid white; background:rgba(255,255,255,194);}
 QFrame#composer[focus="true"] {border-color:#8E9EE0; background:rgba(255,255,255,226);}
 QPlainTextEdit#entry {background:transparent; border:none; padding:3px; font-size:15px; selection-background-color:#5265C4; selection-color:white;}
-QComboBox,QLineEdit {border:1px solid rgba(104,126,186,63); background:rgba(255,255,255,195); padding:8px 11px; border-radius:11px; selection-background-color:#4556CC; selection-color:white;}
+QComboBox,QLineEdit,QPlainTextEdit#reference {border:1px solid rgba(104,126,186,63); background:rgba(255,255,255,195); padding:8px 11px; border-radius:11px; selection-background-color:#4556CC; selection-color:white;}
 QComboBox {padding-right:26px; combobox-popup:0;}
 QComboBox::down-arrow {image:none;}
 QComboBox::drop-down {border:none; width:25px;}
-QComboBox:focus,QLineEdit:focus {border:1px solid #6D81D6; background:white;}
+QComboBox:focus,QLineEdit:focus,QPlainTextEdit#reference:focus {border:1px solid #6D81D6; background:white;}
 QComboBox:disabled,QLineEdit:disabled {background:rgba(255,255,255,80); color:#707E99;}
 QComboBox QAbstractItemView {background:#FAFBFF; border:1px solid #D8DFF0; selection-background-color:#E3EAFF; selection-color:#243E84; outline:0;}
 QComboBox QAbstractItemView::item {min-height:34px; padding:0 7px; border-radius:7px;}

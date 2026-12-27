@@ -37,6 +37,9 @@ def quick(self, facts, text):
     if getattr(self.session, "lesson", None) is not None:
         self.panel.add("请先结束或放弃本次示范。", "hint")
         return
+    if text == "资料学习":
+        self.open_references()
+        return
     if text not in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "切换本次提前滚动"):
         return
     if text == "专业技能库":
@@ -50,6 +53,12 @@ def quick(self, facts, text):
         return
     if answer := local_answer(self, text):
         self.panel.add(answer, "hint")
+
+
+def _reference_request(owner, text):
+    """资料查询留在本机。"""
+    from nowtime.application.skills.references import answer
+    return answer(owner, text)
 
 
 def _skill_request(owner, text):
@@ -96,6 +105,8 @@ def direct(self, text):
             self.deep.analysis.cancel()
         self.hold()
         self.panel.add("已暂停，可以继续说。", "hint")
+    elif not self.native.call and _reference_request(self, text):
+        return
     elif answer := local_answer(self, text):
         if self.working or self.busy or self.pending or self.native.call:
             self.hold()
