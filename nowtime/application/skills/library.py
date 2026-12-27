@@ -179,6 +179,10 @@ class History:
     """本次共享的连续成功步骤，用户在界面上选择要保存的末尾几步。"""
 
     def __init__(self):
+        self.clear()
+
+    def clear(self):
+        """中断的提交不得跨过空缺与下一次成功拼接。"""
         self.steps = ()
         self.binding = None
 
@@ -186,7 +190,7 @@ class History:
         """中间混入不支持的动作、失败或换源时不拼接。"""
         item = routines.verified(plan, result)
         if not item:
-            self.steps, self.binding = (), None
+            self.clear()
             return None
         cap, = [c for c in plan.snapshot.capabilities if item.command in c.commands]
         key = cap.provider, cap.identity, cap.version, cap.unit_scale

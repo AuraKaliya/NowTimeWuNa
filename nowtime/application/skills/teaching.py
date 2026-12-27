@@ -1,6 +1,6 @@
 """只记录主动示范期间用户选择的业务状态。不监听全局输入，不持久化原始观察。"""
 
-from time import monotonic
+from time import monotonic, perf_counter
 
 from nowtime.application.actions.worklist import Checkbox
 from nowtime.application.ports.registry import resolve
@@ -26,6 +26,7 @@ class Lesson:
                                                 for k in cap.writes):
             raise DesktopError("请在 Blender 视口中单独选择允许新增基础物体。")
         self.key = (snap.hwnd, snap.pid, cap.identity, cap.provider, cap.version, cap.unit_scale)
+        self.armed = perf_counter()
         self.serial = cap.example[0] if cap.example else 0
         self.started = self.last = snap.created
         self.items = []
@@ -57,7 +58,9 @@ class Lesson:
         if self.kind == "geometry":
             if not cap.example or cap.example[0] == self.serial:
                 return
-            serial, key, values = cap.example
+            if len(cap.example) != 4 or cap.example[3] <= self.armed:
+                raise DesktopError("示范已过期或早于本次开始时间，请重新示范。")
+            serial, key, values, _ = cap.example
             if serial != self.serial + 1 or key not in cap.writes or cap.paused:
                 raise DesktopError("形体示范不连续或软件尚未就绪，请逐个示范。")
             self.serial = serial

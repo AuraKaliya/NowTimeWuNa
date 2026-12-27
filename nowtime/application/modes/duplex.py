@@ -345,6 +345,8 @@ class DeepRoom:
         try:
             if text:
                 self.c.direct(text)
+            else:
+                self.s.navigation.reset()
         finally:
             if self.reserved:
                 self.reserved.stop.set()

@@ -291,8 +291,13 @@ class Companion(QObject):
         native = self.native.call
         state = self.activity
         teaching = self.session and self.session.lesson is not None
+        navigating = self.session and self.session.navigation.attempt is not None
+        if self.session:
+            w.task_state(bool(teaching), bool(self.session.navigation.enabled), local=not self.session.options.native)
         if teaching:
             state = "示范中 · 仅本机记录"
+        elif navigating:
+            state = "滚动中 · 继续听" if not self.session.navigation.attempt.result else "继续听下一步…"
         elif self.near:
             state = "听你说…"
         elif view.action_id and operations.autonomous(self):
@@ -316,7 +321,7 @@ class Companion(QObject):
         w.status.setToolTip(escape(f"{state}\n{service}"))
         self.pet.ear = self.listening
         self.pet.working = view.executing
-        w.busy(bool(self.busy or teaching))
+        w.busy(bool(self.busy or teaching or navigating))
         w.native.setEnabled(bool(native) or (not self.busy and not self.session))
         w.screen.setEnabled(not self.busy and not self.session)
         w.deep.setEnabled(bool(self.deep) or (not self.session and not self.busy))
@@ -450,6 +455,12 @@ class Companion(QObject):
         elif kind in ("onset", "quiet", "partial", "final") and w.mic.isChecked() and self.listening:
             if self.modal:
                 return
+            if self.session and getattr(self.session, "lesson", None) is not None:
+                from nowtime.application.skills.teaching import Lesson
+                if isinstance(self.session.lesson, Lesson):
+                    if kind == "final" and realtime.command(value) in ("end", "hold"):
+                        self.direct(value)
+                    return
             draft = self.voice_turns.draft
             if kind == "quiet":
                 self.near = False
@@ -491,6 +502,8 @@ class Companion(QObject):
                 w.partial.hide()
                 if words:
                     self.direct(words)
+                elif self.session:
+                    self.session.navigation.reset()
         self.refresh()
 
     def _await_continuation(self):

@@ -61,7 +61,7 @@ class BrowserChecklist:
 
     def early_scroll(self, words):
         """提前动作限用户独立说出的单格导航；其它要求原样交给正常理解流程。"""
-        if re.search(r"不要|不对|等等|暂停|停止|取消|别|先不|如果|要是|假如|不要动|[？?]", words):
+        if re.search(r"不|等等|暂停|停下|停止|取消|别|如果|要是|假如|怎么|如何|怎样|教我|[？?]", words):
             return None
         part = re.match(r"^(.{1,28}?)[，,。 ]*(?:然后再?|接着|随后)\s*(?=\S{2})", words)
         if part:

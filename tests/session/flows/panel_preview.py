@@ -137,6 +137,13 @@ def check_panel(app, panel, save):
     p.task_menu.aboutToShow.emit()
     p.task_menu.actions()[0].trigger()
     assert requests == [(facts, "查看任务进度")]
+    p.task_state(True, False)
+    assert {a.text() for a in p.task_menu.actions() if a.isVisible()} == {"结束示范", "放弃示范"}
+    p.task_state(False, True)
+    assert p.task_actions["切换本次提前滚动"].text() == "关闭本次提前滚动"
+    p.task_state(False, False, local=False)
+    assert not p.task_actions["我来教你"].isVisible()
+    p.task_state(False, False)
     inside(p.task_button, p.progress_bar)
     inside(p.pointer_button, p.progress_bar)
     save(p, "协作")
@@ -388,6 +395,59 @@ def check_choices(app, panel, save):
         d.deleteLater()
 
 
+def check_learning(app, panel, save):
+    """使用合成场景与临时个人设置，验证预演失效、技能另存和纯文本提纲更新。"""
+    from nowtime.application.skills import library, references
+    from nowtime.ui.references import ReferenceDialog
+    from nowtime.ui.skills import SkillDialog
+    from tests.actions.test_skills import Workflows
+
+    sample = Workflows()
+    sample.setUp()
+    try:
+        owner = sample.c
+        owner.panel = panel
+        skill = library.change(owner, None, sample.skill)
+        revised = replace(skill.adjust(sample.base.snapshot, "高度6厘米"), origin="编辑")
+        view = SkillDialog(owner, (skill, revised, "照上次的雕塑基座再做一个，高度改成 6 厘米。"))
+        view.show()
+        flush(app)
+        assert not view.ok.isEnabled()
+        view.rehearse.click()
+        save(view, "专业技能库")
+        inside(view.ok, view)
+        assert view.ready and view.ok.isEnabled()
+        view.parameters.setText("高8厘米")
+        assert not view.ok.isEnabled()
+        view.rehearse.click()
+        assert not view.ok.isEnabled()
+        view.revise.click()
+        assert view.draft.steps[-1].action["height"] == 8
+        view.name.setText("另一组基座")
+        view.create.click()
+        assert len(owner.cfg.skills) == 2 and owner.session.skill_run is None
+        view.close()
+
+        note, omitted = references.outline("# 圆柱基座\n目的：建立新物体，保留原有选区\n## 操作步骤\n"
+                                           "1. 核对场景单位和 3D 游标位置\n2. 新增圆柱体，半径 3 厘米，高 6 厘米\n"
+                                           "核验：新增 1 个物体，尺寸正确，原选区保留\n限制：不适用于修改已有物体")
+        assert not omitted
+        references.change(owner, None, replace(note, software="Blender", version="5.2", category="基础建模"))
+        view = ReferenceDialog(owner)
+        view.show()
+        view.query.setText("基座")
+        save(view, "资料学习")
+        inside(view.ok, view)
+        assert view.form["steps"].toPlainText() == note.steps
+        view.form["limits"].setPlainText("先确认目标")
+        view.ok.click()
+        assert owner.cfg.references[0]["revision"] == 2
+        assert len(owner.cfg.skills) == 2 and owner.session.skill_run is None
+        view.close()
+    finally:
+        sample.doCleanups()
+
+
 def main():
     """仅在独立的离屏进程中运行。预览按显式参数保存在构建目录。"""
     parser = argparse.ArgumentParser()
@@ -436,6 +496,7 @@ def main():
         with sources([(1, "文稿编辑器"), (2, "任务清单")]):
             check_dialogs(app, panel, save)
         check_choices(app, panel, save)
+        check_learning(app, panel, save)
         if overview is not None:
             assert overview.save(str(PROJECT_ROOT / "build" / "界面-总览.png"))
         print("PASS offscreen", app.primaryScreen().size(), panel.devicePixelRatioF())

@@ -5,6 +5,8 @@ from time import monotonic
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from nowtime.application import coordination
+from nowtime.application.ports.actions import ActionResult
 from nowtime.application.conversation.listening import ListeningPreview, VoiceTurns
 from nowtime.application.ports.registry import resolve
 from nowtime.application.session import ActionFence, Options, Session
@@ -22,6 +24,7 @@ class FirstStep(TestCase):
         self.addCleanup(self.s.close)
         self.owner = Mock(session=self.s, busy=False, pending=None, working=False, deep=None, near=True,
                           listening=True, modal=None, action_fence=ActionFence(), voice_turns=VoiceTurns())
+        self.owner.native.call = None
         self.s.latest_version = 1
         self.cap = Capability("协作浏览器", "page", 1, "已勾选 4 个", ("app_browser_checklist",), version=(1, 0))
         self.plugin = resolve("actions").objects.commands["app_browser_checklist"]
@@ -59,6 +62,9 @@ class FirstStep(TestCase):
         self.nav.toggle(self.s)
         for text in ("页面向下滚动", "向上滚动页面，然后", "请不要" + self.words, "他说" + self.words,
                      "页面向下滚动，然后先别动", "页面向下滚动两格，然后检查", "如果" + self.words):
+            self.listen(text)
+        self.owner.launch.assert_not_called()
+        for text in ("页面向下滚动，然后只告诉我步骤", self.words + "怎么做", self.words + "吗"):
             self.listen(text)
         self.owner.launch.assert_not_called()
         self.show(activity=Activity(False))
@@ -100,6 +106,21 @@ class FirstStep(TestCase):
         self.nav.deliver(self.owner, job, receipt)
         self.nav.deliver(self.owner, job, receipt)
         self.owner.direct.assert_called_once_with("检查勾选状态")
+
+    def test_hold_after_submission_before_receipt(self):
+        self.nav.toggle(self.s)
+        self.listen(self.words)
+        job = self.nav.attempt
+        self.assertFalse(self.nav.finish(self.owner, self.words))
+        coordination.direct(self.owner, "暂停")
+        self.assertTrue(job.stop.is_set())
+        self.assertIsNone(self.nav.attempt)
+        result = ActionResult(job.action_id, "已受理", "已满足")
+        self.owner.action_fence.finish(result)
+        self.nav.deliver(self.owner, job, result)
+        self.owner.direct.assert_not_called()
+        self.owner.hold.assert_called_once()
+        self.owner.panel.add.assert_called_with("已核实页面滚动了一次。", "hint")
 
     def test_late_stop_and_replaced_scope(self):
         self.nav.toggle(self.s)

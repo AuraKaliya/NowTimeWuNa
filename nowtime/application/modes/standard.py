@@ -133,6 +133,8 @@ class LiveLink:
             self.listening_preview.tick(c, now)
             if self.listening_preview.words:
                 s.navigation.listen(c, self.listening_preview.words, now)
+            else:
+                s.navigation.pending = None
         if s.stale:
             if c.deep:
                 c.deep.tick(now, None)
@@ -181,6 +183,7 @@ class LiveLink:
         if (
             c.busy
             or c.near
+            or s.navigation.attempt
             or c.modal
             or c.pending
             or (c.deep and (c.deep.preview or c.deep.draft.prefix))

@@ -426,6 +426,7 @@ class Viewport:
         self.result = None
         self.last_mesh = None
         self.example = None
+        self.example_at = 0.
         self.view_layer = window.view_layer.as_pointer()
         self.identity = secrets.token_hex(12)
         self.scene = window.scene.session_uid
@@ -504,12 +505,15 @@ class Viewport:
                 self.apply(request, overlay)
                 self.sample()
             _, mode, count, stats, overlays, render, model = self.last
+            # 数值只短暂存在于当前共享。保留序号可识别漏掉的示范，不能借旧样例开始下一轮。
+            if self.example and perf_counter() - self.example_at > 2:
+                self.example[1] = None
             channel.write(dict(identity=self.identity, revision=self.revision, at=perf_counter(), mode=mode,
                                count=count, stats=stats, overlays=overlays, writable=self.writable,
                                render=render, ack=self.ack, version=self.version, modeling=self.modeling,
                                ready=bool(model and model[0]), scale=model[1] if model else None,
                                selection=bool(self.selected), transform=self.transform, pose=self.pose,
-                               result=self.result, example=self.example))
+                               result=self.result, example=self.example, example_at=self.example_at))
 
     def apply(self, request, overlay):
         """不接收脚本、路径或任意属性。固定操作无需改变活动物体、模式或选区。"""
@@ -722,6 +726,7 @@ def register():
                 if not host.last[-1][0]:
                     raise ValueError("场景未就绪")
                 spec = example_geometry(selected_mesh(host.window, host.area))
+                host.example_at = perf_counter()
                 host.example = [(host.example[0] if host.example else 0) + 1, spec]
             except (ValueError, ReferenceError, AttributeError, RuntimeError):
                 self.report({"ERROR"}, "请选择单个标准立方体、圆柱或默认 UV 球，保持原始旋转和比例")

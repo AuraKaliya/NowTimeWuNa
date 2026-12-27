@@ -406,13 +406,16 @@ class Panel(QWidget):
         self.passive = label("不占用鼠标", "progress")
         progress_line.addWidget(self.passive)
         self._facts = self._menu_facts = None
-        self.task_button = btn("查看当前任务、软件能力和常用流程", text="任务", kind="tool")
+        self.task_button = btn("任务进度、软件能力、专业技能和示范", text="任务", kind="tool")
         self.task_menu = QMenu(self.task_button)
         self.task_menu.aboutToShow.connect(self._bind_tasks)
+        self.task_actions = {}
         for title in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "资料学习",
                       "我来教你", "结束示范", "放弃示范", "切换本次提前滚动"):
             action = self.task_menu.addAction(title)
+            self.task_actions[title] = action
             action.triggered.connect(lambda checked=False, key=title: self.task_requested.emit(self._menu_facts, key))
+        self.task_state(False, False)
         self.task_button.setMenu(self.task_menu)
         progress_line.addWidget(self.task_button)
         scope_box.addWidget(self.progress_bar)
@@ -630,6 +633,17 @@ class Panel(QWidget):
         text = " ".join(value.split())
         self.draft.setText("预览  " + text[:42] + ("…" if len(text) > 42 else "") if text else "")
         self.draft.setVisible(bool(text))
+
+    def task_state(self, teaching, early, *, local=True):
+        """展示会话实际持有的状态。菜单本身不授予权限。"""
+        for key, action in self.task_actions.items():
+            if key in ("结束示范", "放弃示范"):
+                action.setVisible(teaching)
+            elif key in ("我来教你", "专业技能库", "资料学习", "切换本次提前滚动"):
+                action.setVisible(local and not teaching)
+            else:
+                action.setVisible(not teaching)
+        self.task_actions["切换本次提前滚动"].setText("关闭本次提前滚动" if early else "开启本次提前滚动")
 
     def _bind_tasks(self):
         """菜单保持打开时切换共享会使原命令失效。"""

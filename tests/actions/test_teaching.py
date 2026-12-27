@@ -62,6 +62,20 @@ class Teaching(TestCase):
             with self.assertRaises(DesktopError):
                 scene(example=forged)
 
+    def test_expired_or_preexisting_sample(self):
+        lesson = teaching.Lesson(scene().snapshot)
+        sample = [1, dict(shape="cube", size=2)]
+        for f in (scene(example=sample, example_at=lesson.armed - .01),
+                  scene(example=sample, example_at=lesson.armed - 3),
+                  scene(example=[1, None])):
+            with self.assertRaises(DesktopError):
+                lesson.observe(f.snapshot)
+        self.assertEqual(lesson.items, [])
+        # 已过期的样例仅保留序号。新示范仍能从下一次显式动作开始。
+        lesson = teaching.Lesson(scene(example=[1, None]).snapshot)
+        lesson.observe(scene(example=[2, sample[1]]).snapshot)
+        self.assertEqual(lesson.draft().steps[0].action["size"], 2)
+
     def test_browser_checked_goals_rebind_and_skip_satisfied(self):
         before, middle, after = browser(False,True),browser(True,True),browser(True,False)
         lesson = teaching.Lesson(before.snapshot)

@@ -115,12 +115,30 @@ def parameters(values, tail, capability):
     return values
 
 
+_SPOKEN = re.compile(r"[零〇一二两三四五六七八九十百千万点]+")
+_DIGITS = str.maketrans("零〇一二两三四五六七八九", "001223456789")
+
+
+def _spoken_number(match):
+    """只为待审阅的尺寸建议转换常见口述数字，不猜测省略的量级。"""
+    whole, dot, fraction = match[0].translate(_DIGITS).partition("点")
+    if dot and not fraction.isdecimal():
+        return match[0]
+    if re.fullmatch("[1-9]?十[1-9]?", whole):
+        a, b = whole.split("十")
+        whole = (a or "1") + (b or "0")
+    if not whole.isdecimal() or len(whole) > 6:
+        return match[0]
+    return whole + ("." + fraction if dot else "")
+
+
 def suggest_parameters(text):
-    """为可审阅草案抽取带字段的参数，禁止将猜测直接传给执行器。"""
-    words = re.sub(r"\s+", "", text)
+    """为可审阅草案抽取带字段的参数，改口仅更新同一项，不能直接授权执行。"""
+    words = _SPOKEN.sub(_spoken_number, re.sub(r"\s+", "", text))
     words = re.sub(r"(换成|改为|改成|调整为|设为|变成)", "为", words)
-    words = re.sub(r"(\d+(?:\.\d+)?)(毫米|厘米|米|mm|cm|m)?[,，]?(?:不对|不|改为)[,，]?(?=\d)", "", words)
-    return "，".join(match[0] for match in _PARAMETER.finditer(words))
+    words = re.sub(r"(\d+(?:\.\d+)?)(毫米|厘米|米|mm|cm|m)?[,，]?(?:(?:不对|不)[,，]?为?|为)(?=\d)", "", words)
+    return "，".join(match[0] for match in _PARAMETER.finditer(words)
+                    if not re.match(r"[\d.]|千米|英寸|英尺|分米|码|km|in\b", words[match.end():], re.I))
 
 
 def revise(action, capability, changes):

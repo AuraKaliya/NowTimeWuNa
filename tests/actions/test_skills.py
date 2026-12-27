@@ -85,6 +85,25 @@ class Workflows(TestCase):
             self.assertIsNone(self.s.skill_run)
         self.c.open_skills.assert_not_called()
 
+    def test_changed_spoken_size_is_only_a_suggestion(self):
+        saved = library.change(self.c, None, self.skill)
+        for words, value in (("照上次的雕塑基座，高八厘米，不，改为六厘米", 6),
+                             ("沿用雕塑基座，高度换成十二点五厘米", 12.5),
+                             ("复用雕塑基座，高度换成两厘米", 2)):
+            self.assertTrue(requests.handle(self.c, words))
+            old, variant, original = self.c.open_skills.call_args.args[0]
+            self.assertEqual(old, saved)
+            self.assertEqual(original, words)
+            self.assertEqual(variant.steps[-1].action["height"], value)
+            self.assertEqual(variant.origin, "编辑")
+            self.assertIsNone(self.s.skill_run)
+        self.assertEqual(library.search(self.c.cfg), (saved,))
+        self.assertFalse(requests.handle(self.c, "沿用这个表达写个故事"))
+        self.c.open_skills.reset_mock()
+        self.assertTrue(requests.handle(self.c, "查找技能 山脊"))
+        self.assertIn("没有找到", self.c.panel.add.call_args.args[0])
+        self.c.open_skills.assert_not_called()
+
     def test_reuse_with_unit_changes_and_multiple_fields(self):
         changed = self.skill.adjust(self.base.snapshot, "高度改为80毫米，直径10厘米")
         self.assertEqual(changed.steps[1].action["height"], 8)
@@ -95,6 +114,12 @@ class Workflows(TestCase):
         for f in (scene(scale=1),scene(version=[5,3]),scene(ready=False)):
             with self.assertRaises(DesktopError):
                 self.skill.match(f.snapshot)
+
+    def test_uncertain_action_breaks_history(self):
+        self.assertEqual(self.s.skill_history.steps, self.skill.steps)
+        self.s.pause([], uncertain=True)
+        self.remember("检查 Blender 视口")
+        self.assertEqual(self.s.skill_history.steps, (self.read,))
 
     def test_bad_data(self):
         rows = [None, {}, dict(self.skill.export(), command="script"), dict(self.skill.export(), origin=[]),

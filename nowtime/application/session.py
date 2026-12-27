@@ -210,8 +210,7 @@ class Session:
         self.closed.set()
         self.navigation.reset()
         self.lesson = None
-        self.skill_history.steps = ()
-        self.skill_history.binding = None
+        self.skill_history.clear()
         self.skill_run = None
         self.collaboration.close()
         self.routines = ()
@@ -257,6 +256,9 @@ class Session:
 
     def pause(self, completed, uncertain=False, candidate=None, partial=""):
         self.silence()
+        if uncertain:
+            self.skill_history.clear()
+            self.candidate = None
         self.collaboration.checkpoint("已中断，撤销旧计划，先核对已发出动作")
         if self.last_user and not self.interrupted:
             self.remember("user", self.last_user)

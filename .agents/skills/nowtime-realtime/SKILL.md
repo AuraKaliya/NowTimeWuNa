@@ -7,7 +7,7 @@ description: 修改 NowTime 的持续观察、画面时序、主动提醒、全�
 
 ## 本机交互与委派
 
-文字回复先经 interaction 和 local_intent。UIA 目标需唯一，OCR 只能定位或显示，禁止作为点击凭据。识别“本机 识字”等拼句后不将结果加入模型上下文。仅本机授权的明确复选框指令可走现有队列，人工批准也用精确 TogglePattern，结束后用 ActionFence 后的新帧核实，未知结果不重试。测试 tests/realtime/test_interaction.py、test_local_intent.py、test_voice_cancel.py。
+文字回复先经 interaction 和 local_intent。UIA 目标需唯一，OCR 只能定位或显示，禁止作为点击凭据。识别“本机 识字”等拼句后不将结果加入模型上下文。仅本机授权的明确复选框指令可走现有队列，人工批准也用精确 TogglePattern，结束后用 ActionFence 后的新帧核实，未知结果不重试。测试 tests/realtime/test_interaction.py、tests/realtime/test_local_intent.py、tests/voice/test_voice_cancel.py。
 
 delegation.Analysis 只读。前台补充问题不应终止独立分析，替换、取消、超时和关会话必须忽略迟到回复。用 Qt 排队 final 后紧接停止、弱声仅 final 取消后台分析、语音续说和快速切换窗口的序列覆盖。后台自动提醒需要走同一配置的服务。
 
@@ -19,7 +19,13 @@ delegation.Analysis 只读。前台补充问题不应终止独立分析，替换
 
 1. 本机观察只在显式选定范围内运行。Watch 保存最新帧和有限变化帧。Qt 定时拉取最新版本，禁止把高频帧或 base64 逐个放进 Qt 队列。单窗口来源失效时结束共享。整屏短暂缺帧保留同一会话，清除旧预览和提醒，等待新画面。显示器断开或范围改变须重选。整屏默认只读。用户显式选择操作时按 [nowtime-background](../nowtime-background/SKILL.md) 同时校验显示器和每帧的可见窗口。
 2. 模型请求使用当前帧、有限的近期变化和会话内对话。只读问答、操作和提醒使用独立协议。只有操作模式允许提议单步动作。提醒不接收先前工具结果，不得生成动作。首次采样只建立基准。有变化时合并事件，空闲且用户已开启时每十秒最多请求一次。两次连续变化不应丢掉前一个尚未被分析的基准。仅在当前请求有效返回后 acknowledge。用取消后的迟到回调测试下一次提醒仍会触发。
-3. 操作和收音并行。onset 在设备侧设置当前 stop，Qt 处理 hold。partial 可以查询和预定位，final 才能提交。提醒、审阅、连续导航、后台操作和分批输入期间都要能打断。语音回应不能批准已经失效的提案。
+3. 操作和收音并行。onset 在设备侧设置当前 stop，Qt 处理 hold。partial 可以查询和预定位。默认在 final 后提交。只有本次明确允许的独立协作浏览器一格滚动可以提前。提醒、审阅、连续导航、后台操作和分批输入期间都要能打断。语音回应不能批准已经失效的提案。
+
+## 收音中的独立步骤
+
+- [首步](../../../nowtime/application/conversation/early.py)仅从任务菜单开启。检查稳定前缀、后半句、新采样、同一页面、输出焦点与用户让出。改口应由音频线程先撤销，不能等 Qt 处理。用户声称只想知道方法时不滚动。
+- 用 tests/duplex/test_early_steps.py 和[独立页面](../../../tests/apps/flows/web_early.py)分别对照定稿先到、回执先到、提交前改口、停止后迟到和原生工具隔离。分别检查页面偏移和剩余指令次数。结果未知时不重发，已发生的操作不自动撤销。
+- 多步任务用 tests/actions/test_skills.py 检查失效预演、未决回执与后续步骤的绑定。中断中的操作应切断可保存步骤的连续性，不能盲接下一条成功记录。
 
 ## 改口时保留事实
 

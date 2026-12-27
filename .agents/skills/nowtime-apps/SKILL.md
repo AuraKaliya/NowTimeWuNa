@@ -3,6 +3,11 @@ name: nowtime-apps
 description: 在 NowTime 中开发跨窗口自主操作，定位独立 Chrome 和 Edge 的网页控件、资源管理器文件视图、子进程跟随、用户接管和语音撤销问题。用于真实应用回归和焦点证据核对。
 ---
 
+## 主动示范和资料
+
+- [示范](../../../nowtime/application/skills/teaching.py)只在明确开始后处理授权对象，主界面、转写、提醒并发时也不能派发新任务。复验早于开始的样例、跳号、换单位、用户改选、控件同名、两项同时改变和示范结束后的旧回调。用 tests/actions/test_teaching.py 和 tests.apps.flows.blender_flow 区分合成契约、真实插件和 Windows 前台证据。
+- 用 tests/actions/test_references.py 验证本地资料只去往可编辑的纯文本提纲。拒绝超限和不适用的示例，检查正文不触发命令、旧修订不覆盖新值、删除不碰原件。新增软件资料读取器在对应适配器声明，避免从文件名推断许可。
+
 ## 明确操作范围
 
 1. 从 `dialogs.SharedPicker` 进入。只在自主模式组合同次授权的主窗口和最多两个附加窗口。屏幕不可加入组合。变更主范围或刷新后清空跟随、附加窗口与权限。验证不同缩放下的按钮、应用名和授权提示。

@@ -84,14 +84,6 @@ def direct(self, text):
             if not text:
                 return
             intent = realtime.command(text)
-    if self.session and getattr(self.session, "lesson", None) is not None:
-        from nowtime.application.skills.teaching import Lesson, command
-        if isinstance(self.session.lesson, Lesson) and intent != "end":
-            if intent == "hold":
-                command(self, "放弃示范")
-            else:
-                self.panel.add("示范中，未提交指令。请先在任务菜单结束或放弃示范。", "hint")
-            return
         else:
             self.session.navigation.reset()
     if self.deep and self.stop.is_set() and (self.busy or self.working or self.pending):

@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass, field
 from threading import Event
-from time import monotonic
 from uuid import uuid4
 
+from nowtime.application.actions.evidence import advice_only
 from nowtime.application.actions.execution import ExecutionContext
 from nowtime.application.ports.actions import ActionRequest
 from nowtime.application.ports.registry import resolve
@@ -74,7 +74,7 @@ class Navigation:
             self.reset()
             return "已关闭提前滚动。"
         info = source(s, s.feed.latest(max_age=1), s.after)
-        if (not info or s.options.native or not s.source.vision or not hasattr(info[2], "early_scroll")
+        if (not info or s.options.native or s.planner or not s.source.vision or not hasattr(info[2], "early_scroll")
                 or s.options.visual_explore):
             return "请在实时协作或本机转写中单独共享独立协作浏览器，开启画面与自主操作。"
         self.enabled = True
@@ -86,7 +86,8 @@ class Navigation:
         if not self.enabled or self.attempt or not words or not s:
             return
         fence = owner.action_fence
-        if (owner.busy or owner.working or owner.pending or owner.modal or not owner.listening
+        if (s.lesson or s.reviewing or s.planner or advice_only(words)
+                or owner.busy or owner.working or owner.pending or owner.modal or not owner.listening
                 or not fence.released.is_set() or s.options.native or s.options.visual_explore):
             self.pending = None
             return
@@ -107,11 +108,14 @@ class Navigation:
         if now - self.since < .28 or snap.created <= self.since or snap.activity.blocks(snap.hwnd, self.since):
             return
         turns = owner.deep.voice_turns if owner.deep else owner.voice_turns
-        job = Attempt(prefix, lambda text: plugin.early_scroll(text) == part)
+        job = Attempt(prefix, lambda text: not advice_only(text) and plugin.early_scroll(text) == part)
         if not turns.arm(words, job):
             return
         self.attempt = job
         fence.start(job.action_id)
+        s.skill_history.clear()
+        s.candidate = None
+        owner.refresh()
         owner.panel.add("已听清第一步，正在核对独立页面的滚动位置。", "hint")
 
         def run():
@@ -137,7 +141,7 @@ class Navigation:
                     current = source(s, s.feed.latest(max_age=.8), max(s.after, fence.finished_at))
                     if (not current or current[1] != cap or plugin.inspect(current[0]) != cap
                             or not current[0].activity or current[0].activity.blocks(snap.hwnd, started)
-                            or not self.enabled or self.attempt is not job or job.stop.is_set()):
+                            or s.lesson or s.reviewing or not self.enabled or self.attempt is not job or job.stop.is_set()):
                         raise DesktopError("页面或要求已改变，提前滚动已暂停。")
                     facts.guard(item)
                     facts.guard_windows({(snap.hwnd, snap.pid)}, current=job.action_id)
@@ -167,6 +171,7 @@ class Navigation:
             fence.finish(ExecutionContext(job.action_id, job.stop, None).failed(DesktopError("无法启动滚动。")))
             owner.panel.add("滚动线程未启动，请重新发令。", "alert")
             self.reset()
+            owner.refresh()
 
     def finish(self, owner, words):
         """定稿只消费已完成的第一步。改口、未决或异常不能重新发出原操作。"""
@@ -193,6 +198,10 @@ class Navigation:
         job.result = result
         ok = result.effect == "已满足" and result.submission == "已受理" and not result.error
         owner.panel.add("已核实页面滚动了一次。" if ok else result.error or "滚动未核实，已暂停。", "hint")
-        if self.attempt is job and job.final:
-            if tail := self.finish(owner, job.final):
-                owner.direct(tail)
+        if self.attempt is not job:
+            return
+        owner.session.feed.refresh()
+        tail = self.finish(owner, job.final) if job.final else ""
+        owner.refresh()
+        if tail:
+            owner.direct(tail)
