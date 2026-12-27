@@ -31,7 +31,7 @@ class PointerLab(TestCase):
                                 encoding="utf-8", errors="replace", timeout=40)
         self.assertEqual(result.returncode, 0, result.stderr[-1600:] or result.stdout[-900:])
         report = json.loads(result.stdout)
-        self.assertEqual(report["platform"], "offscreen")
+        self.assertEqual(report["platform"], "sqlite" if module == "position_store_probe" else "offscreen")
         return report
 
     def test_pointer_devices(self):
@@ -397,6 +397,71 @@ class PointerLab(TestCase):
                          {"modifier": 0, "release_shift": 1, "opacity": 1, "capacity": 1,
                           "external": 1, "restored": 1, "nested": 2, "linked": 2,
                           "missing": 0, "repeated": 2})
+
+    def test_single_native_slot(self):
+        """原生旋钮与滑块共用一套借用流程，单路基准逐帧核对信号、越界路由和松手。"""
+        rows = self.probe("slot_probe")["results"]
+        self.assertEqual([(r["widget"], r["variant"]) for r in rows],
+                         [(kind, i) for kind in ("QDial", "QSlider") for i in (0, 1)])
+        for row in rows:
+            counts = row["passed"]
+            self.assertEqual((counts["orders"], counts["both"], counts["resumed"]), (250, 250, 55))
+            self.assertEqual((counts["all"], counts["resumedCorrectly"]),
+                             (250, 55) if row["widget"] == "QDial" else (0, 0))
+            self.assertFalse(row["unblocked"]["checks"]["signals"])
+            self.assertEqual(len(row["cancellations"]), 4)
+        self.assertEqual(rows[1]["passed"]["outside"], 250)
+
+    def test_native_slot_transaction(self):
+        """第二路在按下、连续移动及松手尚未提交时取消，主端原作和历史均应保持。"""
+        data = self.probe("slot_transaction_probe")
+        self.assertEqual(data["passed"], dict.fromkeys(["normal", "later", "1", "2", "3", "4", "5"], 250))
+        cases = {s["mode"]: s for s in data["samples"]}
+        for case in ("conflict", "restored", "linked", "failed", "undo_conflict", "undo_linked"):
+            self.assertTrue(cases[case]["trace"])
+
+    def test_single_value_context(self):
+        """同一个工具复用一份状态。主端保留原生按下，草稿和已提交作品独立核验。"""
+        results = self.probe("single_context_probe")["results"]
+        self.assertEqual(set(results), {"free", "grid"})
+        for row in results.values():
+            self.assertEqual(row["stats"], {"orders": 500, "cancel": 250, "commit": 250,
+                                             "undo_after_later_user": 125})
+            self.assertEqual(row["rejected"], ["undeclared", "scaled", "active", "duplicate"])
+            for sample in row["samples"]:
+                other = 1 - sample["primary"]
+                self.assertEqual(sample["afterPeerUndo"][other], sample["afterBothUndo"][other])
+                self.assertNotEqual(sample["afterPeerUndo"][1-other], sample["afterBothUndo"][1-other])
+                self.assertEqual(len(sample["trace"]), 10)
+                for f in sample["trace"]:
+                    if f["draft"]:
+                        self.assertEqual(f["work"][other], sample["afterBothUndo"][other])
+            guards = row["guards"]
+            self.assertEqual(guards["store"]["status"], "rolled_back")
+            self.assertEqual(guards["after_commit"]["status"], "committed_unverified")
+            self.assertTrue(guards["after_commit"]["unknown"])
+            self.assertEqual(guards["interlock"]["status"], "busy")
+            self.assertEqual(guards["peer_undo"]["status"], "conflict")
+            self.assertEqual(guards["reuse"]["status"], "blocked")
+            self.assertEqual(guards["takeover"]["versions"], [0, 1, 0])
+            self.assertEqual(guards["aba"]["versions"], [0, 2, 0])
+
+    def test_position_transaction(self):
+        """在另一连接和独立读者可见前拦截触发器联动，预览期不持有事务。"""
+        data = self.probe("position_store_probe")
+        self.assertEqual(data["journal"], "wal")
+        run = data["continuous"]
+        self.assertEqual((run["threads"], run["frames"], run["previewSQL"]), (2, 72, []))
+        self.assertEqual(run["afterUndo"][1], [72, 2, 1, 0])
+        self.assertEqual([r["current"] for r in data["reused"]], ["conflict", "committed"])
+        self.assertEqual(len(data["triggered"]), 7)
+        for sample in data["triggered"]:
+            self.assertEqual(sample["concurrentWrite"], "busy")
+            self.assertEqual(sample["ownerRead"], sample["before"])
+            self.assertEqual(sample["reader"], sample["before"])
+            if sample["mode"] != "normal":
+                self.assertEqual(sample["status"], "rolled_back")
+                self.assertEqual(sample["after"], sample["before"])
 
     def test_fractional_scale(self):
         """缩放下重建控件及场景，避免只验证固定的像素坐标。"""
