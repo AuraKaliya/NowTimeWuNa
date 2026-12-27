@@ -47,6 +47,30 @@ class Discovery(TestCase):
             self.assertIn(word, report)
         self.assertIn("未核实", discovery.profile(self.owner, replace(f.snapshot, software=None)))
 
+    def test_shared_project_and_generic_notes_are_drafts_only(self):
+        from tests.apps.test_modeling import scene
+        numbers = dict(linked=5, users=5, arrays=1, fixed=7, modifiers=2)
+        self.feed.latest.return_value = f = scene(project=numbers, count=5)
+        self.owner.action_fence.released.is_set.return_value = True
+        self.owner.action_fence.finished_at = 0
+        self.owner.closing = False
+        self.assertIn("5 个物体直接引用", discovery.profile(self.owner, f.snapshot))
+        coordination.quick(self.owner, self.s.collaboration, "整理工程经验")
+        note = self.owner.open_references.call_args.kwargs["suggested"]
+        self.assertIn("固定数量 7", note.purpose)
+        self.assertEqual(note.source, "工程观察")
+        self.assertIn("共享网格", note.steps)
+        self.assertEqual(self.s.collaboration.encode(f.snapshot),
+                         self.s.collaboration.encode(scene(count=5).snapshot))
+        self.assertEqual(len(self.cfg.references), 2)
+        self.owner.start.assert_not_called()
+        other = discovery.notes(palette().snapshot)
+        self.assertIn("涟漪强度", other.purpose)
+        self.assertNotIn("保留边缘", other.text())
+        self.assertNotIn("fixture", other.text())
+        with self.assertRaises(DesktopError):
+            discovery.notes(scene().snapshot)
+
     def test_binding_only_for_fixed_programs(self):
         snap = canvas().snapshot
         with patch.object(experience, "_binding", return_value=None):

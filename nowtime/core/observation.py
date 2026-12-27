@@ -124,6 +124,9 @@ class Capability:
     # 用户经软件端明确提供的本机示范，仅包含序号与封闭参数，不能作为动作许可。
     example: tuple = field(default=(), kw_only=True, compare=False, repr=False)
 
+    # 专用适配器验证过的本机研究数据，不进入模型和执行权限。
+    project: tuple = field(default=(), kw_only=True, compare=False, repr=False)
+
     def available(self, activity):
         """工具声明、协作状态和面板统一按现场过滤，执行时仍须完整复核。"""
         if not self.yielded and activity and activity.known and not activity.occupied:

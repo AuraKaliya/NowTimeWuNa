@@ -38,6 +38,13 @@ def quick(self, facts, text):
     if getattr(self.session, "lesson", None) is not None:
         self.panel.add("请先结束或放弃本次示范。", "hint")
         return
+    if text == "整理工程经验":
+        from nowtime.application.skills import discovery, run
+        try:
+            self.open_references(suggested=discovery.notes(run.current(self)))
+        except DesktopError as exc:
+            self.panel.add(str(exc), "hint")
+        return
     if text == "资料学习":
         self.open_references()
         return

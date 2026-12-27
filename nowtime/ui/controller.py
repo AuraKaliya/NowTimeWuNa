@@ -746,7 +746,7 @@ class Companion(QObject):
         except providers.ProviderError:
             pass
 
-    def open_references(self):
+    def open_references(self, *, suggested=None):
         """资料管理与模型请求、桌面操作隔离。"""
         from nowtime.ui.references import ReferenceDialog
 
@@ -761,6 +761,9 @@ class Companion(QObject):
         self.supersede_voice()
         self.modal = dialog = ReferenceDialog(self)
         try:
+            if suggested:
+                dialog.fill(suggested)
+                dialog.note("这是本次工程观察的草案。请核实适用范围后保存。", False)
             if dialog.exec():
                 self.panel.add("资料已保存，可用“查资料”加关键词查阅。", "hint")
         finally:

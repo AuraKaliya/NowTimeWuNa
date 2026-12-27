@@ -3,7 +3,7 @@
 bl_info = {
     "name": "NowTime · 视口协作",
     "author": "NowTime",
-    "version": (0, 5, 0),
+    "version": (0, 6, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > NowTime",
     "category": "3D View",
@@ -319,6 +319,19 @@ def selected_mesh(window, area):
     return obj
 
 
+def relationships(scene, obj):
+    """只读当前场景对该网格的直接引用和源物体上的阵列，不求值工程或执行脚本。"""
+    if not obj or obj.type != "MESH" or obj.mode != "OBJECT" or len(obj.modifiers) > 128:
+        raise ValueError("需要选中单个网格")
+    # 计数包括当前场景中未显示的物体。不穷举其它场景或修改器依赖图。
+    linked = (sum(1 for item in scene.objects if item.type == "MESH" and item.data == obj.data)
+              if len(scene.objects) <= 4096 else None)
+    arrays = [mod for mod in obj.modifiers if mod.type == "ARRAY"]
+    single = arrays[0] if len(arrays) == 1 else None
+    fixed = single.count if single and single.show_viewport and single.fit_type == "FIXED_COUNT" else None
+    return dict(users=obj.data.users, linked=linked, modifiers=len(obj.modifiers), arrays=len(arrays), fixed=fixed)
+
+
 def _can_transform(obj, window):
     """只修改本地独立、无驱动和无锁定的基础变换，避免影响子级或覆盖动画。"""
     return not (window.modal_operators or window.scene.library or obj.library or obj.override_library
@@ -427,6 +440,7 @@ class Viewport:
         self.last_mesh = None
         self.example = None
         self.example_at = 0.
+        self.study = None
         self.view_layer = window.view_layer.as_pointer()
         self.identity = secrets.token_hex(12)
         self.scene = window.scene.session_uid
@@ -496,6 +510,31 @@ class Viewport:
             self.revision += 1
         return overlay
 
+    def study_selected(self):
+        """用户单独点选后短时共享关联计数，不改变原来的写入权限。"""
+        self.study = None
+        self.sample()
+        obj = selected_mesh(self.window, self.area)
+        if (not obj or self.version[0] != 5 or self.window.view_layer.as_pointer() != self.view_layer
+                or self.selected and self.selected != (obj.session_uid, obj.data.session_uid)):
+            raise ValueError("选区不符")
+        relationships(self.window.scene, obj)
+        self.study = obj.session_uid, obj.data.session_uid, perf_counter() + 90
+
+    def project(self):
+        """选区、数据或范围变化立即撤销。原授权即使仍有效也不能跟随新对象。"""
+        if self.study:
+            uid, mesh, deadline = self.study
+            try:
+                if perf_counter() < deadline and self.window.view_layer.as_pointer() == self.view_layer:
+                    obj = selected_mesh(self.window, self.area)
+                    if obj and (obj.session_uid, obj.data.session_uid) == (uid, mesh):
+                        return relationships(self.window.scene, obj)
+            except (ValueError, ReferenceError, RuntimeError, AttributeError):
+                pass
+            self.study = None
+        return None
+
     def tick(self):
         """采样与写入在宿主主线程串行完成。回执必须包含写入后的实际观察。"""
         with self.channel.locked() as channel:
@@ -513,7 +552,8 @@ class Viewport:
                                render=render, ack=self.ack, version=self.version, modeling=self.modeling,
                                ready=bool(model and model[0]), scale=model[1] if model else None,
                                selection=bool(self.selected), transform=self.transform, pose=self.pose,
-                               result=self.result, example=self.example, example_at=self.example_at))
+                               result=self.result, example=self.example, example_at=self.example_at,
+                               project=self.project()))
 
     def apply(self, request, overlay):
         """不接收脚本、路径或任意属性。固定操作无需改变活动物体、模式或选区。"""
@@ -734,6 +774,25 @@ def register():
             self.report({"INFO"}, "已提供基础形体参数，请在乌娜中核对示范")
             return {"FINISHED"}
 
+    class NOWTIME_OT_study(bpy.types.Operator):
+        bl_idname = "nowtime.study_mesh"
+        bl_label = "分享选中网格的关联计数"
+        bl_description = "仅在 90 秒内共享引用数、修改器与阵列计数。换选区或结束共享即停止"
+
+        def execute(self, context):
+            """不会上传对象名、项目路径、脚本或顶点数据。"""
+            host = _host
+            if (not host or context.area != host.area or context.window != host.window
+                    or not _belongs(host.hwnd)):
+                return {"CANCELLED"}
+            try:
+                host.study_selected()
+            except (ValueError, ReferenceError, RuntimeError, AttributeError):
+                self.report({"ERROR"}, "请在已共享视口的物体模式中只选一个可见网格")
+                return {"CANCELLED"}
+            self.report({"INFO"}, "请在乌娜的任务菜单中点「整理工程经验」")
+            return {"FINISHED"}
+
     class NOWTIME_PT_view(bpy.types.Panel):
         bl_label = "视口协作"
         bl_idname = "NOWTIME_PT_view"
@@ -746,6 +805,7 @@ def register():
             ui = self.layout
             if _host:
                 ui.label(text="已共享模式、物体数与统计开关")
+                ui.operator("nowtime.study_mesh", text="分享选中网格的关联计数（90 秒）")
                 if _host.render_check:
                     ui.label(text="含相机是否已指定、尺寸与帧范围")
                 if _host.modeling:
@@ -776,7 +836,8 @@ def register():
                 ui.label(text="附加相机是否已指定、尺寸与帧范围")
                 ui.operator("nowtime.viewport", text="只读共享视口与渲染设置").mode = "CHECK"
 
-    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_transform_selection, NOWTIME_OT_view, NOWTIME_OT_example, NOWTIME_PT_view)
+    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_transform_selection, NOWTIME_OT_view, NOWTIME_OT_example,
+                NOWTIME_OT_study, NOWTIME_PT_view)
     for cls in _classes:
         bpy.utils.register_class(cls)
     bpy.app.handlers.load_pre.append(bpy.app.handlers.persistent(_stop))

@@ -70,6 +70,24 @@ def main():
                 bpy.ops.object.mode_set(mode="OBJECT")
                 view = addon["Viewport"](w, a, slot, False, modeling=True)
                 globals_["_host"] = view
+            if instruction in ("study", "linked", "array"):
+                if instruction == "linked":
+                    peers = [obj.copy() for _ in range(4)]
+                    for i, peer in enumerate(peers, 1):
+                        w.scene.collection.objects.link(peer)
+                        peer.location.x = 4 * i
+                    w.view_layer.update()
+                    for peer in peers:
+                        peer.select_set(False)
+                if instruction == "array":
+                    for peer in peers:
+                        peer.data = peer.data.copy()
+                    obj.modifiers.new("测试阵列", "ARRAY").count = 5
+                    w.view_layer.update()
+                with bpy.context.temp_override(window=w, area=a):
+                    assert "FINISHED" in bpy.ops.nowtime.study_mesh()
+            if instruction == "deselect":
+                obj.select_set(False)
             if instruction == "example":
                 with bpy.context.temp_override(window=w,area=a):
                     assert "FINISHED" in bpy.ops.nowtime.share_example()

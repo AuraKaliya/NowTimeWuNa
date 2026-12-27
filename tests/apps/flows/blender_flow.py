@@ -179,9 +179,22 @@ def main():
             raise AssertionError("未收到新增请求")
         host("verify-example")
         assert task.accept(plan, done.result(3))
+        from nowtime.application.skills.discovery import notes
+        for command, expected, clue in (
+                ("study", (1, 1, 0, 0, None), "只有一个用户"),
+                ("linked", (5, 5, 0, 0, None), "共享网格"),
+                ("array", (1, 1, 1, 1, 5), "阵列由源物体生成")):
+            host(command)
+            _, req = prepare(read)
+            snap = req.plan.snapshot
+            assert snap.capabilities[0].project == expected
+            assert clue in notes(snap).steps
+        host("deselect")
+        _, req = prepare(read)
+        assert not req.plan.snapshot.capabilities[0].project
         assert host("end") == "closed"
         assert process.wait(8) == 0
-        print("PASS Blender: mode, counts, stats on/off, takeover, cancel, deadline, user edit, read-only render check, example, adjusted dimensions")
+        print("PASS Blender: mode, counts, stats on/off, takeover, cancel, deadline, user edit, read-only render check, example, adjusted dimensions, linked meshes, array, revoked selection")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from nowtime.core.observation import DesktopError
 
 LIMIT = 64
 BYTES = 2 * 1024 * 1024
-KINDS = ("手工", "文档", "教程字幕", "示例模型")
+KINDS = ("手工", "文档", "教程字幕", "示例模型", "工程观察")
 SIZES = {"name": 70, "software": 48, "version": 24, "category": 48, "purpose": 360,
          "steps": 2400, "check": 500, "limits": 500}
 PRIVATE = re.compile(r"(?i)(?:sk-[A-Za-z0-9_-]{14,}|(?:password|api[_-]?key|access[_-]?token|密码|密钥)\s*[:=：]|"

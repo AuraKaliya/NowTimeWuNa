@@ -54,6 +54,50 @@ def _selection_summary(pose):
             f"XYZ 欧拉角为 {triple(map(degrees, pose['angles']))} 度，比例为 {triple(pose['scale'])}。")
 
 
+def _project(data, version):
+    """计数不接受布尔、任意属性、场景名称或项目原文。兼容旧插件。"""
+    facts = data.get("project")
+    if facts is None:
+        return ()
+    fields = ("users", "linked", "modifiers", "arrays", "fixed")
+    if (version[0] != 5 or not isinstance(facts, dict) or set(facts) != set(fields)
+            or data["mode"] != "OBJECT" or not data["count"]):
+        raise DesktopError(_CHANGED)
+    users, linked, mods, arrays, fixed = (facts[field] for field in fields)
+    if (type(users) is not int or not 1 <= users <= 10000000
+            or type(mods) is not int or type(arrays) is not int or not 0 <= arrays <= mods <= 128
+            or (linked is None) != (data["count"] > 4096)
+            or linked is not None and (type(linked) is not int or not 1 <= linked <= min(data["count"], users))
+            or fixed is not None and (type(fixed) is not int or arrays != 1 or not 1 <= fixed <= 10000000)):
+        raise DesktopError(_CHANGED)
+    return users, linked, mods, arrays, fixed
+
+
+def project_notes(cap):
+    """区分直接引用、修改器配置与可见几何。建议的验收不推断其它依赖不存在。"""
+    if not cap.project:
+        raise DesktopError("请在 Blender 5.x 的 NowTime 0.6.0 侧栏点「分享选中网格的关联计数」，保持选区。")
+    users, linked, mods, arrays, fixed = cap.project
+    scope = f"网格数据有 {users} 个用户。"
+    if linked is None:
+        scope += "场景超过 4096 个物体，未枚举场景内关联。"
+    else:
+        scope += f"本场景中有 {linked} 个物体直接引用该网格。"
+    if arrays:
+        scope += f"源物体上有 {mods} 个修改器，其中阵列 {arrays} 个。"
+        scope += f"视口阵列设置为固定数量 {fixed}，含原件。" if fixed else "本次未确定有效重复数。"
+    steps = ["先区分要改物体变换还是网格数据。"]
+    if users > 1:
+        steps.append("编辑共享网格可能影响多个使用者。若只改一件，先检查引用并在副本上隔离网格。")
+    else:
+        steps.append("当前网格只有一个用户，先检查是否有其它对象依赖其变换。")
+    if arrays:
+        steps.append("阵列由源物体生成。整体调整先核对源物体和偏移，单件调整先核实是否有独立对象。")
+    return dict(name="网格关联与编辑影响", category="工程结构", purpose=scope, steps="".join(steps),
+                check="分别回读目标、其它引用者和阵列的实际形状、数量及位置。核对受保护对象保持原状。",
+                limits="计数不代表独立可见物体数。未检查其它场景、驱动、父子关系或完整求值结果。换选区后重新取证。")
+
+
 def _decode(data):
     """只接受有时效、类型受限的本机状态。外部原始字符串一律不进模型。"""
     if (not isinstance(data, dict) or type(data.get("at")) is not float
@@ -155,7 +199,8 @@ def _decode(data):
                 example = (sample[0], command, tuple(mesh.items()), shared_at)
     return Capability("Blender", data["identity"], data["revision"],
                       f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes,
-                      version=tuple(version), unit_scale=scale, paused=paused, example=example)
+                      version=tuple(version), unit_scale=scale, paused=paused, example=example,
+                      project=_project(data, version))
 
 
 def _verify(snap):
@@ -173,6 +218,7 @@ class Blender:
     knowledge = PACK
     local_commands = tuple(modeling.NAMES) + tuple(transforms.NAMES)
     teaching = "geometry"
+    project_notes = staticmethod(project_notes)
     references = {".obj": examples.read_obj}
     revise = staticmethod(modeling.revise)
     suggest_parameters = staticmethod(modeling.suggest_parameters)

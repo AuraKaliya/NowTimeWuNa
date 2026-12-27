@@ -34,6 +34,22 @@ class BlenderTests(TestCase):
         self.frame = replace(base, snapshot=self.snap, autonomous=True,
                              collaboration=Collaboration().encode(self.snap))
 
+    def test_project_coverage_and_old_plugin(self):
+        facts = dict(users=2, linked=2, modifiers=1, arrays=1, fixed=5)
+        current = state(version=[5, 2], project=facts, writable=False)
+        old = handler._decode(dict(current, project=None))
+        now = handler._decode(current)
+        self.assertEqual(old, now)
+        self.assertFalse(now.writes)
+        self.assertFalse(old.project)
+        for invalid in [dict(users=True), dict(linked=3), dict(linked=None), dict(fixed=True),
+                        dict(modifiers=0), dict(arrays=0), dict(name="不能传递自由文本")]:
+            with self.assertRaises(DesktopError):
+                handler._decode(dict(current, project={**facts, **invalid}))
+        partial = handler._decode(dict(current, count=4100, project=dict(facts, linked=None, fixed=None)))
+        self.assertIn("未枚举", handler.project_notes(partial)["purpose"])
+        self.assertIn("未确定", handler.project_notes(partial)["purpose"])
+
     def test_no_coordinates_and_same_command_across_modes(self):
         direct = self.router.resolve_local(self.frame, "开启 Blender 视口统计")
         model = turns.proposal(self.snap, {"type": handler.ON}, autonomous=True)
