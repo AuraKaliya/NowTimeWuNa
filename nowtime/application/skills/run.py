@@ -34,6 +34,7 @@ class Run:
     index: int = 0
     plan: Plan | None = None
     wrote: bool = False
+    expected: str = ""
 
     def validate(self, session, snap):
         """授权对象、用户活动、软件修订及单位变化均会让旧方案失效。"""
@@ -44,6 +45,9 @@ class Run:
                 or (any(step.command in observed.writes for step in self.skill.steps)
                     and (not snap.activity or snap.activity.blocks(snap.hwnd, self.started)))):
             raise DesktopError("目标、控制权或软件授权有变化，已停止。")
+        if self.expected and (not observed.output or observed.output[0] != self.expected
+                              or observed.output[2] is not True):
+            raise DesktopError("上一步的产物已变化或回执不符，后续操作已撤销。")
         if self.wrote:
             if observed.revision != self.cap.revision + 1:
                 raise DesktopError("上一步后软件修订不符，请核对现场。")
@@ -70,6 +74,9 @@ class Run:
         self.wrote = item.action["type"] in self.cap.writes
         if result.error or result.effect != "已满足" or (self.wrote and result.submission != "已受理"):
             raise DesktopError(result.error or "技能步骤尚未核实，已停止，未重发。")
+        step = self.skill.steps[self.index]
+        if self.wrote and step.command in getattr(step.plugin(), "produces", ()):
+            self.expected = item.action_id
         self.index += 1
         self.plan = None
         return self.index == len(self.skill.steps)

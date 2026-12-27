@@ -24,7 +24,8 @@ def suggest(owner, text, snap):
         if item.plugin().name == cap.provider:
             options.append(library.Skill(f"常用流程{i}", (item,)))
     options.extend(item for item in library.search(cfg, provider=cap.provider) if item not in options)
-    return tuple(options)
+    return tuple(item for item in options if item.generic or item.display or
+                 not (judge := getattr(item.steps[0].plugin(), "relevance", None)) or judge(item.steps, text) is not None)
 
 
 def handle(owner, text):
@@ -70,6 +71,13 @@ def handle(owner, text):
                 return False
             raise DesktopError("没有找到适用于当前软件的技能。可在任务菜单中查看技能库。")
         chosen = options[0]
+        score = library.rank(chosen, query)
+        if (not lookup and len(options) > 1 and score and score < 3
+                and any(other.steps != chosen.steps and library.rank(other, query) == score
+                        for other in options[1:])):
+            names = "、".join(item.name for item in options[:5])
+            owner.panel.add(f"有多个相近方案 · {names}。请在专业技能库中选择，尚未执行。", "hint")
+            return True
         revised = chosen
         changes = ""
         for step in (() if chosen.generic else chosen.steps):

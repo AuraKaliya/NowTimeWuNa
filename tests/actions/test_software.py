@@ -169,3 +169,21 @@ class GenericLessons(TestCase):
                 snap = replace(snap, software=replace(snap.software, instance=(SRC.hwnd, SRC.pid, 77)))
             self.assertIsNone(task.choose(replace(g, snapshot=snap)))
             self.assertFalse(task.complete)
+
+    def test_reviewed_substitution_and_composition(self):
+        s = learn()
+        one = replace(s, steps=s.steps[:1])
+        two = replace(s, steps=s.steps[1:])
+        joint = library.combine(one, two)
+        f = palette()
+        snap = replace(f.snapshot, controls=(replace(f.snapshot.controls[0], name="柔化程度"), *f.snapshot.controls[1:]))
+        revised = joint.retarget(snap, 0, "柔化程度")
+        self.assertEqual(revised.steps[0].label, "柔化程度")
+        self.assertEqual(joint.steps[0].label, "涟漪强度")
+        revised.match(snap)
+        with self.assertRaises(DesktopError):
+            joint.retarget(snap, 0, "自动换行")
+        with self.assertRaises(DesktopError):
+            library.combine(one, one)
+        with self.assertRaises(DesktopError):
+            library.combine(one, replace(two, steps=(replace(two.steps[0], build="0"*64),)))

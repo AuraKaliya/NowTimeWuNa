@@ -426,6 +426,13 @@ def check_learning(app, panel, save):
         view.name.setText("另一组基座")
         view.create.click()
         assert len(owner.cfg.skills) == 2 and owner.session.skill_run is None
+        view.more.toggle.click()
+        view.tail.setCurrentIndex(1)
+        view.append.click()
+        assert view.draft.origin == "组合" and len(view.draft.steps) == 4
+        assert not view.ok.isEnabled() and not view.selected
+        view.rehearse.click()
+        assert view.ok.isEnabled()
         view.close()
 
         note, omitted = references.outline("# 圆柱基座\n目的：建立新物体，保留原有选区\n## 操作步骤\n"
@@ -443,6 +450,13 @@ def check_learning(app, panel, save):
         view.ok.click()
         assert owner.cfg.references[0]["revision"] == 2
         assert len(owner.cfg.skills) == 2 and owner.session.skill_run is None
+        view.close()
+        view = SkillDialog(owner)
+        view.show()
+        view.more.toggle.click()
+        view.shelf.setCurrentIndex(1)
+        assert "先确认目标" in view.material.text()
+        assert not view.ok.isEnabled()
         view.close()
     finally:
         sample.doCleanups()

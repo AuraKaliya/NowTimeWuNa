@@ -210,3 +210,37 @@ class Workflows(TestCase):
         self.assertEqual(issued, [("涟漪强度", "set_range"), ("自动换行", "set_checked")])
         self.assertTrue(task.complete)
         self.assertIsNone(self.s.worklist)
+
+    def test_rank_units_opposites_and_ties_independent_of_library_order(self):
+        low = self.remember("建圆柱体，半径1厘米，高2厘米")
+        one = library.Skill("灯杆", (self.build,))
+        two = library.Skill("垫脚", (low,))
+        for a, b in ((one, two), (two, one)):
+            self.c.cfg.skills = [a.export(), b.export()]
+            for query, best in (("新建直径两厘米高二厘米的圆柱", two),
+                                ("新建直径60毫米、高五厘米的圆柱", one), ("照上次灯杆，高度2厘米", one)):
+                self.assertEqual(library.search(self.c.cfg, query, "Blender")[0], best)
+            self.assertEqual(library.search(self.c.cfg, "改一下原来的圆柱，别建新的"), ())
+            self.assertFalse(requests.suggest(self.c, "照上次改一下原来的圆柱，别建新的", self.base.snapshot))
+            self.assertTrue(requests.handle(self.c, "照上次做个圆柱"))
+            self.c.open_skills.assert_not_called()
+            self.assertIn("相近方案", self.c.panel.add.call_args.args[0])
+
+    def test_combined_run_matches_previous_product(self):
+        steps = library.combine(library.Skill("新增", (self.build,)), library.Skill("回读", (self.read,)))
+        self.assertEqual(steps.origin, "组合")
+        self.assertEqual(library.decode(steps.export()), steps)
+        task = self.s.skill_run = run.Run(steps, self.original, self.base.created, monotonic()+2)
+        item = task.next_plan(self.s, self.base.snapshot)
+        task.accept(item, ActionResult(item.action_id, "已受理", "已满足"))
+        for receipt in (None, dict(id="d"*32, uid=4, current=True), dict(id=item.action_id, uid=4, current=False)):
+            with self.assertRaises(DesktopError):
+                task.next_plan(self.s, scene(revision=self.original.revision+1, result=receipt).snapshot)
+        after = scene(revision=self.original.revision+1, result=dict(id=item.action_id, uid=4, current=True))
+        second = task.next_plan(self.s, after.snapshot)
+        self.assertEqual(second.action, self.read.action)
+        self.assertTrue(task.accept(second, ActionResult(second.action_id, "未发出", "已满足")))
+        for other in (library.Skill("单位", (replace(self.read, scale=1.),)),
+                      library.Skill("过长", (self.read,)*8)):
+            with self.assertRaises(DesktopError):
+                library.combine(steps, other)

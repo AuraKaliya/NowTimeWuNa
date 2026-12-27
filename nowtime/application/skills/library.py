@@ -11,7 +11,7 @@ from nowtime.application.skills.options import Display, restore as restore_displ
 from nowtime.application.ports import settings
 from nowtime.core.observation import DesktopError
 
-ORIGINS = ("操作", "示范", "编辑")
+ORIGINS = ("操作", "示范", "编辑", "组合")
 LIMIT = 32
 STEPS = 8
 
@@ -91,6 +91,15 @@ class Skill:
             raise DesktopError("请先核对授权、后台状态与当前对象。")
         return cap
 
+    def retarget(self, snap, index, label):
+        """用户在草案里选择本轮可读的同类型目标。既有目标和历史不随之更新。"""
+        if not self.generic or type(index) is not int or not 0 <= index < len(self.steps):
+            raise DesktopError("请先选择通用示范中的一个步骤。")
+        steps = list(self.steps)
+        steps[index] = replace(steps[index], label=label)
+        controls.bind((steps[index],), snap)
+        return decode(replace(self, steps=tuple(steps), origin="编辑").export())
+
     def adjust(self, snap, changes, index=None):
         """只改本次明确选中的步骤，原模板保持不变。"""
         if not changes.strip():
@@ -159,16 +168,41 @@ def entries(cfg):
             continue
 
 
+def combine(first, second):
+    """内联已核实的步骤，保持原始顺序。修改源技能不会改变已审阅的组合。"""
+    if not first or not second:
+        raise DesktopError("先选择两项技能。")
+    draft = Skill("组合草案", first.steps + second.steps, "组合")
+    return decode(draft.export())
+
+
+def rank(item, text):
+    """由专业模块提供候选的适用性线索。名称引用优先，不以检索结果授权动作。"""
+    if not text:
+        return 1
+    literal = similarity(text, item.name, item.description())
+    if literal >= 3 or item.generic or item.display:
+        return literal
+    plugin = item.steps[0].plugin()
+    evaluate = getattr(plugin, "relevance", None)
+    weight = evaluate(item.steps, text) if evaluate else 0
+    if weight is None:
+        return 0
+    return min(2.9, literal + .85 * weight) if literal else 0
+
+
 def search(cfg, text="", provider=None):
-    """匹配仅在本机进行，后台读取与执行均不接收历史指针。"""
+    """有查询时按匹配度和稳定的名称排序，库总览保留保存顺序。"""
     ranked = []
     for item in entries(cfg):
         if provider and item.provider != provider:
             continue
-        score = similarity(text, item.name, item.description()) if text else 1
+        score = rank(item, text)
         if score:
             ranked.append((score, item))
-    return tuple(item for _, item in sorted(ranked, key=lambda pair: -pair[0]))
+    if text:
+        ranked.sort(key=lambda pair: (-pair[0], normalize(pair[1].name)))
+    return tuple(item for _, item in ranked)
 
 
 def change(owner, before, after):

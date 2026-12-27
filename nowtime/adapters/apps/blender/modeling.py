@@ -148,3 +148,33 @@ def revise(action, capability, changes):
     changed = parameters({k: v for k, v in action.items() if k != "type"}, tail, capability)
     spec({"type": action["type"], **changed})
     return changed
+
+
+def relevance(steps, text):
+    """检索时只比较明确给出的尺寸，直径、半径和单位按同一参数契约换算。"""
+    from math import isclose
+    from types import SimpleNamespace
+
+    shapes = [step for step in steps if step.command in NAMES]
+    if not shapes:
+        return 0
+    if re.search(r"(?:别|不再|无需|不必|不要|不用|禁止)(?:新建|创建|建|新增|再做)|(?:修改|改动|改|调整)(?:一下)?(?:原来|原有|已有|选中|刚才)", text):
+        return None
+    mentioned = {cmd for cmd, words in ((CYLINDER, "圆柱"), (CUBE, "立方体|正方体"), (SPHERE, "球体|UV球"))
+                 if re.search(words, text, re.I)}
+    changes = suggest_parameters(text)
+    best = 0
+    for step in shapes:
+        if mentioned and step.command not in mentioned:
+            continue
+        if mentioned:
+            best = max(best, .15)
+        if not changes:
+            continue
+        try:
+            expected = revise(step.action, SimpleNamespace(unit_scale=step.scale), changes)
+        except DesktopError:
+            continue
+        if all(isclose(value, step.action[key], rel_tol=1e-6) for key, value in expected.items()):
+            best = max(best, 1)
+    return best

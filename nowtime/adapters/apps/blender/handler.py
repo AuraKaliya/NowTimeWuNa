@@ -161,6 +161,7 @@ def _decode(data):
             state += "。原物体正忙、已锁定或不支持独立变换"
         else:
             state += "。仅可读取选中物体的变换"
+    output = ()
     if data.get("modeling"):
         if data["ready"] and data["mode"] in ("OBJECT", "NONE"):
             writes = tuple(modeling.NAMES)
@@ -175,6 +176,7 @@ def _decode(data):
                     or type(result.get("uid")) is not int or result["uid"] <= 0
                     or not isinstance(result.get("id"), str) or not re.fullmatch("[a-f0-9]{32}", result["id"])):
                 raise DesktopError(_CHANGED)
+            output = (result["id"], result["uid"], result["current"])
             commands += (VERIFY,)
             state += "。最近新增物体的局部网格和位置" + ("仍吻合" if result["current"] else "待核对")
     example = ()
@@ -200,7 +202,7 @@ def _decode(data):
     return Capability("Blender", data["identity"], data["revision"],
                       f"当前模式为{mode}，场景有 {data['count']} 个物体，视口统计{state}。", commands, writes,
                       version=tuple(version), unit_scale=scale, paused=paused, example=example,
-                      project=_project(data, version))
+                      project=_project(data, version), output=output)
 
 
 def _verify(snap):
@@ -220,6 +222,8 @@ class Blender:
     teaching = "geometry"
     project_notes = staticmethod(project_notes)
     references = {".obj": examples.read_obj}
+    relevance = staticmethod(modeling.relevance)
+    produces = tuple(modeling.NAMES)
     revise = staticmethod(modeling.revise)
     suggest_parameters = staticmethod(modeling.suggest_parameters)
     reusable = tuple(modeling.NAMES) + (READ, CHECK)

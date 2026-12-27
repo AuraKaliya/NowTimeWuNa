@@ -163,7 +163,10 @@ def main():
         lesson.observe(snap)
         draft = lesson.draft()
         assert draft.steps[0].action["size"] == 2
-        skill = draft.adjust(snap, "边长4")
+        from nowtime.application.skills.library import Skill, combine
+        from nowtime.application.routines import Routine
+        check_step = Routine(handler.READ, draft.steps[0].version, draft.steps[0].edition, draft.steps[0].scale, ())
+        skill = combine(draft.adjust(snap, "边长4"), Skill("回看", (check_step,)))
         task = Run(skill, skill.match(snap), snap.created, monotonic() + 3)
         local = SimpleNamespace(collaboration=Collaboration(), skill_run=task, closed=Event())
         plan = task.next_plan(local, snap)
@@ -178,7 +181,12 @@ def main():
             done.result()
             raise AssertionError("未收到新增请求")
         host("verify-example")
-        assert task.accept(plan, done.result(3))
+        assert not task.accept(plan, done.result(3))
+        _, req = prepare(read)
+        observed = req.plan.snapshot
+        recheck = task.next_plan(local, observed)
+        backend, bound = router.bind(ActionRequest(recheck, True), observed)
+        assert task.accept(recheck, backend.execute(bound, ExecutionContext(recheck.action_id, Event(), None)))
         from nowtime.application.skills.discovery import notes
         for command, expected, clue in (
                 ("study", (1, 1, 0, 0, None), "只有一个用户"),

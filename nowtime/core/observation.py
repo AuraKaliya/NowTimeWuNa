@@ -126,6 +126,8 @@ class Capability:
 
     # 专用适配器验证过的本机研究数据，不进入模型和执行权限。
     project: tuple = field(default=(), kw_only=True, compare=False, repr=False)
+    # 有产物的插件可在新现场回传原请求、产物身份与核验结果。仅供本次流程绑定。
+    output: tuple = field(default=(), kw_only=True, repr=False)
 
     def available(self, activity):
         """工具声明、协作状态和面板统一按现场过滤，执行时仍须完整复核。"""

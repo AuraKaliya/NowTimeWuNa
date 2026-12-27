@@ -5,10 +5,10 @@ from dataclasses import replace
 from PySide6.QtWidgets import QLineEdit, QMessageBox
 from PySide6.QtCore import QSignalBlocker
 
-from nowtime.application.skills import library, run
+from nowtime.application.skills import controls, library, references, run
 from nowtime.core.observation import DesktopError
 from nowtime.ui.choices import Choice
-from nowtime.ui.dialogs import Dialog
+from nowtime.ui.dialogs import Dialog, Disclosure
 from nowtime.ui.style import box, btn, label
 
 
@@ -41,6 +41,27 @@ class SkillDialog(Dialog):
         self.revise = btn("更新当前草案，暂不保存", text="改参数", kind="flat")
         row.addWidget(self.revise)
         self.main.addLayout(row)
+        self.more = Disclosure(self, "更换目标、组合步骤与查阅资料")
+        self.main.addWidget(self.more)
+        self.target = QLineEdit()
+        self.target.setPlaceholderText("当前窗口中同类控件的完整名称")
+        self.target.setMaxLength(60)
+        self.rebind = btn("在本次草案中更换选中步骤的目标", text="换目标", kind="flat")
+        self.tail = Choice()
+        self.append = btn("按顺序追加所选技能的全部步骤", text="追加", kind="flat")
+        for field, button in ((self.target, self.rebind), (self.tail, self.append)):
+            line = box()
+            line.addWidget(field, 1)
+            line.addWidget(button)
+            self.more.items.addLayout(line)
+        self.shelf = Choice()
+        self.material = label("", "hint", True)
+        self.more.items.addWidget(self.shelf)
+        self.more.items.addWidget(self.material)
+        self.target.textChanged.connect(self.invalidate)
+        self.rebind.clicked.connect(self.retarget)
+        self.append.clicked.connect(self.combine)
+        self.shelf.currentIndexChanged.connect(self.read_note)
         tools = box()
         self.main.addLayout(tools)
         self.create = btn("保存成新技能", text="另存", kind="flat")
@@ -87,20 +108,78 @@ class SkillDialog(Dialog):
         """切换项目时丢弃尚未确认的旧参数。"""
         i = self.listing.currentIndex()
         self.selected, self.draft = self.options[i][1:] if i >= 0 else (None, None)
+        self.name.setText(self.draft.name if self.draft else "")
+        self.present()
+
+    def present(self):
+        """按当前草案刷新可调步骤、同源技能及独立的参考资料。"""
         self.step.clear()
         self.parameters.clear()
-        self.name.setText(self.draft.name if self.draft else "")
+        self.target.clear()
+        self.tail.clear()
+        self.shelf.clear()
+        self.material.clear()
+        self.more.setVisible(bool(self.draft))
+        self.target.setVisible(bool(self.draft and self.draft.generic))
+        self.rebind.setVisible(bool(self.draft and self.draft.generic))
+        self.tail.addItem("选择要追加的已保存技能")
+        self.shelf.addItem("查看适用资料 · 仅供查阅")
         if self.draft:
             self.parameters.setPlaceholderText("本次使用的控件数值" if self.draft.generic else "本次修改，如高度 8 厘米")
             for j, item in enumerate(self.draft.steps):
-                if item.values:
+                if item.values or self.draft.generic:
                     self.step.addItem(f"第 {j+1} 步 · {item.describe()}", j)
-        for field in (self.parameters, self.step, self.revise):
-            field.setVisible(self.step.count() > 0)
+            for saved in library.search(self.owner.cfg, provider=self.draft.provider):
+                try:
+                    library.combine(self.draft, saved)
+                except DesktopError:
+                    continue
+                self.tail.addItem(f"{saved.name} · {len(saved.steps)} 步", saved)
+            for note in references.find(self.owner.cfg, "", self._software()):
+                self.shelf.addItem(note.name, note)
+        for field in (self.parameters, self.revise):
+            field.setVisible(bool(self.draft and any(step.values for step in self.draft.steps)))
+        self.step.setVisible(self.step.count() > 0)
+        self.tail.setEnabled(self.tail.count() > 1)
+        self.shelf.setEnabled(self.shelf.count() > 1)
+        self.append.setEnabled(self.tail.count() > 1)
         self.forget.setEnabled(bool(self.selected))
         self.create.setEnabled(bool(self.draft))
         self.rehearse.setEnabled(bool(self.draft))
         self.invalidate()
+
+    def _software(self):
+        """资料按模板适用版本筛选，查阅本身无需额外授权。"""
+        from types import SimpleNamespace
+        return SimpleNamespace(provider=self.draft.provider, version=self.draft.steps[0].version)
+
+    def read_note(self):
+        """查看资料不改草案及其参数。"""
+        note = self.shelf.currentData()
+        self.material.setText(note.text() if note else "")
+
+    def combine(self):
+        """将兼容技能追加成独立草案，不静默替换原版。"""
+        try:
+            self.ensure_applied()
+            self.draft = library.combine(self.draft, self.tail.currentData())
+            self.selected = None
+            self.name.setText(self.draft.name)
+            self.present()
+            self.note("已按顺序追加。请核对全部目标，命名后可另存。", False)
+        except DesktopError as exc:
+            self.note(str(exc))
+
+    def retarget(self):
+        """只根据用户亲自输入的当前完整名称换绑同类控件。"""
+        try:
+            self.active()
+            if self.parameters.text().strip():
+                raise DesktopError("请先应用或清空本次参数。")
+            self.draft = self.draft.retarget(run.current(self.owner), self.step.currentData(), self.target.text().strip())
+            self.present()
+        except DesktopError as exc:
+            self.note(str(exc))
 
     def invalidate(self):
         """任一编辑都要求新的只读核对。"""
@@ -138,16 +217,19 @@ class SkillDialog(Dialog):
         """修改仅保留在当前草案，单位由软件适配器换算。"""
         try:
             self.active()
+            if self.target.text().strip() or not self.parameters.text().strip():
+                raise DesktopError("请先核对目标，再填写本次参数。")
             self.draft = self.draft.adjust(run.current(self.owner), self.parameters.text(), self.step.currentData())
             self.draft = replace(self.draft, origin="编辑")
-            self.parameters.clear()
-            self.invalidate()
+            self.present()
         except DesktopError as exc:
             self.note(str(exc))
 
     def ensure_applied(self):
         """编辑框里还有未应用的改动时不能保存或运行旧数值。"""
         self.active()
+        if self.target.text().strip():
+            raise DesktopError("请先点「换目标」或清空未应用的名称。")
         if self.parameters.text().strip():
             raise DesktopError("先点「改参数」查看新数值，或清空未应用的输入。")
 
