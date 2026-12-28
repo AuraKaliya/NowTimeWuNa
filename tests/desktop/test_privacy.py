@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from nowtime.adapters.windows import foreground as d, monitors, watch, window_tree
+from nowtime.adapters.windows.foreground import _client_pixels
 from nowtime.core.observation import DesktopError, FrameMoved
 
 RECT = (-900, 120, 900, 420)
@@ -195,10 +196,10 @@ class Redaction(TestCase):
 
     def test_blank_and_failed_single_window_can_recover(self):
         with patch.object(d, "_bitmap", return_value=Image.new("RGB", (32, 32))), self.assertRaises(FrameMoved):
-            d._print_pixels(30, RECT)
+            _client_pixels(30, RECT)
         with (patch.object(d, "_bitmap", side_effect=lambda rect, paint: paint(1)),
               patch.object(d._user, "PrintWindow", return_value=False), self.assertRaises(FrameMoved)):
-            d._print_pixels(30, RECT)
+            _client_pixels(30, RECT)
 
     def test_hidden_window_is_temporary_closed_window_is_terminal(self):
         with (patch.object(window_tree.gui, "IsWindow", return_value=True) as exists,

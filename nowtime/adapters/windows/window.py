@@ -48,7 +48,7 @@ _UNSAFE_EXES = {
     "terminal",
     "mstsc",
     "vmconnect",
-    "nowtimeworkspace",  # 工作桌面查看器不进入主端选窗和整屏共享。
+    "nowtimeworkspace",  # 旧查看器仍须排除，避免暴露其它会话。
     "wsl",
     "rundll32",
 }

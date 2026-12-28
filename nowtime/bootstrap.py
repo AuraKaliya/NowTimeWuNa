@@ -32,27 +32,16 @@ def create_application():
 
 def run():
     """唤回已有实例，或为新的会话装配界面并回收资源。"""
-    agent = sys.argv[1:] in (["--workspace-agent"], ["--vm-agent"])
     app = create_application()
     tmp = PATHS.cache / "tmp"
     name = PATHS.instance
     lock = QLockFile(str(tmp / "nowtime.lock"))
     if not lock.tryLock(100):
-        if agent:
-            # 子端配对不唤回桌宠，也不改变当前工作窗口的焦点。
-            return 0
         peer = QLocalSocket()
         peer.connectToServer(name)
         if peer.waitForConnected(1000):
             peer.disconnectFromServer()
         return 0
-    if agent:
-        try:
-            from nowtime.ui import workspace_worker
-
-            return workspace_worker.run(app)
-        finally:
-            lock.unlock()
 
     from nowtime.ui.controller import Companion
     from nowtime.ui.pet import live2d

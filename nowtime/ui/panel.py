@@ -30,7 +30,7 @@ from nowtime.application.actions import pointer as virtual_pointer
 from nowtime.ui.pet import fit
 from nowtime.ui.pointer_overlay import Overlay
 from nowtime.adapters.settings import DEFAULT_MODEL
-from nowtime.paths import PATHS, ROOT
+from nowtime.paths import ROOT
 from nowtime.ui.style import box, btn, icon, label
 from nowtime.ui.glass import Glass
 
@@ -704,7 +704,7 @@ class Panel(QWidget):
         """按共享范围更新缩略图和操作限度，切换窗口后不沿用上个插件的状态。"""
         self._waiting_frame = False
         self._facts = collaboration
-        prefix = f"{mode}  ·  " if not PATHS.work_session else f"工作桌面 {PATHS.work_session} · {mode} · "
+        prefix = f"{mode}  ·  "
         metrics = self.scope_title.fontMetrics()
         room = max(177, self.scope_title.width()) - metrics.horizontalAdvance(prefix)
         self.scope_title.setText(prefix + metrics.elidedText(frame.title, Qt.ElideMiddle, room))

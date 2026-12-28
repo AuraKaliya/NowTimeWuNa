@@ -10,7 +10,7 @@ from nowtime.core.observation import DesktopError
 
 
 def current(owner):
-    """仅在本次单窗授权中选择目标。独立工作端、原生工具和视觉专项不得借道。"""
+    """仅在本次单窗授权中选择目标。原生工具和视觉专项不得借道。"""
     s = owner.session
     if (not s or not s.options.autonomous or s.options.native or s.options.visual_explore
             or not s.source or s.source.follow or s.source.peers or s.source.monitor or s.planner

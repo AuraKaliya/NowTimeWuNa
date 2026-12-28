@@ -10,7 +10,7 @@ from PIL import Image
 
 from nowtime.adapters.apps.browser import controls as browser, session
 from nowtime.adapters.apps.explorer import controls as explorer
-from nowtime.adapters.windows import background, canvas, controls, foreground as d, input_focus, window_tree, workspace_input
+from nowtime.adapters.windows import background, canvas, controls, foreground as d, input_focus, window_tree
 from nowtime.application.actions import pointer
 from nowtime.core.observation import DesktopError, Snapshot, Takeover, contained, intersects
 
@@ -68,8 +68,7 @@ def _guard(snap, stop):
         raise DesktopError("视觉操作的目标窗口或位置已改变。")
     _unobstructed(snap)
     root = d.foreground_root(snap.hwnd)
-    if workspace_input.channel(stop) is None:
-        input_focus.require_background(root)
+    input_focus.require_background(root)
     if (d._SECRET.search(title) or d._RISK.search(title)
             or controls.HIGH_IMPACT.search(title) or browser.is_browser(snap)
             or session.find(snap.hwnd) or explorer.explorer(snap)
@@ -284,10 +283,8 @@ def _receiver(api, snap, stop, nodes, first, last, purpose=None):
         if not expected:
             raise DesktopError("此处存在独立控件或受限区域，已停止视觉操作。")
     start, end = _center(first), _center(last)
-    binding = workspace_input.channel(stop)
-    checks = {"verify": binding.component} if binding else {}
-    hwnd = controls.recipient(snap, start, stop, **checks)
-    if (controls.recipient(snap, end, stop, **checks) != hwnd
+    hwnd = controls.recipient(snap, start, stop)
+    if (controls.recipient(snap, end, stop) != hwnd
             or win32process.GetWindowThreadProcessId(hwnd)[1] != snap.pid):
         raise DesktopError("视觉目标不属于同一授权窗口。")
     host = api.ElementFromHandle(hwnd)
@@ -329,12 +326,10 @@ def _send(api, snap, stop, image, kind, first, last, purpose):
     hwnd, rect, _, outcome = receiver
     start, end = _center(first), _center(last)
 
-    binding = workspace_input.channel(stop)
-
     def in_progress():
         """移动过程中不复用静态图，逐段检查接管、弹窗和遮挡。"""
         _scope(snap, stop)
-        (binding.component if binding else controls.guard)(bound, stop, hwnd)
+        controls.guard(bound, stop, hwnd)
         _unobstructed(snap)
         if d._rect(hwnd) != rect or win32process.GetWindowThreadProcessId(hwnd)[1] != snap.pid:
             raise Takeover("视觉输入的接收窗口已改变。")
@@ -353,9 +348,6 @@ def _send(api, snap, stop, image, kind, first, last, purpose):
     permit = _Permit(stop, recheck)
     from nowtime.adapters.apps import inkscape
     inkscape.require_idle(bound)
-    if binding:
-        workspace_input.gesture(binding, bound, hwnd, permit, start, end, kind, recheck)
-        return outcome
     ink = inkscape.owner(bound)
     if ink:
         if kind != "click":
@@ -381,8 +373,7 @@ def perform(snap, stop, image, kind, box, end_box=None, *, purpose=None):
     """仅返回提交后连续两次读取一致的变化画面。业务结果仍须由上层独立核实。"""
     _scope(snap, stop)
     from nowtime.adapters.apps.blender.input import pointer_limit
-    binding = workspace_input.channel(stop)
-    if not binding and (reason := pointer_limit(gui.GetClassName(d.foreground_root(snap.hwnd)), kind)):
+    if (reason := pointer_limit(gui.GetClassName(d.foreground_root(snap.hwnd)), kind)):
         raise DesktopError(reason)
     channel = "scroll" if kind in ("scroll_up", "scroll_down") else kind
     if channel not in stop.options.visual_gestures:
@@ -398,7 +389,7 @@ def perform(snap, stop, image, kind, box, end_box=None, *, purpose=None):
     try:
         with d._session() as api:
             root = d.foreground_root(snap.hwnd)
-            before = None if binding else input_focus.require_background(root)
+            before = input_focus.require_background(root)
             try:
                 expected = _send(api, snap, stop, image, kind, first, last, purpose if kind == "click" else None)
                 previous = None
@@ -413,9 +404,6 @@ def perform(snap, stop, image, kind, box, end_box=None, *, purpose=None):
                     previous = None if canvas._same(image, current) else current
                 raise DesktopError("未取得稳定的视觉变化，结果待核实，本步不会重发。")
             finally:
-                if binding:
-                    binding.check(snap)
-                else:
-                    input_focus.verify(before, input_focus.current(), root)
+                input_focus.verify(before, input_focus.current(), root)
     finally:
         d._actions.release()

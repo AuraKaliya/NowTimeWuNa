@@ -51,18 +51,8 @@ class DocumentSurface:
         self.doc.perform(key, value, stop)
 
 
-def workspace_target(source):
-    """配对和实际提交前使用同一项专用宿主排除规则。"""
-    return not (session.find(source.hwnd) or browser.is_browser(source) or explorer.explorer(source)
-                or win32gui.GetClassName(source.hwnd).lower() in ("wordpadclass", "#32770", "mozillawindowclass"))
-
-
 def bind(snapshot, words, stop):
     """先判定专用宿主，绝不把不受支持的浏览器、文件或专业应用降级为普通控件。"""
-    if getattr(stop, "workspace", None) is not None:
-        if (hasattr(snapshot, "clients") or snapshot.capabilities or stop.options.canvas
-                or not workspace_target(snapshot)):
-            raise DesktopError("工作桌面仅支持普通单窗口和视觉探索，不连接专用端口。")
     if getattr(getattr(stop, "options", None), "canvas", False) and "画布" in words:
         from nowtime.adapters.windows.canvas import Canvas
         if (hasattr(snapshot, "clients") or snapshot.capabilities or browser.is_browser(snapshot)

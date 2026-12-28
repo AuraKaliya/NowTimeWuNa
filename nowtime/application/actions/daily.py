@@ -41,11 +41,10 @@ def requested(options, provider, words):
 class Grant:
     """固定原话、共享范围、代次和输入归属。工作线程只能提交本轮在场的端口。"""
 
-    def __init__(self, session, frame, words, stop, *, workspace=None):
+    def __init__(self, session, frame, words, stop):
         """只保留本轮的对象，关闭或改口使所有旧菜单立即失效。"""
         self.session, self.frame, self.words, self.stop = session, frame, words, stop
         self.options = session.options
-        self.workspace = workspace
         self.targets = tuple((w.hwnd, w.pid) for w in getattr(frame.snapshot, "clients", (frame.snapshot,)))
         self.ctx = None
         self.ports = {}
@@ -107,13 +106,8 @@ class Grant:
                 or not latest or not latest.snapshot or not s.owns(latest.snapshot)):
             raise DesktopError("共享窗口或画面已变化，已停止旧计划。")
         active = latest.snapshot.activity
-        isolated = False
-        if self.workspace is not None:
-            self.workspace.check(frame.snapshot)
-            isolated = self.workspace.foreground
-        # 只读查看器锁定的工作会话由乌娜持有前台。未知路由在两种环境都要让出。
         blocked = [t for t in self.targets if not active or not active.known
-                   or not isolated and active.blocks(t[0], frame.created)]
+                   or active.blocks(t[0], frame.created)]
         if blocked:
             raise Takeover("检测到用户操作或输入归属不明，已让出窗口。", windows=blocked)
         s.collaboration.guard_windows(self.targets, self.ctx.action_id if self.ctx else None)
@@ -237,19 +231,15 @@ class Grant:
             session.collaboration.finished(result)
 
 
-def run(session, provider, frame, words, stop, post, fence, *, explain=None, workspace=None):
+def run(session, provider, frame, words, stop, post, fence, *, explain=None):
     """由标准文字或双工定稿进入，条件不符沿用已有模式。进入后绝不重放或绕行。"""
-    if workspace is None and not requested(session.options, provider, words):
+    if not requested(session.options, provider, words):
         return False
     if not frame.snapshot or not session.owns(frame.snapshot):
         raise DesktopError("无法核对所选窗口。")
     visual = getattr(session.options, "visual_explore", False)
-    grant = Grant(session, frame, words, stop, workspace=workspace)
-    if workspace is not None:
-        if workspace.permit is not stop or workspace.source is not session.options.source:
-            raise DesktopError("本次工作窗口与指令不匹配。")
-        workspace.check(frame.snapshot)
-    if workspace is None and visual and visual_goal.clearing(words):
+    grant = Grant(session, frame, words, stop)
+    if visual and visual_goal.clearing(words):
         if grant.is_set():
             raise DesktopError("本轮已停止。")
         cleared = resolve("clear_visual_experience")(frame.snapshot, lambda: not grant.is_set())
@@ -283,8 +273,6 @@ def run(session, provider, frame, words, stop, post, fence, *, explain=None, wor
             grant.check(frame)
         post("status", "正在识别窗口和可用操作…")
         grant.ports = resolve("exploration")(frame.snapshot, words, grant)
-        if workspace is not None and set(grant.ports) != ({"视觉"} if visual else {"窗口"}):
-            raise DesktopError("这个操作超出工作桌面授权。")
         engine_type = Workflow
         if "视觉" in grant.ports:
             from nowtime.application.actions.visual import VisualWorkflow
