@@ -21,7 +21,7 @@ class MenuView(TestCase):
         self.grant = Mock()
         self.grant.options.visual_explore = self.grant.options.source.vision = True
         self.available = self.enterContext(patch.object(labels.gpu_ocr, "available", return_value=True))
-        self.read = self.enterContext(patch.object(labels, "_read"))
+        self.read = self.enterContext(patch.object(labels.visual_text, "read"))
         self.image = Image.new("RGB", (620, 360), "#20242c")
         self.file = (190, 10, 244, 32)
         self.entry = (197, 58, 249, 80)

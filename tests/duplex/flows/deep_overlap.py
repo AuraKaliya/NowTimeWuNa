@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt
 
-from nowtime.adapters.audio.voice import Voice
+from nowtime.adapters.audio.streaming_asr import Voice
 from nowtime.application.conversation.listening import ListeningPreview
 from nowtime.application.conversation.listening import VoiceTurns
 from nowtime.application.modes.standard import LiveLink

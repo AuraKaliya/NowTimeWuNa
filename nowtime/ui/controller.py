@@ -30,7 +30,7 @@ from nowtime.ui.panel import Panel
 from nowtime.ui.pet import Pet
 from nowtime.adapters.settings import PREFS, Settings
 from nowtime.paths import ROOT
-from nowtime.adapters.audio.voice import Voice
+from nowtime.adapters.audio.streaming_asr import Voice
 
 
 class Companion(QObject):

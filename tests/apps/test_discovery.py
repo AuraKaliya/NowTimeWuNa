@@ -197,11 +197,11 @@ class BindingTests(TestCase):
                 guard.check(self.host, ctx, page)
         result = Future()
         result.cancel()
-        web.handle(self.host, ctx, page, guard, result)
+        guard.handle(self.host, ctx, page, result)
         self.assertTrue(result.cancelled())
         with patch.object(web._Request, "read", side_effect=ValueError("内部页面详情")):
             failed = Future()
-            web.handle(self.host, ctx, page, guard, failed)
+            guard.handle(self.host, ctx, page, failed)
             self.assertIsInstance(failed.exception(), DesktopError)
             self.assertNotIn("内部页面详情", str(failed.exception()))
 
@@ -245,7 +245,7 @@ class BindingTests(TestCase):
 
         el.evaluate.side_effect = update
         result = Future()
-        web.handle(self.host, ctx, page, job, result)
+        job.handle(self.host, ctx, page, result)
         self.assertEqual(result.result().lines, ("目录摘要",))
         self.assertEqual(self.surface.navigation, self.host.navigated_at)
         el.click.assert_not_called()
@@ -255,14 +255,14 @@ class BindingTests(TestCase):
         ctx, page, job, el = self._simulate(candidate("visit", "列表"))
         el.click.side_effect = lambda **kw: setattr(page, "url", "https://other.invalid/")
         result = Future()
-        web.handle(self.host, ctx, page, job, result)
+        job.handle(self.host, ctx, page, result)
         self.assertIsInstance(result.exception(), DesktopError)
         el.click.assert_called_once()
 
     def test_search_value_changed_after_binding(self):
         ctx, page, job, el = self._simulate(candidate("search", "编号"), "A-5320", "本人正在输入")
         result = Future()
-        web.handle(self.host, ctx, page, job, result)
+        job.handle(self.host, ctx, page, result)
         self.assertIsInstance(result.exception(), DesktopError)
         el.fill.assert_not_called()
 

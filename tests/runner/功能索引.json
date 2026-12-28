@@ -2,7 +2,7 @@
   "VisualExplore": {
     "title": "单窗视觉探索、目标核验与软件使用经验",
     "skills": ["nowtime-desktop", "nowtime-background", "nowtime-session", "nowtime-realtime"],
-    "paths": ["nowtime/application/actions/visual*.py", "nowtime/application/actions/intent_policy.py", "nowtime/application/actions/online.py", "nowtime/adapters/vision/ocr/coverage.py", "nowtime/adapters/vision/ocr/gpu_ocr*.py", "nowtime/adapters/vision/visual_*.py", "nowtime/adapters/vision/tool_grid.py", "nowtime/adapters/vision/ports.py", "nowtime/adapters/vision/list_view.py", "nowtime/adapters/vision/menu_view.py",
+    "paths": ["nowtime/application/actions/visual*.py", "nowtime/application/actions/intent_policy.py", "nowtime/application/actions/online.py", "nowtime/adapters/vision/ocr/coverage.py", "nowtime/adapters/vision/ocr/gpu_ocr*.py", "nowtime/adapters/vision/visual_*.py", "nowtime/adapters/vision/tool_grid.py", "nowtime/adapters/vision/ports.py", "nowtime/adapters/vision/list_view.py", "nowtime/adapters/vision/menu_view.py", "nowtime/adapters/vision/menu_labels.py",
       "nowtime/adapters/apps/krita.py", "nowtime/adapters/apps/inkscape.py", "nowtime/adapters/apps/blender/input.py",
       "nowtime/adapters/windows/visual_*.py", "nowtime/adapters/windows/experience.py", "nowtime/application/conversation/scene.py", "nowtime/application/conversation/locate.py",
       "nowtime/adapters/apps/exploration.py", "nowtime/application/actions/daily.py", "nowtime/ui/dialogs.py"],

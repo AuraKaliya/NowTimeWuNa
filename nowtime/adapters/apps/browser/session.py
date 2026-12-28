@@ -283,9 +283,8 @@ class Browser:
                             ctx.pages[0].wait_for_timeout(5)
                             continue
                         if len(job) == 2:
-                            from nowtime.adapters.apps.browser import discovery
-
-                            discovery.handle(self, ctx, page, *job)
+                            request, result = job
+                            request.handle(self, ctx, page, result)
                         else:
                             self._handle(ctx, page, *job)
                 finally:

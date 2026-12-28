@@ -220,7 +220,7 @@ class Redaction(TestCase):
         from tests.desktop.test_watch import _frame
 
         first, retrying, resume, ready = Event(), Event(), Event(), Event()
-        published = []
+        published, gaps = [], []
 
         def sample(*args):
             """先正常，再暴露无法定位的受保护区域，最后让新画面恢复。"""
@@ -232,7 +232,10 @@ class Redaction(TestCase):
             return _frame(args[-1], "恢复画面")
 
         def post(kind, content):
-            """仅收集版本和短标识。"""
+            """缺帧通知只能撤回旧画面，不能携带原始图像。"""
+            if kind == "gap":
+                gaps.append(content)
+                return
             published.append((kind, content.text))
             (first if len(published) == 1 else ready).set()
 
@@ -250,6 +253,8 @@ class Redaction(TestCase):
                 resume.set()
                 self.assertTrue(ready.wait(1))
                 self.assertTrue(feed.latest().changed)
+                self.assertEqual(gaps, [None])
+                self.assertEqual(published[:2], [("frame", "旧画面"), ("frame", "恢复画面")])
                 self.assertEqual([h.text for h in feed.history()], ["恢复画面"])
                 self.assertFalse(feed.wait_reason)
             finally:

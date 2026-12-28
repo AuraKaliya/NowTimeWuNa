@@ -81,8 +81,8 @@ def _named(lines, target, goal, *, image=None, grant=None):
     if (target.role == "menu" and target.key == "file" and image is not None and grant is not None
             and not any(name in alternatives for name, _, _ in row
                         for key, alternatives in _MENU.items() if key != "file")):
-        from nowtime.adapters.vision import menu_view
-        return menu_view.single_file(image, row, target, goal, grant)
+        from nowtime.adapters.vision.menu_labels import single_file
+        return single_file(image, row, target, goal, grant)
     x, y = pixels.center(target.box)
     matched = peer = 0
     for name, box, score in row:

@@ -18,8 +18,7 @@ from time import monotonic, sleep
 from unittest.mock import patch
 
 
-from nowtime.adapters.audio import voice  # noqa: E402
-from nowtime.adapters.audio.streaming_asr import DeepAudio  # noqa: E402
+from nowtime.adapters.audio.streaming_asr import DeepAudio, Voice  # noqa: E402
 
 _HF = "https://huggingface.co/"
 _ARCHIVE = (
@@ -77,7 +76,7 @@ def check(deep):
 
     label = "DeepAudio" if deep else "Voice"
     with RecordedSpeech() as card:
-        device = DeepAudio(record) if deep else voice.Voice(record)
+        device = DeepAudio(record) if deep else Voice(record)
         try:
             if deep:
                 device.start()

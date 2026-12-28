@@ -18,7 +18,8 @@ import win32gui as gui
 
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import displays, input_focus, monitors
-from nowtime.adapters.apps.explorer import controls as explorer_controls, file_tasks
+from nowtime.adapters.apps.explorer import controls as explorer_controls
+from nowtime.adapters.apps.explorer.identity import NamedFile, SourceIdentity, endpoints
 
 _CHANGED = "资源管理器的位置、标签或文件已改变，请重新核对。"
 _CONFLICT = "目标中已有同名项目，未覆盖。请指定其他目录或先处理重名。"
@@ -123,7 +124,7 @@ def _source_id(entry, info):
     if (not info.st_ino or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
             or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise d.DesktopError("无法确认文件身份，请核对完整文件名。")
-    return file_tasks.SourceIdentity(entry.pane, str(entry.path), info.st_dev, info.st_ino,
+    return SourceIdentity(entry.pane, str(entry.path), info.st_dev, info.st_ino,
                                      info.st_size, info.st_mtime_ns)
 
 
@@ -351,14 +352,14 @@ def execute(plan, stop, *, with_evidence=False):
     """在一个 STA 工作线程内完成绑定、操作和结果核对，不传递 COM 对象给界面。"""
     snap, action = plan.snapshot, plan.action
     d.describe(snap, action)
-    pairs = file_tasks.endpoints(snap, action)
+    pairs = endpoints(snap, action)
     if ("folder" in action or action["type"] == "rename") and not plan.direct:
         raise d.DesktopError("请使用当前画面中的目标文件夹编号。")
     if not d._actions.acquire(blocking=False):
         raise d.DesktopError("上一动作尚未结束。")
     try:
         with explorer_controls.apartment(pairs[0][0]), d._session() as api:
-            pinned = isinstance(plan, file_tasks.NamedFile)
+            pinned = isinstance(plan, NamedFile)
             entries = [_entry(api, win, control, stop, ordinary=pinned and index == 0)
                        for index, (win, control) in enumerate(pairs)]
             source = entries[0]

@@ -118,3 +118,67 @@ class DeepAudio:
             self._worker.join(max(0.0, deadline - monotonic()))
         finished = self._io.wait_closed(max(0.0, deadline - monotonic()))
         return finished and not self._worker.is_alive()
+
+
+class Voice:
+    """普通输入框可反复开关麦克风，复用与实时协作相同的识别器。"""
+
+    def __init__(self, on_event: voice.EventSink):
+        """会话身份用于隔离关闭后到达的设备和转写通知。"""
+        self._notify = on_event
+        self._lock = threading.RLock()
+        self._current = None
+        self._retiring = []
+        self._closed = False
+
+    @property
+    def capturing(self):
+        """包括加载识别模型到实际开始采集的时间。"""
+        with self._lock:
+            return self._current is not None
+
+    def listen(self, enabled: bool):
+        """停止旧流后仍保留其回收责任，避免重开时误收前一次的事件。"""
+        def receive(kind, value):
+            with self._lock:
+                if self._current is not stream or self._closed:
+                    return
+                if kind == "error" or (kind == "listening" and not value):
+                    self._current = None
+                    self._retiring.append(stream)
+                self._notify(kind, value)
+
+        with self._lock:
+            if self._closed or bool(enabled) == self.capturing:
+                return
+            self._retiring = [item for item in self._retiring if not item.wait_closed(0)]
+            if enabled:
+                self._current = stream = DeepAudio(receive)
+                stream.start()
+                return
+            previous, self._current = self._current, None
+            self._retiring.append(previous)
+        # 不能持有身份锁等待识别线程，识别回调也会检查当前身份。
+        previous.close()
+
+    def close(self):
+        """终止收音并拒绝新请求。"""
+        with self._lock:
+            self._closed = True
+            current, self._current = self._current, None
+            if current:
+                self._retiring.append(current)
+        if current:
+            current.close()
+
+    def wait_closed(self, timeout=2.0):
+        """在共同期限内核对全部设备与识别线程的退出。"""
+        deadline = monotonic() + timeout
+        with self._lock:
+            streams = list(self._retiring)
+            if self._current:
+                streams.append(self._current)
+        done = True
+        for item in streams:
+            done = item.wait_closed(max(0, deadline - monotonic())) and done
+        return done

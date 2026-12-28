@@ -5,13 +5,13 @@ import unittest
 import wave
 from unittest.mock import Mock, patch
 
-from nowtime.adapters.audio import voice
+from nowtime.adapters.audio import voice, streaming_asr
 
 
 class VoiceTests(unittest.TestCase):
     def test_reopening_rejects_late_results_and_releases_both_streams(self):
         events = []
-        mic = voice.Voice(lambda *event: events.append(event))
+        mic = streaming_asr.Voice(lambda *event: events.append(event))
         with patch("nowtime.adapters.audio.streaming_asr.DeepAudio") as make:
             first, second = Mock(), Mock()
             first.wait_closed.return_value = False
@@ -36,7 +36,7 @@ class VoiceTests(unittest.TestCase):
     def test_input_error_can_restart_without_playback(self):
         events = []
         with patch("nowtime.adapters.audio.streaming_asr.DeepAudio") as make:
-            mic = voice.Voice(lambda *event: events.append(event))
+            mic = streaming_asr.Voice(lambda *event: events.append(event))
             mic.listen(True)
             make.call_args.args[0]("error", "采集失败")
             self.assertFalse(mic.capturing)

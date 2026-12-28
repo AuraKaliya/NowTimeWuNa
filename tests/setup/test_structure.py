@@ -40,7 +40,7 @@ class StructureTests(unittest.TestCase):
             (watch, observation, ("Source", "Frame")),
             (displays, observation, ("Region", "Screen")),
             (workspace, observation, ("Group",)),
-            (turns, actions, ("Target", "Plan")),
+            (turns, actions, ("Plan",)),
             (virtual_pointer, actions, ("Position",)),
             (providers, profiles, ("Provider", "ProviderError")),
         ):

@@ -6,7 +6,7 @@ from math import ceil, sqrt
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from nowtime.adapters.vision import shapes, visual_regions as pixels
+from nowtime.adapters.vision import shapes, visual_geometry as pixels
 
 
 _LIMIT = 80

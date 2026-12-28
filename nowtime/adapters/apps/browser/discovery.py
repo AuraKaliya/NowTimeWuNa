@@ -192,6 +192,19 @@ class _Request:
             host._discovery_epoch = self.surface.navigation
         return View.project(host._discovery_owner.evaluate(READ), self.surface.words, host.offline)
 
+    def handle(self, host, ctx, page, result):
+        """仅从原有协作浏览器线程调度，Playwright 对象不跨线程，错误不含页面数据。"""
+        if not result.set_running_or_notify_cancel():
+            return
+        try:
+            self.check(host, ctx, page)
+            output = self.read(host, page) if self.item is None else _apply(host, ctx, page, self)
+            self.check(host, ctx, page)
+        except Exception as exc:
+            result.set_exception(exc if isinstance(exc, d.DesktopError) else d.DesktopError(CHANGED))
+        else:
+            result.set_result(output)
+
 
 def _anchor(api, hwnd, item, dispatch, page, box):
     """只读定位链接，不调用网页或 UIA 的点击接口。用当前渲染区、链接角色、名称和几何交叉核实。"""
@@ -296,17 +309,3 @@ def _apply(host, ctx, page, request):
             request.view.lines, [i.label for i in request.view.items]):
         raise d.DesktopError("页面未显示可核实的变化，请核对，避免重复提交。")
     return after
-
-
-def handle(host, ctx, page, request, result):
-    """仅从原有协作浏览器线程调度，Playwright 对象不跨线程，错误不含页面数据。"""
-    if not result.set_running_or_notify_cancel():
-        return
-    try:
-        request.check(host, ctx, page)
-        output = request.read(host, page) if request.item is None else _apply(host, ctx, page, request)
-        request.check(host, ctx, page)
-    except Exception as exc:
-        result.set_exception(exc if isinstance(exc, d.DesktopError) else d.DesktopError(CHANGED))
-    else:
-        result.set_result(output)

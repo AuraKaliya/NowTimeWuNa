@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import PureWindowsPath
 
 from nowtime.adapters.windows import foreground as d
@@ -11,6 +11,7 @@ from nowtime.adapters.windows import displays
 from nowtime.adapters.apps.explorer import controls as explorer_controls
 from nowtime.core.actions import Plan
 from nowtime.adapters.apps.explorer.description import ITEMS, single_name
+from nowtime.adapters.apps.explorer.identity import NamedFile, SourceIdentity, _item, endpoints
 
 _MOVE = re.compile(
     r"(?:请)?(?:帮我)?(?:演示(?:一下)?)?(?:把|将)?(?P<source>.*?)"
@@ -23,37 +24,9 @@ _SELECTED = {"", "它", "这个", "该文件", "这个文件", "选中项", "选
              "当前选中的文件", "这个文件夹", "选中的文件夹", "当前文件"}
 
 
-@dataclass(frozen=True)
-class SourceIdentity:
-    """只在本次计划中保留已核实的 Shell 视图、路径和文件身份。"""
-
-    pane: int
-    path: str = field(repr=False)
-    device: int
-    inode: int
-    size: int
-    modified: int
-
-
-@dataclass(frozen=True)
-class NamedFile(Plan):
-    """用户指定完整名称时独立绑定实际源文件，不扩展模型动作。"""
-
-    identity: SourceIdentity = field(kw_only=True, repr=False)
-
-
 def _name(text):
     """仅去掉口语中的引号与两侧空白，保留文件名内部空格。"""
     return text.strip().strip('「」“”"').strip()
-
-
-def _item(snap, index):
-    """核对全局编号并找到它在所属窗口中的位置，保持两端独立。"""
-    win, action = displays.bind(snap, {"type": "open", "id": index})
-    node = d._control(win, action)
-    if node.role not in ITEMS or not node.runtime_id or not single_name(node.name):
-        raise d.ActionParameterError("请使用资源管理器文件列表中的项目编号。")
-    return win, node
 
 
 def _visible(snap):
@@ -164,11 +137,6 @@ def from_drag(plan):
         ids.append(hits[0])
     action = {"type": "move", "id": ids[0], "to_id": ids[1]}
     return replace(plan, action=action, summary=d.describe(snap, action), demonstrate=True)
-
-
-def endpoints(snap, action):
-    """为文件请求分别绑定来源与目标，跨窗口时不合成跨窗鼠标事件。"""
-    return tuple(_item(snap, action[key]) for key in ("id", "to_id") if key in action)
 
 
 def rebind(plan, fresh):
