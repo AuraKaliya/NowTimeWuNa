@@ -13,7 +13,7 @@ import win32api
 import win32gui as gui
 import win32process
 
-from nowtime.adapters.windows import window as d
+from nowtime.adapters.windows import privacy, window as d
 from nowtime.core.observation import DesktopError, FrameMoved
 
 # GetAncestor(GA_PARENT) is physical containment. GW_OWNER is a separate
@@ -200,8 +200,11 @@ def _eligible_child(hwnd, root):
 
 
 def _caption(hwnd):
-    title = d._clean(gui.GetWindowText(hwnd), 180)
-    if d._SECRET.search(title) or title.casefold() in _BAD_TITLES:
+    raw = gui.GetWindowText(hwnd)
+    title = d._clean(raw, 180)
+    if privacy.private_title(raw) or privacy.private_title(title):
+        raise privacy.Hidden()
+    if title.casefold() in _BAD_TITLES:
         raise DesktopError("此窗口可能包含敏感内容，请更换窗口。")
     return title
 

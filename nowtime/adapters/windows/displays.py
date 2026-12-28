@@ -25,7 +25,7 @@ from nowtime.core.observation import (
 from nowtime.core.observation import Rect as Rect
 
 
-def catalog(api, monitor, rect, title, created, layers, mask, stop):
+def catalog(api, monitor, rect, title, created, layers, mask, stop, *, inspected=None):
     """Only scan visible clients with an existing privacy check and an explicit action grant."""
     nodes = []
     owners = []
@@ -43,7 +43,11 @@ def catalog(api, monitor, rect, title, created, layers, mask, stop):
                 pid, name = layer.identity
                 box = d._rect(layer.hwnd)
                 local = []
-                for node in d._scan(api, layer.hwnd, box, True):
+                existing = (inspected or {}).get(layer.hwnd)
+                if existing is not None and existing.rect != box:
+                    raise d.FrameMoved("客户区正在变化。")
+                candidates = existing.controls if existing is not None else d._scan(api, layer.hwnd, box, True)
+                for node in candidates:
                     if len(nodes) + len(local) >= 128:
                         break
                     if not contained(node.hit_box, rect) or not contained(node.hit_box, outer):
@@ -54,7 +58,8 @@ def catalog(api, monitor, rect, title, created, layers, mask, stop):
                     local.append(node)
                 if d._target(layer.hwnd) != layer.identity or d._rect(layer.hwnd) != box:
                     raise d.FrameMoved("窗口位置正在变化。")
-                client = d.Snapshot(layer.hwnd, name, pid, box, tuple(local), None, created)
+                client = d.Snapshot(layer.hwnd, name, pid, box, tuple(local), None, created,
+                                    redactions=existing.boxes if existing is not None else ())
                 owners.extend((len(regions), index) for index in range(len(local)))
                 nodes.extend(local)
             except d.FrameMoved:
@@ -134,11 +139,11 @@ def same_binding(old, new, action):
         if old.monitor != new.monitor:
             return False
     else:
-        return True
+        return old.redactions == new.redactions
     try:
         a, left = bind(old, action)
         b, right = bind(new, action)
-        return (a.hwnd, a.pid, a.title, a.rect, left) == (b.hwnd, b.pid, b.title, b.rect, right) and (
+        return a.redactions == b.redactions and (a.hwnd, a.pid, a.title, a.rect, left) == (b.hwnd, b.pid, b.title, b.rect, right) and (
             "id" not in action or d._control(a, left) == d._control(b, right)
         )
     except (d.DesktopError, IndexError, KeyError, TypeError):

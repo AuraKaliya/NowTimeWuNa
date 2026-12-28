@@ -172,9 +172,8 @@ class MultiWindow(WindowFixture):
             d._target(edit)
         for target in (pane, self.hwnd):
             self.assertNotIn("test-mask-value", d.observe(target).text)
-            with patch.object(d, "_capture") as capture, self.assertRaisesRegex(d.DesktopError, "敏感"):
-                d.observe(target, True)
-            capture.assert_not_called()
+            from tests.desktop.fixtures.window import assert_masked
+            assert_masked(self, d.observe(target, True), edit)
 
     def test_rejected_popup_does_not_escape_modal(self):
         modal = self.spawn(f.MODAL)

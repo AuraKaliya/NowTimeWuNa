@@ -83,7 +83,7 @@ def _layers(rect: Rect) -> list[_Layer]:
     return layers
 
 
-def _privacy_mask(api, layers, size, stop):
+def _privacy_mask(api, layers, size, stop, *, origin=(0, 0), inspected=None):
     # Build a mask top-down. An obscured app must not hide an unrelated app above it.
     mask = Image.new("L", size)
     covered = Image.new("L", size)
@@ -94,7 +94,17 @@ def _privacy_mask(api, layers, size, stop):
         left, top, right_edge, bottom_edge = bounds
         if right_edge <= left or bottom_edge <= top or covered.crop(bounds).getextrema()[0] == 255:
             continue
-        if layer.identity is None or monitors.protected(api, layer.hwnd):
+        check = monitors.protected(api, layer.hwnd) if layer.identity else True
+        if isinstance(check, monitors.Inspection):
+            if inspected is not None:
+                inspected[layer.hwnd] = check
+            # 屏幕原点可能是负数。只遮本屏、当前图层实际可见的交集。
+            x, y = origin
+            for l, t, r, b in check.boxes:
+                part = max(left, l-x), max(top, t-y), min(right_edge, r-x), min(bottom_edge, b-y)
+                if part[0] < part[2] and part[1] < part[3]:
+                    mask.paste(255, part, ImageChops.invert(covered.crop(part)))
+        elif check:
             mask.paste(255, bounds, ImageChops.invert(covered.crop(bounds)))
         if layer.opaque and right_edge - left > 18 and bottom_edge - top > 18:
             # Allow for rounded corners and invisible resize margins.
@@ -124,12 +134,14 @@ def _screen(api, source, expected, stop, version):
         raise d.DesktopError("所选显示器的位置或分辨率发生变化，请重新选择。")
     captured_at = time.monotonic()
     layers = _layers(rect)
-    mask = _privacy_mask(api, layers, (rect[2] - rect[0], rect[3] - rect[1]), stop)
+    inspected = {}
+    mask = _privacy_mask(api, layers, (rect[2] - rect[0], rect[3] - rect[1]), stop,
+                         origin=rect[:2], inspected=inspected if source.interactive else None)
     bound = None
     if source.interactive:
         from nowtime.adapters.windows.displays import catalog, present
 
-        bound = catalog(api, source.monitor, rect, title, captured_at, layers, mask, stop)
+        bound = catalog(api, source.monitor, rect, title, captured_at, layers, mask, stop, inspected=inspected)
     d._checkpoint(stop)
     try:
         image = _monitor_pixels(rect)
@@ -158,7 +170,7 @@ def _screen(api, source, expected, stop, version):
             bound = stable_regions(bound, mask, stable)
     # Password fields may appear without changing the HWND, title or Z order.
     # Never release a frame with a new protected region or stale control list.
-    rechecked = _privacy_mask(api, after, image.size, stop)
+    rechecked = _privacy_mask(api, after, image.size, stop, origin=rect[:2])
     if ImageChops.subtract(rechecked, mask).getbbox():
         if source.interactive:
             raise d.FrameMoved("屏幕隐私区域正在变化。")

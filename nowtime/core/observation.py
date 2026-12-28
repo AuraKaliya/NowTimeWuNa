@@ -161,6 +161,8 @@ class Snapshot:
     software: Software | None = field(default=None, kw_only=True, repr=False, compare=False)
     # 仅指本帧可见 UIA 控件。不能推断未展开、屏幕外或自绘的内容。
     coverage: str = field(default="未知", kw_only=True, repr=False, compare=False)
+    # 仅供本机预览状态、现场核对和动作边界使用。不可复原的已遮挡区域不参与模型定位。
+    redactions: tuple[Rect, ...] = field(default=(), kw_only=True, repr=False)
 
     @property
     def text(self):
@@ -188,9 +190,10 @@ class Snapshot:
             if node.range_value is not None:
                 item["当前数值"] = node.range_value
             items.append(item)
-        return json.dumps(
-            {"标题": self.title, "控件": items}, ensure_ascii=False, separators=(",", ":")
-        )
+        payload = {"标题": self.title, "控件": items}
+        if self.redactions:
+            payload["观察范围"] = "敏感区域已遮挡，对应控件已省略，不可操作。"
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 def _integer(obj, field, lo, hi):
@@ -432,6 +435,8 @@ class Group(Snapshot):
             return self.clients[i], dict(a, id=j + 1)
         i = self.owner_at(_point(self, a))
         snap = self.clients[i]
+        if snap.redactions:
+            raise DesktopError("该窗口有隐私遮罩，请使用未遮挡的具名控件。")
         left, top, right, bottom = snap.rect
         out = a.copy()
         for prefix in ("", "to_") if a["type"] == "drag" else ("",):

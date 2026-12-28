@@ -71,11 +71,11 @@
   "Window": {
     "title": "窗口选择、跨屏、归属弹窗与持续观察",
     "skills": ["nowtime-desktop"],
-    "paths": ["nowtime/adapters/windows/window*.py", "nowtime/adapters/windows/displays.py", "nowtime/adapters/windows/monitors.py",
+    "paths": ["nowtime/adapters/windows/window*.py", "nowtime/adapters/windows/displays.py", "nowtime/adapters/windows/monitors.py", "nowtime/adapters/windows/privacy.py",
       "nowtime/adapters/windows/watch.py", "nowtime/adapters/windows/workspace.py", "tests/desktop/fixtures/window*.py",
       "TestFamily.cmd", "CheckDesktop.cmd", "tools/workspace/*"],
     "l1": ["tests.desktop.test_displays"],
-    "l2": ["tests.desktop.test_watch", "tests.desktop.test_family_watch", "tests.desktop.test_window_tree",
+    "l2": ["tests.desktop.test_privacy", "tests.desktop.test_watch", "tests.desktop.test_family_watch", "tests.desktop.test_window_tree",
       "tests.desktop.test_workspace", "tests.actions.test_monitor_recovery", "tests.session.test_work_session"],
     "tasks": ["COOP-*", "WIN-*"],
     "cases": ["WATCH-001"]

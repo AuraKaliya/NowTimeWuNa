@@ -39,6 +39,8 @@ def combine(source, clients, started):
             nodes.append(replace(node, box=(x - left, y - top + height, r - left, b - top + height)))
             owners.append((i, j))
         height += bottom - top
+    redactions = tuple((l-s.rect[0], t-s.rect[1]+off, r-s.rect[0], b-s.rect[1]+off)
+                       for s, off in zip(clients, offsets, strict=True) for l, t, r, b in s.redactions)
     image = None
     if source.vision:
         scale = min(1.0, 1440 / max(width, height))
@@ -65,6 +67,7 @@ def combine(source, clients, started):
         tuple(clients),
         tuple(offsets),
         tuple(owners),
+        redactions=redactions,
     )
 
 

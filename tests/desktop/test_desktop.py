@@ -182,8 +182,8 @@ class WindowTest(unittest.TestCase):
     def test_password(self):
         s = d.observe(self.hwnd)
         self.assertNotIn("test-mask-value", s.text)
-        with self.assertRaisesRegex(d.DesktopError, "敏感"):
-            d.observe(self.hwnd, vision=True)
+        from tests.desktop.fixtures.window import assert_masked
+        assert_masked(self, d.observe(self.hwnd, True), gui.GetDlgItem(self.hwnd, 105))
 
     def test_worker(self):
         from concurrent.futures import ThreadPoolExecutor

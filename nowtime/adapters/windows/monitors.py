@@ -1,7 +1,10 @@
 """显示器枚举、当前边界与受保护控件判定。"""
 
 from __future__ import annotations
+from dataclasses import dataclass
+
 import win32api
+from nowtime.adapters.windows import privacy
 from nowtime.adapters.windows import foreground as d
 
 
@@ -31,11 +34,28 @@ def monitor(handle):
     raise d.DesktopError("所选显示器已断开，请重新选择。")
 
 
+@dataclass(frozen=True, repr=False)
+class Inspection:
+    """整屏截图前复用同一次控件扫描。旧的执行检查仍拒绝有受保护区域的窗口。"""
+
+    rect: tuple
+    boxes: tuple
+    controls: tuple
+
+    def __bool__(self):
+        return bool(self.boxes)
+
+
 def protected(api, hwnd: int):
-    """仅检查密码标记，无法核实时保护相应窗口。"""
+    """不可确认时返回整层保护，不能通过错误或缺少字段推断可见。"""
     try:
-        root = api.ElementFromHandle(hwnd)
-        condition = api.CreatePropertyCondition(d._UI.UIA_IsPasswordPropertyId, True)
-        return bool(root.FindFirst(d._UI.TreeScope_Descendants, condition))
+        if api is None:
+            return True
+        rect = d._rect(hwnd)
+        areas = privacy.Areas(rect)
+        controls = d._scan(api, hwnd, rect, True, areas=areas)
+        if rect != d._rect(hwnd):
+            return True
+        return Inspection(rect, tuple(sorted(areas.boxes)), controls)
     except Exception:
         return True

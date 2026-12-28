@@ -315,8 +315,8 @@ class CoveredWindowTests(unittest.TestCase):
     def test_password(self):
         s = d.observe(self.hwnd)
         self.assertEqual(sum(c.role == d._EDIT for c in s.controls), 1)
-        with self.assertRaisesRegex(d.DesktopError, "敏感"):
-            d.observe(self.hwnd, True)
+        from tests.desktop.fixtures.window import assert_masked
+        assert_masked(self, d.observe(self.hwnd, True), gui.GetDlgItem(self.hwnd, 106))
 
 
 @unittest.skipUnless(os.getenv("NOWTIME_WATCH_FIXTURE") == "1", "手动开启跨进程窗口验证")

@@ -27,6 +27,7 @@ import win32gui as gui
 import win32process
 from PIL import Image, ImageChops
 
+from nowtime.adapters.windows import privacy
 from nowtime.adapters.windows.window import (
     _user,
     _dwm as _dwm,
@@ -198,7 +199,7 @@ def _indices(nodes, strict, stop, started):
     check()
 
 
-def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None):
+def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None, areas=None):
     """完整采集用于本机复核。普通快照仅保留一页，启用图像时仍检查后续敏感字段。"""
     from nowtime.adapters.windows.window_tree import process
 
@@ -209,8 +210,8 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None):
     handle = int(root.CurrentNativeWindowHandle or 0) & 0xFFFFFFFF
     if handle and not within(hwnd, handle):
         raise DesktopError("无法单独定位所选区域，请选择所属窗口。")
-    if root.CurrentIsPassword or _SECRET.search(root.CurrentName or ""):
-        raise DesktopError("所选窗口包含敏感内容。")
+    if root.CurrentIsPassword or privacy.private_title(root.CurrentName or ""):
+        raise privacy.Hidden()
     cache = api.CreateCacheRequest()
     file_view = getattr(root, "CurrentClassName", "") in ("CabinetWClass", "DUIListView")
     if file_view:
@@ -225,6 +226,7 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None):
         "IsEnabled",
         "HasKeyboardFocus",
         "IsPassword",
+        "ValueValue",
         "RuntimeId",
         "ToggleToggleState",
         "SelectionItemIsSelected",
@@ -233,7 +235,9 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None):
     ):
         cache.AddProperty(getattr(_UI, "UIA_" + prop + "PropertyId"))
     visible = api.CreatePropertyCondition(_UI.UIA_IsOffscreenPropertyId, False)
-    condition = api.CreateAndCondition(api.ControlViewCondition, visible)
+    # 部分提供者把密码框放在原始树中，不能因其不在常规控件视图中而漏遮。
+    password = api.CreatePropertyCondition(_UI.UIA_IsPasswordPropertyId, True)
+    condition = api.CreateAndCondition(api.CreateOrCondition(api.ControlViewCondition, password), visible)
     # 工具切换时无障碍提供者会短暂重建树，甚至只报告 E_FAIL。
     # 仅重取当前树的只读缓存，仍需完整扫描，失败绝不拿旧控件或空列表放行。
     for delay in (.025, .075, 0):
@@ -259,10 +263,13 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None):
         if pid not in verified:
             process(pid)
             verified.add(pid)
-        if obj.CachedIsPassword or _SECRET.search(obj.CachedName or ""):
+        if privacy.sensitive(obj, _UI):
             omitted = True
-            if vision or complete:
-                raise DesktopError("页面含敏感字段，已阻止截图。请关闭视觉或切换窗口。")
+            if areas is not None and not complete:
+                areas.add(obj)
+            elif vision or complete:
+                # 直接取景和执行辅助路径拿不到遮罩，仍须阻断整个原图。
+                raise privacy.Hidden()
             continue
         if len(controls) >= SUMMARY_LIMIT and not file_view and not complete:
             omitted = True
@@ -325,6 +332,8 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None):
     if file_view and len(controls) > SUMMARY_LIMIT:
         # 资源管理器可能在文件列表之前返回大量工具栏与导航控件。
         controls.sort(key=lambda node: (node.role not in (50007, 50029), node.selected is not True))
+    if areas is not None and areas.boxes:
+        controls = areas.visible(controls)
     if coverage is not None:
         coverage.append("部分" if omitted or not complete and len(controls) > SUMMARY_LIMIT else "可见范围")
     return tuple(controls if complete else controls[:SUMMARY_LIMIT])
@@ -406,14 +415,21 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False, 
     try:
         # 文本探索也需遇到密码控件即停止，检查完整可见树但不因此采集图像。
         coverage = []
-        nodes = _scan(api, hwnd, rect, vision or strict_text, complete=strict_text, stop=stop, coverage=coverage)
+        areas = privacy.Areas(rect)
+        nodes = _scan(api, hwnd, rect, vision or strict_text, complete=strict_text, stop=stop,
+                      coverage=coverage, areas=areas)
         _checkpoint(stop)
         if vision:
             # 单图和多分辨率入口都要在截图后复核敏感字段。未核实前保留在本机内存。
             pixels = _client_pixels(hwnd, rect)
             _checkpoint(stop)
-            _scan(api, hwnd, rect, True, stop=stop)
+            recheck = privacy.Areas(rect)
+            _scan(api, hwnd, rect, True, stop=stop, areas=recheck)
             _checkpoint(stop)
+            if recheck.boxes != areas.boxes:
+                raise privacy.Hidden()
+            if areas.boxes:
+                areas.paint(pixels)
             # 限制持续观察的开销。小窗已是原始尺寸，超过预算只保留原有全局缩图。
             if detail is not None and max(pixels.size) > 1440 and pixels.width * pixels.height <= 10_000_000:
                 pixels.save(detail, "JPEG", quality=90)
@@ -435,7 +451,8 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False, 
         raise DesktopError("观察期间目标已变化，请重新选择。")
     if rect != _rect(hwnd) or title != current_title:
         raise FrameMoved("观察期间窗口正在变化，请重试。")
-    return Snapshot(hwnd, title, pid, rect, nodes, image, started, coverage=coverage[0] if coverage else "未知")
+    return Snapshot(hwnd, title, pid, rect, nodes, image, started, coverage=coverage[0] if coverage else "未知",
+                    redactions=tuple(sorted(areas.boxes)))
 
 
 def observe(hwnd: int, vision: bool = False) -> Snapshot:
@@ -452,6 +469,8 @@ def describe(snapshot: Snapshot, action: dict) -> str:
         raise DesktopError("观察已过期，请重新请求。")
     fields = set(a)
     kind = a.get("type")
+    if s.redactions and not hasattr(s, "clients") and "id" not in a:
+        raise DesktopError("该窗口有隐私遮罩，请使用未遮挡的具名控件。")
     if kind == "click" and fields == {"type", "id"}:
         node = _control(s, a)
         label = f"点击 #{a['id']} {node.kind}「{node.name}」{node.center}"

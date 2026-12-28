@@ -77,3 +77,22 @@ class WindowFixture(unittest.TestCase):
         self.wait(lambda: not gui.IsWindow(win))
         if win in self.tops:
             self.tops.remove(win)
+
+
+def assert_masked(case, snapshot, edit):
+    """专用密码框的真实位置在预览中必须遮挡，不能以删标签或整页空白代替。"""
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    import win32gui
+
+    left, top, right, bottom = win32gui.GetWindowRect(edit)
+    x, y, r, b = snapshot.rect
+    cx, cy = (left + right)//2, (top + bottom)//2
+    case.assertTrue(any(a <= cx < c and t <= cy < h for a,t,c,h in snapshot.redactions))
+    case.assertNotIn("test-mask-value", snapshot.text)
+    case.assertNotIn("private", snapshot.text)
+    with Image.open(BytesIO(base64.b64decode(snapshot.image))) as image:
+        pos = round((cx-x)*image.width/(r-x)), round((cy-y)*image.height/(b-y))
+        case.assertLess(max(image.getpixel(pos)), 100)
+        case.assertGreater(max(hi for lo, hi in image.getextrema()), 100)
