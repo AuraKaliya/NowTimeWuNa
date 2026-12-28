@@ -217,6 +217,9 @@ def _point(snap, obj, prefix=""):
 def _control(snap, obj):
     """按本帧的控件编号读取可用目标。"""
     node = snap.controls[_integer(obj, "id", 1, len(snap.controls)) - 1]
+    # 提交前复核映射后的控件，旧编号或重新组合的目标不能跨过当前遮罩。
+    if any(intersects(node.box, area) for area in getattr(snap, "redactions", ())):
+        raise DesktopError("目标控件已被遮挡，请重新观察。")
     # 文件名中的“提交”等文字并非按钮操作。文件任务还要在 Shell 视图内核实真实对象。
     file_item = obj.get("type") in FILES and node.role in (50007, 50029)
     if not node.enabled or (node.blocked and not file_item):

@@ -22,12 +22,10 @@ class WebActions(unittest.TestCase):
         self.node = d.Control(
             50002, "复选框", "显示网格", (-300, 150, -275, 175), (1, 2), True, False, False
         )
-        self.snap = SimpleNamespace(
-            title="测试页",
-            controls=(self.node,),
-            created=monotonic(),
-            viewport_rect=(-400, 100, 600, 725),
-        )
+        # 与独立浏览器线程一样，从已授权的窗口快照构造渲染区映射。
+        rect = (-400, 100, 600, 725)
+        snapshot = d.Snapshot(15, "测试页", 31, rect, (self.node,), None, monotonic())
+        self.snap = SimpleNamespace(**vars(snapshot), viewport_rect=rect)
         self.action = {"type": "click", "id": 1}
         self.stop = Event()
         self.el = Mock()
@@ -139,6 +137,18 @@ class WebActions(unittest.TestCase):
         node = replace(self.node, role=50000, checked=None)
         self.snap.controls = (node,)
         self.assertFalse(web.invoke(self.page, self.snap, node, self.action, self.stop))
+
+    def test_mask_blocks_gesture_and_overlapping_id_before_dom(self):
+        """重新使用的编号和坐标都不可穿过隐私遮罩，拒绝时不接触页面。"""
+        self.snap.redactions = ((-295, 155, -280, 165),)
+        self.snap.image = "fixture"
+        with self.assertRaisesRegex(d.DesktopError, "遮挡|遮罩"):
+            web.invoke(self.page, self.snap, None, dict(type="scroll", x=500, y=500, steps=-2), self.stop)
+        with self.assertRaisesRegex(d.DesktopError, "遮挡|遮罩"):
+            self.invoke()
+        self.page.evaluate.assert_not_called()
+        self.page.evaluate_handle.assert_not_called()
+        self.el.evaluate.assert_not_called()
 
     def test_scroll_relative_to_render_area_and_effect(self):
         """页面坐标按原渲染区映射，滚动未生效不报告成功。"""
