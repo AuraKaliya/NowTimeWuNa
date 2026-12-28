@@ -1,7 +1,8 @@
 """合成长任务，对照短期对话裁剪、回查、打断和会话过期。"""
 
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
+from time import monotonic, time_ns
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -9,6 +10,7 @@ from nowtime.application import coordination
 from nowtime.application.collaboration import Collaboration
 from nowtime.application.ports.actions import ActionResult
 from nowtime.application.session import Session, Options
+from nowtime.application.task_memory import Checkpoint
 from nowtime.core.actions import Plan
 from nowtime.core.observation import DesktopError
 from tests.support.session_frames import SRC, frame
@@ -29,6 +31,80 @@ class TaskMemoryTests(TestCase):
         self.facts.submitted(plan.action_id)
         self.facts.finished(ActionResult(plan.action_id, "已受理" if verified else "可能已发出",
                                          "已满足" if verified else "未核实"))
+
+    def fresh(self):
+        """只授权当前合成窗口，不初始化设备和模型。"""
+        feed = Mock()
+        feed.history.return_value = ()
+        s = Session(Options(SRC, operate=True, autonomous=True), Mock(), lambda *_: feed)
+        self.addCleanup(s.close)
+        # 模拟首帧确实晚于授权，不能依赖 Windows 在相邻调用之间推进系统时钟。
+        s.started -= 1
+        feed.latest.return_value = frame(1)
+        s.sample(monotonic())
+        return s
+
+    def test_manual_checkpoint_excludes_authority(self):
+        """保留审阅后的任务事实，待核对的结果不能变成已确认的动作。"""
+        self.facts.begin("整理项目，保留原件")
+        self.step()
+        self.step(False)
+        goal, limits, latest, prior, count, pending = self.facts.summary_for_save()
+        self.assertEqual((count, pending, latest, prior), (1, (2,), "", ""))
+        item = Checkpoint(time_ns()-1_000_000, goal, limits, "先核实附件去向", count, pending)
+        exported = json.dumps(asdict(item))
+        for field in ("fixture", "hwnd", "pid", "action_id", "ticket", "test-1", "commands"):
+            self.assertNotIn(field, exported)
+        self.assertEqual(Checkpoint.parse(json.loads(exported)), item)
+        s = self.fresh()
+        view = s.review_scene()
+        with self.assertRaises(DesktopError):
+            s.resume(item, view, confirmed=False)
+        s.resume(item, view, confirmed=True)
+        self.assertEqual(s.collaboration.book.goal, goal)
+        self.assertEqual(s.collaboration.book.constraints, list(limits))
+        self.assertEqual(s.collaboration.book.outcomes(), {})
+        self.assertEqual(s.collaboration.book.steps, {})
+        self.assertFalse(s.last_user or s.dialogue or s.navigation.enabled)
+        self.assertIn("核实附件", s.collaboration.local("查看任务进度"))
+        self.assertIn("历史线索", s.collaboration.encode(view.snapshot))
+        s.notify.assert_not_called()
+        with self.assertRaises(DesktopError):
+            s.resume(item, view, confirmed=True)
+
+    def test_checkpoint_needs_new_grant_and_stable_scene(self):
+        """原授权、临时缺帧、同名异物、断流和审阅期间修改都不能直接载入。"""
+        old = self.fresh()
+        item = Checkpoint(time_ns()-1_000_000, "更新选中项目", (), "", 0, (2,))
+        old.authorized_at = item.created - 1
+        with self.assertRaises(DesktopError):
+            old.resume(item, old.review_scene(), confirmed=True)
+        s = self.fresh()
+        first = s.review_scene()
+        for later in (None, replace(first, snapshot=replace(first.snapshot, pid=99)),
+                      replace(first, continuity=1), replace(first, text="用户已经修改了目标"),
+                      replace(first, snapshot=replace(first.snapshot, controls=()))):
+            with self.subTest(later=type(later)):
+                s.feed.latest.return_value = later
+                with self.assertRaises(DesktopError):
+                    s.resume(item, first, confirmed=True)
+                self.assertFalse(s.collaboration.revision)
+        s.feed.latest.return_value = first
+        s.close()
+        with self.assertRaises(DesktopError):
+            s.resume(item, first, confirmed=True)
+
+    def test_checkpoint_rejects_private_or_replayable_data(self):
+        """禁止将配置、路径、凭据或未退出的步骤夹进任务摘要。"""
+        item = Checkpoint(time_ns(), "整理报告", (), "", 0, ())
+        row = json.loads(json.dumps(asdict(item)))
+        for fields in (dict(command="run"), dict(goal="密码不可见"), dict(notes="https://test.invalid"),
+                       dict(notes=r"D:\资料\工作"), dict(pending=[True]), dict(verified=-1), dict(constraints=["a"*241])):
+            with self.assertRaises(ValueError):
+                Checkpoint.parse({**row, **fields})
+        self.facts.preparing(self.plan)
+        with self.assertRaises(DesktopError):
+            self.facts.summary_for_save()
 
     def test_compression(self):
         """超过短期历史与详细记录容量后保留早期约束、改口和未核实项。"""

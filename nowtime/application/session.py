@@ -10,7 +10,7 @@ from nowtime.application.actions.execution import ActionFence
 from nowtime.application.collaboration import Collaboration
 from nowtime.application.ports.registry import resolve
 from nowtime.application.ports.actions import ActionRequest
-from time import monotonic
+from time import monotonic, time_ns
 from typing import TYPE_CHECKING
 
 from nowtime.core import observation as watch
@@ -192,6 +192,7 @@ class Session:
         self.sent_change = 0
         self.last_change = None
         self.baseline = None
+        self.authorized_at = time_ns()
         self.started = monotonic()
         self.earliest = self.started + 1
         self.alerts = options.alerts
@@ -275,6 +276,36 @@ class Session:
     def remember(self, role, content):
         self.dialogue.append({"role": role, "content": content[:1600]})
         self.dialogue = self.dialogue[-12:]
+
+    def review_scene(self):
+        """仅提供重新授权后的当前证据。旧帧、断流和被替换的同名窗口不能用于接续。"""
+        frame = self.feed.latest(max_age=1.5) if self.feed else None
+        if (not self.options.autonomous or self.options.native or self.closed.is_set() or self.stale
+                or self.last_user or self.collaboration.revision or self.navigation.attempt or self.lesson
+                or not frame or not frame.snapshot or not self.owns(frame.snapshot)
+                or min(frame.created, frame.snapshot.created) <= max(self.started, self.after)
+                or frame.continuity != self.continuity or frame.version != self.latest_version):
+            raise watch.DesktopError("请在新授权的自主协作中，等待首帧就绪后核对现场。")
+        return frame
+
+    def resume(self, item, reviewed, *, confirmed):
+        """核对审阅前后来源、对象与内容。只接收任务事实，重新发令后才可规划。"""
+        from nowtime.application.task_memory import Checkpoint
+
+        if (not isinstance(item, Checkpoint) or item.created >= self.authorized_at
+                or confirmed is not True or not reviewed):
+            raise watch.DesktopError("请重新选择共享范围，并逐项确认现场和未决结果。")
+        fresh = self.review_scene()
+        if (reviewed.continuity != fresh.continuity or reviewed.version > fresh.version
+                or reviewed.created <= self.started or not self.owns(reviewed.snapshot)
+                or reviewed.text != fresh.text or reviewed.protection != fresh.protection
+                or reviewed.image != fresh.image or reviewed.rect != fresh.rect
+                or reviewed.snapshot.controls != fresh.snapshot.controls
+                or reviewed.snapshot.capabilities != fresh.snapshot.capabilities):
+            raise watch.DesktopError("核对期间现场有变化，请重新审阅，未恢复执行。")
+        self.collaboration.resume(item)
+        self.after = monotonic()
+        self.feed.refresh()
 
     def begin(self, text):
         """只接纳定稿。一次授权只允许启动一轮，轮内每步都要重新观察。"""

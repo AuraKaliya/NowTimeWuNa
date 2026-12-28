@@ -45,6 +45,9 @@ def quick(self, facts, text):
     if getattr(self.session, "lesson", None) is not None:
         self.panel.add("请先结束或放弃本次示范。", "hint")
         return
+    if text in ("保存检查点", "打开检查点"):
+        self.open_checkpoints(save=text == "保存检查点")
+        return
     if text == "整理工程经验":
         from nowtime.application.skills import discovery, run
         try:

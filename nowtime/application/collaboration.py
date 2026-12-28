@@ -121,6 +121,20 @@ class Collaboration:
                 self._missed.clear()
             return answer
 
+    def summary_for_save(self):
+        """取得待审阅的摘要副本，不允许从已关闭的共享读取。"""
+        with self.lock:
+            if self._closed:
+                raise DesktopError("共享已结束。")
+            return self.book.summary_for_save()
+
+    def resume(self, item):
+        """在当前共享锁内检查空任务并接纳历史线索。"""
+        with self.lock:
+            if self._closed or self._yielded or self._last:
+                raise DesktopError("共享或输入归属已变化，请重新核对。")
+            self.book.resume(item)
+
     def checkpoint(self, phase):
         """只允许本机生命周期更新进度，停止时不会触发恢复。"""
         with self.lock:

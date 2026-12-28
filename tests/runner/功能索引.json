@@ -100,7 +100,7 @@
   "TaskMemory": {
     "title": "任务上下文、恢复与流程偏好",
     "skills": ["nowtime-realtime"],
-    "paths": ["nowtime/application/task_memory.py", "nowtime/application/routines.py", "nowtime/application/skills/*", "nowtime/ui/skills.py", "nowtime/ui/references.py", "nowtime/adapters/apps/blender/examples.py"],
+    "paths": ["nowtime/application/task_memory.py", "nowtime/ui/checkpoints.py", "nowtime/application/routines.py", "nowtime/application/skills/*", "nowtime/ui/skills.py", "nowtime/ui/references.py", "nowtime/adapters/apps/blender/examples.py"],
     "l1": ["tests.actions.test_task_memory"],
     "l2": ["tests.actions.test_routines", "tests.actions.test_worklist", "tests.actions.test_skills", "tests.actions.test_software", "tests.actions.test_teaching", "tests.actions.test_references"],
     "tasks": ["HALT-*", "COOP-*"]

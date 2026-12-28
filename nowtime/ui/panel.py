@@ -410,7 +410,7 @@ class Panel(QWidget):
         self.task_menu = QMenu(self.task_button)
         self.task_menu.aboutToShow.connect(self._bind_tasks)
         self.task_actions = {}
-        for title in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "资料学习", "整理工程经验",
+        for title in ("查看任务进度", "保存检查点", "打开检查点", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "资料学习", "整理工程经验",
                       "我来教你", "结束示范", "放弃示范", "切换本次提前滚动"):
             action = self.task_menu.addAction(title)
             self.task_actions[title] = action
@@ -639,7 +639,7 @@ class Panel(QWidget):
         for key, action in self.task_actions.items():
             if key in ("结束示范", "放弃示范"):
                 action.setVisible(teaching)
-            elif key in ("我来教你", "专业技能库", "资料学习", "整理工程经验", "切换本次提前滚动"):
+            elif key in ("保存检查点", "打开检查点", "我来教你", "专业技能库", "资料学习", "整理工程经验", "切换本次提前滚动"):
                 action.setVisible(local and not teaching)
             else:
                 action.setVisible(not teaching)

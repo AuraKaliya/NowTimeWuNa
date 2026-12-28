@@ -103,6 +103,7 @@ class Companion(QObject):
             action = self.menu.addAction(caption, self.open_live if button is w.live else button.click)
             self.tray_routes.append((action, button))
         self.menu.addAction("资料学习…", self.open_references)
+        w.more.menu().addAction("打开任务检查点…", self.open_checkpoints)
         w.more.menu().addAction("资料学习…", self.open_references)
         self.menu.addAction("模型与偏好", self.preferences)
         self.menu.addMenu(w.pointer_menu)
@@ -716,6 +717,12 @@ class Companion(QObject):
             self.modal = None
             self.supersede_voice()
             dialog.deleteLater()
+
+    def open_checkpoints(self, *, save=False):
+        """只在任务空闲时审阅。打开摘要不会开始共享或请求模型。"""
+        from nowtime.ui.checkpoints import review
+
+        review(self, save)
 
     def open_skills(self, suggested=None):
         """只在任务空闲时审阅。关闭对话框后再次绑定当前授权，丢弃期间排队的旧语音。"""

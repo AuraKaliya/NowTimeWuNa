@@ -99,6 +99,33 @@ class Settings:
             raise ValueError("设置文件异常，请检查 data/settings.json。") from exc
 
 
+def read_checkpoints(prefs):
+    """用户打开检查点时才读取，与普通偏好和自动保存分开。"""
+    path = prefs.with_name("task-checkpoints.json")
+    if not path.exists():
+        return []
+    if path.stat().st_size > 512_000:
+        raise ValueError("检查点文件过大。")
+    data = json.loads(path.read_text("utf-8"))
+    if not isinstance(data, list) or len(data) > 24:
+        raise ValueError("检查点格式无效。")
+    return data
+
+
+def write_checkpoints(prefs, previous, items):
+    """在同一目录原子替换。拒绝覆盖审阅期间被别处更改的记录。"""
+    if len(items) > 24:
+        raise ValueError("已保存 24 个检查点，请先删除不再需要的记录。")
+    path = prefs.with_name("task-checkpoints.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(items, ensure_ascii=False, indent=2)
+    if read_checkpoints(prefs) != previous:
+        raise ValueError("检查点已更改，请重新打开。")
+    pending = path.with_suffix(".tmp")
+    pending.write_text(body, "utf-8")
+    pending.replace(path)
+
+
 def validate_rig(path):
     if not path.name.lower().endswith(".model3.json"):
         raise ValueError("请选择 Cubism 的 .model3.json 文件。")

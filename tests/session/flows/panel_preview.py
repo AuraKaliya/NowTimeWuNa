@@ -6,7 +6,7 @@ import os
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPixmap
@@ -203,6 +203,58 @@ def check_panel(app, panel, save):
     p.set_live(False)
     p.reset()
     assert not p.proposal.toPlainText() and not p.entry.toPlainText() and p.card.scene == "home"
+
+
+def check_checkpoints(app, panel, save):
+    """离屏检查审阅、持久化与接续。只对合成目录写入，确认前不修改任务。"""
+    from tempfile import TemporaryDirectory
+    from time import monotonic
+    from pathlib import Path
+    from nowtime.adapters.settings import read_checkpoints, write_checkpoints
+    from nowtime.application.session import Options, Session, ActionFence
+    from nowtime.ui.checkpoints import Review
+    from tests.support.session_frames import SRC
+
+    def session():
+        feed = Mock()
+        feed.history.return_value = ()
+        s = Session(Options(SRC, operate=True, autonomous=True), Mock(), lambda *_: feed)
+        # 模拟首帧确实晚于授权，不能依赖 Windows 在相邻调用之间推进系统时钟。
+        s.started -= 1
+        feed.latest.return_value = frame(1)
+        s.sample(monotonic())
+        return s
+
+    with TemporaryDirectory(dir=PROJECT_ROOT / "build") as root:
+        path = Path(root) / "settings.json"
+        c = SimpleNamespace(session=session(), panel=panel, prefs_path=path, closing=False, near=False,
+                            busy=False, working=False, pending=None, action_fence=ActionFence())
+        c.session.begin("检查产品目录，保留原件")
+        d = Review(c, True, [])
+        d.show()
+        d.notes.setPlainText("核对已导出的表格")
+        save(d, "保存检查点")
+        assert not read_checkpoints(path)
+        d.ok.click()
+        rows = read_checkpoints(path)
+        assert len(rows) == 1 and not path.exists()
+        c.session.close()
+        c.session = None
+        preview = Review(c, False, rows)
+        assert not preview.ok.isEnabled()
+        preview.reject()
+        c.session = session()
+        recall = Review(c, False, rows)
+        recall.show()
+        save(recall, "核对检查点")
+        assert not recall.ok.isEnabled() and recall.confirmed.isEnabled()
+        recall.confirmed.setChecked(True)
+        recall.ok.click()
+        assert c.session.collaboration.book.goal == "检查产品目录，保留原件"
+        assert not c.session.dialogue and not c.session.last_user
+        c.session.close()
+        write_checkpoints(path, rows, [])
+        assert read_checkpoints(path) == []
 
 
 def check_dialogs(app, panel, save):
@@ -535,6 +587,7 @@ def main():
           patch.object(dialogs, "check_credentials", side_effect=AssertionError("不访问服务"))):
         panel = Panel(Settings(pointer_mode="preview"))
         check_panel(app, panel, save)
+        check_checkpoints(app, panel, save)
         with sources([(1, "文稿编辑器"), (2, "任务清单")]):
             check_dialogs(app, panel, save)
         check_choices(app, panel, save)
