@@ -457,13 +457,17 @@ class SourceDialog(Dialog):
         super().__init__(panel, "协作设置")
         self.next_preset = None
         self.preset = Choice()
+        compact = self.width() < 490
+        if compact:
+            self.heading.itemAt(0).widget().hide()
         self.preset.setAccessibleName("输入与共享方式")
         for key, name in (("实时协作", "持续共享 · 文字或语音"), ("本机转写", "本机转写 · 选择服务"),
                           ("仅本次任务", "仅本次任务 · 逐步确认"), ("实时音画输入", "连续音画 · 交给实时模型")):
-            self.preset.addItem(name, key)
+            self.preset.addItem(key if compact else name, key)
         self.preset.setCurrentIndex(self.preset.findData(title))
         self.preset.currentIndexChanged.connect(self.change_preset)
-        self.heading.insertWidget(3, self.preset)
+        # Choice 允许挤压长文字。标题栏已有弹性空位，须显式给选择框分配剩余宽度。
+        self.heading.insertWidget(3, self.preset, 1)
 
     def change_preset(self):
         """更换预选项只更新设置页面，明确确认之前不开流。"""

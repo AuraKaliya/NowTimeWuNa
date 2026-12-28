@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QStyleOptionComboBox
 
 from nowtime.adapters.settings import Settings
 from nowtime.application.collaboration import Collaboration
@@ -275,6 +275,12 @@ def check_dialogs(app, panel, save):
             d.delete()
             d.connection.toggle.setChecked(False)
         else:
+            flush(app)
+            inside(d.preset, d.surface)
+            assert d.preset.width() >= 150 and d.preset.count() == 4
+            option = QStyleOptionComboBox()
+            d.preset.initStyleOption(option)
+            assert option.currentText == d.preset.currentText(), (option.currentText, d.preset.width())
             assert d.source.currentData() is None
             if cls is dialogs.DeepPicker:
                 save(d, name)
@@ -308,7 +314,13 @@ def check_dialogs(app, panel, save):
         inside(d.ok, d.surface)
         inside(d.dismiss, d.surface)
         assert d.surface.height() <= app.primaryScreen().availableGeometry().height()
-        d.dismiss.click()
+        if cls is dialogs.LivePicker:
+            # 已经选择了窗口和权限。切换只预选新的表单，旧表单绝不能被确认。
+            d.mode.setCurrentIndex(3)
+            d.preset.setCurrentIndex(d.preset.findData("仅本次任务"))
+            assert d.next_preset == "仅本次任务" and d.result() == 0 and d.result_options is None
+        else:
+            d.dismiss.click()
         assert not d.isVisible()
         d.deleteLater()
 

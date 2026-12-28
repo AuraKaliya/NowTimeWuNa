@@ -60,7 +60,7 @@ class Review(Dialog):
     def field(self, caption, height):
         """全部显示为纯文本，打开检查点时不接受编辑。"""
         self.main.addWidget(label(caption, "option"))
-        editor = QPlainTextEdit()
+        editor = QPlainTextEdit(objectName="reference")
         editor.setAccessibleName(caption)
         editor.setFixedHeight(height)
         editor.setReadOnly(not self.saving)
