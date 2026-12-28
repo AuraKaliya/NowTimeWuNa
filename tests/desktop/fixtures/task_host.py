@@ -13,11 +13,11 @@ from time import monotonic, sleep
 from unittest.mock import patch
 
 import win32api
+import win32con as wc
 import win32gui as gui
 import win32process
 
 from nowtime.adapters.windows import foreground, input_focus
-from nowtime.adapters.windows.startup import quiet_startup
 from nowtime.core.observation import Source
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -110,7 +110,10 @@ class Host:
         args = [str(TMP / "TaskControls.exe"), self.case] if self.wpf else [
             sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name(script)),
             "--fixture", self.case]
-        startup = quiet_startup() if self.case == "EXPLORE" or self.case in CANVAS else None
+        startup = None
+        if self.case == "EXPLORE" or self.case in CANVAS:
+            startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW,
+                                             wShowWindow=wc.SW_SHOWNOACTIVATE)
         self.proc = subprocess.Popen(args, cwd=ROOT, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      text=True, encoding="utf8", stderr=subprocess.DEVNULL)

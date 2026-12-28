@@ -13,7 +13,7 @@ def current(owner):
     """仅在本次单窗授权中选择目标。原生工具和视觉专项不得借道。"""
     s = owner.session
     if (not s or not s.options.autonomous or s.options.native or s.options.visual_explore
-            or not s.source or s.source.follow or s.source.peers or s.source.monitor or s.planner
+            or not s.source or s.source.follow or s.source.peers or s.source.monitor
             or s.stale or s.closed.is_set() or not owner.action_fence.released.is_set()):
         raise DesktopError("请单独共享已授权的专业窗口，使用实时协作或本机转写的自主操作。")
     frame = s.feed.latest(max_age=1.5)

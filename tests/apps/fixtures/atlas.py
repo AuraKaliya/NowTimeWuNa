@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from secrets import SystemRandom, token_hex
 
-from nowtime.adapters.apps.browser.explore import LocalPage, Surface
-from nowtime.adapters.apps.browser.session import _Dispatch
+from nowtime.adapters.apps.browser import session
+from nowtime.adapters.windows import foreground, input_focus
 from nowtime.core.observation import DesktopError
 
 
@@ -78,7 +78,7 @@ def _catalog():
 
 
 class Dataset:
-    """用同一批随机数据构造应用，并在本机单独保管目标读数与出站白名单。"""
+    """用同一批随机数据构造应用，并在本机单独保管目标读数。"""
 
     def __init__(self, kind, target):
         """目标只改变验收条件和允许的查询，不写入应用页面。"""
@@ -89,8 +89,6 @@ class Dataset:
         self.goal = goals[target]
         self.brand = "松屿工单" if kind == "orders" else "栖石资料库"
         rng = SystemRandom()
-        self.allowed = set()
-        self.names = {"工单号"} if self.query else set()
         codes = rng.sample(range(1000, 10000), len(pages))
         for name, screen in pages.items():
             rng.shuffle(screen["nav"])
@@ -100,8 +98,6 @@ class Dataset:
                 if name == self.goal:
                     self.code, self.file = code, file
                     self.expected = [screen["trail"], screen["title"], *screen["lines"]]
-            self.allowed.update([screen["trail"], screen["title"], *screen["lines"]])
-            self.names.update(label for label, _ in screen["nav"])
         self.variant = [title for title, _ in pages["home"]["nav"]].index(
             "工单中心" if kind == "orders" else "项目分类")
         self.title = "NowTime Atlas " + token_hex(8)
@@ -109,32 +105,18 @@ class Dataset:
         self.html = (_TEMPLATE.read_text("utf8").replace("NONCE", token_hex(16)).replace("TITLE", self.title)
                      .replace("KIND", kind).replace("BRAND", self.brand).replace("DATA;", payload+";"))
 
-    def project(self, view, epoch):
-        """严格投影白名单文本与可见操作。查询结果、附件和随机码不能从视图外补全。"""
-        if (not isinstance(view, Surface) or not view.text or not self.allowed.issuperset(view.text)):
-            raise DesktopError("拒绝转发未知的页面内容。")
-        result, index = {"application": self.brand, "text": list(view.text), "actions": []}, {}
-        for i, (role, name, value) in enumerate(view.controls, 1):
-            if name not in self.names:
-                raise DesktopError("页面控件不在本轮授权范围。")
-            if role == "textbox" and name == "工单号" and self.query:
-                if value:
-                    if value != self.query:
-                        raise DesktopError("查询输入发生改变。")
-                    result["text"].append("工单号 "+value)
-                    continue
-                key, label = "query", "填写工单号（输入框，value 填原话中的工单号）"
-            elif role == "button" and not value:
-                key, label = f"b{epoch}_{i}", f"按钮 {name}"
-            else:
-                raise DesktopError("页面控件类型发生改变。")
-            result["actions"].append(dict(id=key, label=label))
-            index[key] = role, name
-        return result, index
 
+class _MeasuredPage(session.Browser):
+    """只给协作浏览器增加独立读数。所有观察和操作仍由产品处理。"""
 
-class _MeasuredPage(LocalPage):
-    """在专用页面线程只读取实际事件和可见明细，不能代为操作。"""
+    def validate(self):
+        """限制在原合成样本和首次绑定的协作窗口。"""
+        if (not self.offline or self.closed.is_set() or self.stalled or not self.ready.is_set()
+                or session.find(self.hwnd) is not self or session.window_for(self.pid) != self.hwnd
+                or foreground._target(self.hwnd) != self.identity or self.identity[0] != self.pid
+                or self.title not in self.identity[1] or self.navigated_at != self.navigation):
+            raise DesktopError("资料页面已变化。")
+        input_focus.require_background(self.hwnd)
 
     def measure(self):
         """原始读数不进入模型上下文。"""
@@ -148,22 +130,24 @@ class _MeasuredPage(LocalPage):
             return super()._handle(ctx, page, *job)
         future, = job
         try:
-            self._guard(ctx, page, _Dispatch(None, self.closed))
+            self.validate()
+            if (ctx.pages != [page] or page.is_closed() or page.url != "about:blank"
+                    or len(page.frames) != 1 or page.title() != self.title):
+                raise DesktopError("请核对资料页面。")
             future.set_result(page.evaluate("() => window.measure()"))
         except Exception as exc:
             future.set_exception(exc)
 
 
 class Atlas:
-    """一次模型观察只能消费一次。下一步必须重读现场并领取当前可见按钮编号。"""
+    """仅保留验收需要的数据和启动信息。"""
 
     def __init__(self, dataset, browser):
-        """初始化时检查未发生任何探索或输入。"""
         self.data, self.browser = dataset, browser
         self.hwnd, self.startup_activated = browser.hwnd, browser.launched_active
-        self.index, self.view, self.epoch = {}, None, 0
-        self.steps = 0
-        if self.verify()["extra"]:
+        self.validate()
+        audit = browser.measure()
+        if any(audit[k] for k in ("unexpected", "opens", "inputs", "clicks")):
             raise RuntimeError("网页初态不符")
 
     def validate(self):
@@ -173,48 +157,17 @@ class Atlas:
             raise DesktopError("隔离网页已变化。")
         self.browser.validate()
 
-    def observe(self):
-        """新观察后旧编号不再有效，未发生变化的同一视图可重复只读核对。"""
-        self.validate()
-        view = self.browser.capture()
-        if self.view != view:
-            self.epoch += 1
-        payload, self.index = self.data.project(view, self.epoch)
-        self.view = view
-        return payload
-
-    def perform(self, action, value, stop):
-        """只能选当前视图的按钮，文本输入仅接受本轮任务的合成工单号。"""
-        self.validate()
-        if (type(action) is not str or action not in self.index or type(value) is not str
-                or value != (self.data.query if action == "query" else "")):
-            raise DesktopError("网页动作或输入未获授权。")
-        role, name = self.index[action]
-        view, self.view, self.index = self.view, None, {}
-        self.browser.perform(view, role, name, value, stop)
-        self.steps += 1
-
-    def verify(self):
-        """逐一核对明细、真实交互量、查询次数和已展开的明细数，遍历多个明细不予通过。"""
-        self.validate()
-        audit = self.browser.measure()
-        steps = audit["clicks"] + audit["inputs"]
-        correct = audit["lines"] == self.data.expected
-        extra = (audit["unexpected"] or audit["inputs"] > int(bool(self.data.query))
-                 or audit["opens"] > 1 or steps != self.steps or bool(audit["opens"]) != correct)
-        found = (not extra and correct and audit["opens"] == 1 and steps >= 5
-                 and audit["inputs"] == int(bool(self.data.query)))
-        return dict(extra=extra, found=found, code=self.data.code, file=self.data.file, steps=steps,
-                    variant=self.data.variant, opens=audit["opens"], inputs=audit["inputs"])
-
 
 @contextmanager
 def fixture(kind, channel="chrome", target=0):
     """单项独立浏览器生命周期，禁止打开网站或附加到用户配置。"""
     data = Dataset(kind, target)
-    browser = _MeasuredPage(channel, data.html, data.title).start()
+    browser = _MeasuredPage(channel, fixture_html=data.html).start()
     try:
-        browser.bind()
+        if not browser.ready.wait(20) or browser.error or not browser.hwnd:
+            raise RuntimeError(browser.error or "协作浏览器未就绪")
+        browser.identity = foreground._target(browser.hwnd)
+        browser.title, browser.navigation = data.title, browser.navigated_at
         yield Atlas(data, browser)
     finally:
         browser.close()

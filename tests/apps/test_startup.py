@@ -1,6 +1,5 @@
 """控制专用窗口首次显示的权限、会话身份和启动期间激活检查，不启动真实应用。"""
 
-import subprocess
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -25,14 +24,6 @@ class StartupTests(unittest.TestCase):
             patch.object(startup.win32process, "GetWindowThreadProcessId", return_value=(1, 2)))
         self.switch = self.enterContext(patch.object(startup.gui, "SetForegroundWindow",
                                                      side_effect=AssertionError("不得恢复前台")))
-
-    def test_new_info(self):
-        """每个受控启动请求独立指定显示参数，不修改已存窗口的状态。"""
-        normal = startup.quiet_startup()
-        hidden = startup.quiet_startup(hidden=True)
-        self.assertTrue(normal.dwFlags & subprocess.STARTF_USESHOWWINDOW)
-        self.assertEqual(normal.wShowWindow, startup.wc.SW_SHOWNOACTIVATE)
-        self.assertEqual(hidden.wShowWindow, startup.wc.SW_HIDE)
 
     def test_only_new_process(self):
         """禁止空 PID 扩大订阅，拒绝任何没有监测的启动。"""

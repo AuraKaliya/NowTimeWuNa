@@ -32,7 +32,7 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "lines": [
@@ -67,7 +67,7 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "lines": [
@@ -103,7 +103,7 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "lines": [
@@ -138,8 +138,8 @@
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
         "tests.apps.test_shelf.ShelfTests.test_changed_before_system_call",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite"
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files"
       ],
       "case": {
         "files": [
@@ -171,8 +171,8 @@
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
         "tests.apps.test_shelf.ShelfTests.test_changed_before_system_call",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite"
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files"
       ],
       "case": {
         "files": [
@@ -205,8 +205,8 @@
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
         "tests.apps.test_shelf.ShelfTests.test_changed_before_system_call",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite"
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files"
       ],
       "case": {
         "files": [
@@ -233,14 +233,14 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_matching_order_only"
+        "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions"
       ],
       "case": {
         "source": "orders",
@@ -267,14 +267,14 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_matching_order_only"
+        "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions"
       ],
       "case": {
         "source": "orders",
@@ -301,14 +301,14 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_wrong_project_refused_before_use"
+        "tests.actions.test_daily.DailyTests.test_wrong_project"
       ],
       "case": {
         "source": "catalog",
@@ -335,14 +335,14 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_wrong_project_refused_before_use"
+        "tests.actions.test_daily.DailyTests.test_wrong_project"
       ],
       "case": {
         "source": "catalog",
@@ -374,7 +374,7 @@
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_report_detail_and_visible_code"
+        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing"
       ],
       "case": {
         "source": "report",
@@ -407,7 +407,7 @@
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_report_detail_and_visible_code"
+        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing"
       ],
       "case": {
         "source": "report",
@@ -438,13 +438,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_workflow.WorkflowTests.test_no_unseen_data",
+        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -454,12 +454,12 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_matching_order_only",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions",
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "orders",
@@ -492,13 +492,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_workflow.WorkflowTests.test_no_unseen_data",
+        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -508,12 +508,12 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_wrong_project_refused_before_use",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily.DailyTests.test_wrong_project",
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "catalog",
@@ -548,13 +548,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_workflow.WorkflowTests.test_no_unseen_data",
+        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -564,12 +564,12 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_matching_order_only",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions",
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "orders",
@@ -603,13 +603,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_workflow.WorkflowTests.test_no_unseen_data",
+        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -619,12 +619,12 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_wrong_project_refused_before_use",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily.DailyTests.test_wrong_project",
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "catalog",
@@ -661,7 +661,7 @@
         "tests.actions.test_workflow.WorkflowTests.test_report_evidence",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_workflow.WorkflowTests.test_no_unseen_data",
+        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
@@ -670,9 +670,9 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_report_detail_and_visible_code",
-        "tests.actions.test_workflow_guard.ScopeTests.test_wait_for_all_sources",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing",
+        "tests.actions.test_daily.DailyTests.test_hide_writes_until_read",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "report",
@@ -717,9 +717,9 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "files": [
@@ -753,13 +753,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_workflow.WorkflowTests.test_no_unseen_data",
+        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -769,12 +769,12 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_wrong_project_refused_before_use",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily.DailyTests.test_wrong_project",
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "catalog",
@@ -816,7 +816,7 @@
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_workflow.WorkflowTests.test_no_unseen_data",
+        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
@@ -827,11 +827,11 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_report_detail_and_visible_code",
-        "tests.actions.test_workflow_guard.ScopeTests.test_wait_for_all_sources",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing",
+        "tests.actions.test_daily.DailyTests.test_hide_writes_until_read",
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "report",
@@ -879,7 +879,7 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_pause",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "lines": [
@@ -907,7 +907,7 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_atlas.ProjectTests.test_routes_without_oracle",
+        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
@@ -924,12 +924,12 @@
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_pause",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
         "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_atlas.ProjectTests.test_unapproved_content",
+        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_workflow_guard.ScopeTests.test_matching_order_only",
-        "tests.actions.test_workflow_guard.ScopeTests.test_copy_then_move",
-        "tests.actions.test_workflow_guard.ScopeTests.test_skip_existing_without_overwrite",
-        "tests.actions.test_workflow_guard.ScopeTests.test_final_selection_requires_all_lines"
+        "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions",
+        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
+        "tests.actions.test_daily.DailyTests.test_files",
+        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
       ],
       "case": {
         "source": "orders",

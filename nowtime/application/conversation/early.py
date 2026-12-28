@@ -43,7 +43,7 @@ def observation(session, frame, words, after, *, cfg=None):
     """从已授权的只读观察返回本轮事实，不把临时语音写入历史或发送给模型。"""
     snap = scope(session, frame, after)
     info = professional(snap)
-    if (snap and (info or not snap.capabilities) and not session.planner and not session.options.native
+    if (snap and (info or not snap.capabilities) and not session.options.native
             and not session.options.visual_explore and isinstance(getattr(cfg, "skills", None), list) and cfg.skills):
         from nowtime.application.skills.library import mentioned
         if clue := mentioned(cfg, snap, words):
@@ -89,7 +89,7 @@ class Navigation:
             self.reset()
             return "已关闭提前滚动。"
         info = source(s, s.feed.latest(max_age=1), s.after)
-        if (not info or s.options.native or s.planner or not s.source.vision or not hasattr(info[2], "early_scroll")
+        if (not info or s.options.native or not s.source.vision or not hasattr(info[2], "early_scroll")
                 or s.options.visual_explore):
             return "请在实时协作或本机转写中单独共享独立协作浏览器，开启画面与自主操作。"
         self.enabled = True
@@ -101,7 +101,7 @@ class Navigation:
         if not self.enabled or self.attempt or not words or not s:
             return
         fence = owner.action_fence
-        if (s.lesson or s.reviewing or s.planner or advice_only(words)
+        if (s.lesson or s.reviewing or advice_only(words)
                 or owner.busy or owner.working or owner.pending or owner.modal or not owner.listening
                 or not fence.released.is_set() or s.options.native or s.options.visual_explore):
             self.pending = None

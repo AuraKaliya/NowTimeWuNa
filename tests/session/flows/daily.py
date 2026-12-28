@@ -112,7 +112,7 @@ def share(c, ports, idle, *, canvas=False):
     if errors:
         raise errors[0]
     s = c.session
-    if (not s or s.options.canvas != canvas or not s.options.progressive or s.planner is not None or s.options.mic or s.source.vision
+    if (not s or s.options.canvas != canvas or not s.options.progressive or s.options.mic or s.source.vision
             or [w.hwnd for w in (s.source, *s.source.peers)] != handles):
         raise RuntimeError("共享窗口绑定或模型路径不符。")
     return s

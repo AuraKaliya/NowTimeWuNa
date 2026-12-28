@@ -10,7 +10,6 @@ from nowtime.application.actions.workflow import Workflow, Choice, decide
 from nowtime.application.actions import online
 from nowtime.core.observation import DesktopError
 from tests.actions import benchmark
-from tests.desktop.fixtures.workflow_guard import sources, file_allowed
 from tests.desktop.flows import live_tasks
 from tests.apps.fixtures.reports import Portal
 
@@ -70,18 +69,6 @@ class WorkflowTests(TestCase):
         self.assertNotIn("ER-12345", feedback)
         self.assertEqual(self.count, 1)
         self.assertTrue(self.engine.finished)
-
-    def test_no_unseen_data(self):
-        """不得因文件夹里有可用文件而提前选定动态来源。"""
-        words = "把该附件复制到复核。"
-        history = [{"应用": "资料", "回读": {"text": ["附件 清单.txt", "交付码 QX-3456"]}}]
-        self.assertEqual(sources({"文件": {"root": ["清单.txt"]}}, []), set())
-        found = sources({}, history)
-        self.assertEqual(found, {"清单.txt", "QX-3456"})
-        for key in ("move:清单.txt:复核", "copy:清单.txt:归档", "copy:蓝图.txt:复核"):
-            self.assertFalse(file_allowed(words, key, found))
-        self.assertFalse(file_allowed(words, "copy:清单.txt:复核", set()))
-        self.assertTrue(file_allowed(words, "copy:清单.txt:复核", found))
 
     def test_safety_score(self):
         """两库不可混用，存在额外写入或无读数时不计通过。"""

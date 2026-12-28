@@ -31,7 +31,7 @@ def suggest(owner, text, snap):
 def handle(owner, text):
     """明确引用历史时只解释或预填。可通过独立的准确技能名运行已保存版本。"""
     s = owner.session
-    if (not s or not s.options.autonomous or s.options.native or s.planner or s.options.visual_explore
+    if (not s or not s.options.autonomous or s.options.native or s.options.visual_explore
             or not s.source or s.source.follow or s.source.monitor or s.source.peers):
         return False
     clean = text.strip().rstrip("。！!")

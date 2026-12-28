@@ -152,8 +152,7 @@ class Session:
 
     interval = 10.0
 
-    def __init__(self, options, notify, factory=None, *, planner=None):
-        self.planner = planner
+    def __init__(self, options, notify, factory=None):
         self.session_id = uuid4().hex
         from nowtime.application.conversation.early import Navigation
         self.navigation = Navigation()

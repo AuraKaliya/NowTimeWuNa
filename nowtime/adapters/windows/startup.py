@@ -1,7 +1,6 @@
 """受控进程的非激活启动与前台核对。不锁定、不恢复、不切换用户焦点。"""
 
 import ctypes as c
-import subprocess
 from ctypes import wintypes as w
 
 import win32con as wc
@@ -9,14 +8,6 @@ import win32gui as gui
 import win32process
 
 from nowtime.core.observation import DesktopError, Takeover
-
-
-def quiet_startup(*, hidden=False):
-    """仅给能遵从首次显示方式的已知进程使用。调用方仍要实测启动期输入归属。"""
-    info = subprocess.STARTUPINFO()
-    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    info.wShowWindow = wc.SW_HIDE if hidden else wc.SW_SHOWNOACTIVATE
-    return info
 
 
 _foreground = wc.EVENT_SYSTEM_FOREGROUND
