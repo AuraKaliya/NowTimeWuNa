@@ -126,11 +126,26 @@ class LiveLink:
         if s is None or c.closing:
             return
         now = monotonic()
+        previous = s.continuity
         frame = s.sample(now) if s.feed else None
-        if s.closed.is_set() or (s.stale and not s.source.monitor):
+        if s.closed.is_set():
             self.fail("采样中断，未使用旧画面。")
             return
+        if s.stale or previous != s.continuity:
+            if self.listening_preview:
+                self.listening_preview.clear(c.panel)
+            c.panel.virtual_cursor(None, "")
+            if s.lesson is not None:
+                s.lesson = None
+                c.supersede_voice()
+                c.panel.add("示范观察中断，已丢弃本次示范。共享仍在继续。", "hint")
+                c.refresh()
         c.commands.publish()
+        if c.pending and not s.options.native and now - c.pending.snapshot.created > 60:
+            s.deferred = None
+            c.hold()
+            c.panel.add("上一步已超时，请重新说出要求。", "hint")
+            return
         if self.listening_preview:
             self.listening_preview.tick(c, now)
             if self.listening_preview.words:
@@ -140,7 +155,9 @@ class LiveLink:
         if s.stale:
             if c.deep:
                 c.deep.tick(now, None)
-            c.panel.wait_for_frame()
+            if s.options.native:
+                c.native.tick(None, s.options.mode, now)
+            c.panel.wait_for_frame(s.wait_reason)
             return
         mode = s.options.mode
         if frame and getattr(s, "visual_mark", None) is not None:
@@ -157,6 +174,9 @@ class LiveLink:
             from nowtime.application.skills.teaching import tick as teaching_tick
             teaching_tick(c, frame)
             return
+        if s.options.native:
+            # 原生请求有独立的票据与截止时间，过期检查优先于唤醒待执行项。
+            c.native.tick(frame, mode, now)
         if s.deferred is not None and s.feed.latest(max_age=1.5):
             token, proposal, automatic = s.deferred
             if token != c.generation or c.pending is not proposal or c.stop.is_set():
@@ -165,7 +185,6 @@ class LiveLink:
                 s.deferred = None
                 c.execute(automatic=automatic)
         if s.options.native:
-            c.native.tick(frame, mode, now)
             return
         if c.deep:
             c.deep.tick(now, frame)
@@ -177,10 +196,6 @@ class LiveLink:
             return
         if s.worklist is not None and not c.pending:
             advance(c, frame, now)
-            return
-        if c.pending and now - c.pending.snapshot.created > 60:
-            c.hold()
-            c.panel.add("上一步已超时，请重新说出要求。", "hint")
             return
         if (
             c.busy
@@ -232,6 +247,11 @@ class LiveLink:
         if kind == "navigation":
             s.navigation.deliver(c, *value)
             return
+        if s.in_flight:
+            latest = s.feed.latest(max_age=2.0)
+            if not latest or latest.continuity != s.in_flight.continuity:
+                s.stop_notice()
+                return
         if kind == "alert_error":
             if s.notice_stop is value:
                 s.stop_notice()

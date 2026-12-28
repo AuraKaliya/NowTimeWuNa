@@ -14,7 +14,7 @@ def read_command(words):
 
 
 def same_view(left, right):
-    if not left or not right:
+    if not left or not right or left.continuity != right.continuity:
         return False
     a, b = left.snapshot, right.snapshot
     return (

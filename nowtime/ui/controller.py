@@ -308,12 +308,15 @@ class Companion(QObject):
             state = "等待任务"
         elif self.session and self.session.notice_stop:
             state = "正在判断变化…"
+        typed = bool(self.deep and self.deep.audio_failed)
+        if typed and not state:
+            state = "文字输入"
         if not state:
             state = "正在听" if self.listening else "正在连接" if native or self.deep else "就绪"
         w.set_activity(state)
         if self.deep:
             provider = self.session.options.provider
-            service = (provider.model if provider else "仅本机") + " · 本机听写 · 文字回复"
+            service = (provider.model if provider else "仅本机") + (" · 文字输入" if typed else " · 本机听写") + " · 文字回复"
         elif native:
             service = native.engine.model
         else:
@@ -340,6 +343,9 @@ class Companion(QObject):
         if native:
             w.mic.setToolTip("关闭麦克风并结束音画共享")
             w.entry.setPlaceholderText("随时说话，或输入修改后的要求…")
+        elif typed:
+            w.mic.setToolTip("重新开启本机转写")
+            w.entry.setPlaceholderText("麦克风已关闭，请打字，Esc 结束共享…")
         elif self.deep:
             w.mic.setToolTip("关闭麦克风并结束本机转写")
             w.entry.setPlaceholderText("可随时说话或打字改口，Esc 结束…")
@@ -412,6 +418,8 @@ class Companion(QObject):
         if self.native.call or self.deep:
             if not enabled:
                 self.disarm()
+            elif self.deep and self.deep.audio_failed:
+                self.deep.retry_audio()
             return
         if not enabled and (self.busy or self.pending or self.working) and self.stop.is_set():
             self.hold()

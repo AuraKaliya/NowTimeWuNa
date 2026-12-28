@@ -73,7 +73,7 @@ def execute(c, automatic):
         c.panel.add("前一步尚未结束，请稍后重试。", "hint")
         return
     session = c.session
-    if session and session.source.monitor and not session.feed.latest(max_age=1.5):
+    if session and session.source and not session.feed.latest(max_age=1.5):
         # 只保留尚未交给执行线程的提议。恢复时仍走原有身份、画面与取消检查。
         session.deferred = (c.generation, item, automatic)
         session.feed.refresh()

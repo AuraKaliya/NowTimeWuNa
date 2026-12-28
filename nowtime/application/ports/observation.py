@@ -6,6 +6,11 @@ from nowtime.application.ports.registry import resolve
 
 
 class Feed(Protocol):
+    @property
+    def wait_reason(self) -> str:
+        """等待同一授权来源恢复的原因。正常采样时为空。"""
+        ...
+
     # 启动前按需启用已登记的业务观察。
     def inspect_objects(self, inspect): ...
     # 启动已授权的采集。

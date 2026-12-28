@@ -129,6 +129,17 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(copied[0].size, (16, 16))
         self.assertEqual(copied[0].getextrema(), ((255, 255),) * 3)
 
+    def test_display_read_error_preserves_only_the_same_grant(self):
+        """短时设备忙可以等待，系统明确拒绝访问必须终止。"""
+        with (patch.object(monitors, "monitor", return_value=(RECT, "测试显示器")),
+              patch.object(v, "_layers", return_value=[]),
+              patch.object(v, "_monitor_pixels", side_effect=(OSError("设备忙"), PermissionError("无权限")))):
+            with self.assertRaises(d.FrameMoved):
+                v._sample(None, DISPLAY, RECT, threading.Event(), 1)
+            with self.assertRaises(d.DesktopError) as result:
+                v._sample(None, DISPLAY, RECT, threading.Event(), 2)
+            self.assertNotIsInstance(result.exception, d.FrameMoved)
+
     def test_display_changes_abort(self):
         with (
             patch.object(monitors, "monitor", return_value=((0, 0, 10, 10), "其他屏幕")),
@@ -320,28 +331,43 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual([kind for kind, _ in events], ["frame", "error"])
 
     def test_watchdog_clears_frames(self):
-        release, failed = threading.Event(), threading.Event()
-        events = []
+        """超时使临时帧和历史失效。迟到返回不发布，不补开线程，再取同源新帧。"""
+        entered, release, recovered = threading.Event(), threading.Event(), threading.Event()
+        events, workers = [], set()
 
-        def slow(*_):
-            release.wait(2)
-            return _frame(1)
+        def slow(*args):
+            """使用事件控制真正的发布顺序。"""
+            workers.add(threading.get_ident())
+            if not entered.is_set():
+                entered.set()
+                release.wait(2)
+                return _frame(1, "过时")
+            return _frame(args[-1], "重新核对")
 
         def notify(kind, value):
-            events.append(kind)
-            failed.set()
+            """捕获异常和帧，检查没有收到过时图像。"""
+            events.append((kind, value))
+            recovered.set()
 
-        with (
-            patch.object(d, "_session"),
-            patch.object(v, "_sample", slow),
-            patch.object(v, "_TIMEOUT", 0.05),
-        ):
-            watch = v.Watch(WIN, notify).start()
-            self.assertTrue(failed.wait(1.5))
-            release.set()
-            self.assertTrue(watch.wait_closed())
-        self.assertEqual(events, ["error"])
-        self.assertIsNone(watch.latest())
+        with (patch.object(d, "_session"), patch.object(v, "_sample", slow),
+              patch.object(v, "_TIMEOUT", .06)):
+            feed = v.Watch(WIN, notify).start()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertFalse(recovered.wait(.32))
+                self.assertFalse(feed._stop.is_set())
+                self.assertIsNone(feed.latest())
+                self.assertFalse(feed.history())
+                self.assertIn("超时", feed.wait_reason)
+                release.set()
+                self.assertTrue(recovered.wait(1))
+                self.assertEqual(len(workers), 1)
+                self.assertEqual({(k, f.text) for k, f in events}, {("frame", "重新核对")})
+                self.assertFalse(feed.wait_reason)
+            finally:
+                release.set()
+                feed.close()
+                self.assertTrue(feed.wait_closed())
 
     def test_error_ends_share_and_clears_history(self):
         events = []

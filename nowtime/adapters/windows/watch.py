@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from nowtime.adapters.windows import input_focus, monitors
+from nowtime.adapters.windows import input_focus, monitors, privacy
 from nowtime.adapters.windows.monitors import list_monitors as list_monitors
 import base64
 import ctypes as c
@@ -29,7 +29,7 @@ from nowtime.core.observation import Source, Frame, Rect, WindowDetail
 _PERIOD = 0.2
 _TIMEOUT = 4.0
 _HISTORY = 20.0
-_MASK = (47, 49, 64)
+_MASK = privacy.COLOR
 
 
 @dataclass(frozen=True)
@@ -114,13 +114,16 @@ def _privacy_mask(api, layers, size, stop, *, origin=(0, 0), inspected=None):
 
 def _monitor_pixels(rect: Rect):
     left, top, right, bottom = rect
-    blit = c.windll.gdi32.BitBlt
+    blit = c.WinDLL("gdi32", use_last_error=True).BitBlt
     blit.argtypes = [w.HDC, c.c_int, c.c_int, c.c_int, c.c_int, w.HDC, c.c_int, c.c_int, w.DWORD]
 
     def paint(dest):
         dc = gui.GetDC(0)
         try:
+            c.set_last_error(0)
             if not blit(dest, 0, 0, right - left, bottom - top, dc, left, top, 0x40CC0020):
+                if c.get_last_error() == 5:
+                    raise PermissionError("屏幕读取权限已被拒绝。")
                 raise d.DesktopError("无法读取选定显示器，请检查屏幕权限。")
         finally:
             gui.ReleaseDC(0, dc)
@@ -146,6 +149,8 @@ def _screen(api, source, expected, stop, version):
     try:
         image = _monitor_pixels(rect)
     except (pywintypes.error, OSError, d.DesktopError) as exc:
+        if isinstance(exc, PermissionError) or getattr(exc, "winerror", None) == 5:
+            raise d.DesktopError("屏幕读取权限已被拒绝，请检查后重新选择。") from exc
         # 显示器暂时不可读时重试原来源。拔出或布局改变仍须重新选择。
         if monitors.monitor(source.monitor)[0] != expected:
             raise d.DesktopError("显示器配置已改变，请重新选择。") from exc
@@ -178,14 +183,29 @@ def _screen(api, source, expected, stop, version):
     image.paste(_MASK, (0, 0, *image.size), mask)
     if bound is not None:
         snap = present(bound, image)
-        return Frame(version, captured_at, False, snap.image, snap.text, snap, rect, title)
+        return Frame(version, captured_at, False, snap.image, snap.text, snap, rect, title,
+                     screen_mask=snap.denied if mask.getbbox() else b"")
     text = json.dumps({"显示器": title, "范围": "只读，深灰遮罩区域不可见"}, ensure_ascii=False)
-    return Frame(version, captured_at, False, d._jpeg(image), text, None, rect, title)
+    protected = mask.convert("1", dither=Image.Dither.NONE).tobytes() if mask.getbbox() else b""
+    return Frame(version, captured_at, False, d._jpeg(image), text, None, rect, title, screen_mask=protected)
+
+
+@dataclass(frozen=True)
+class _Bound:
+    """跨重试保留固定成员与跟随弹窗原有的身份检查。"""
+
+    scope: object
+    fixed: tuple
 
 
 def _sample(api, source, expected, stop, version):
     if source.monitor:
         return _screen(api, source, expected, stop, version)
+    fixed = ()
+    if isinstance(expected, _Bound):
+        fixed, expected = expected.fixed, expected.scope
+        for guard in fixed:
+            guard.verify()
     detail = None
     if source.peers:
         snap = expected.sample(api, source.vision, stop)
@@ -198,6 +218,8 @@ def _sample(api, source, expected, stop, version):
                               detail=data if source.vision else None)
             if snap.image and source.vision:
                 detail = WindowDetail(snap, data.getvalue())
+    for guard in fixed:
+        guard.verify()
     return Frame(version, snap.created, False, snap.image, snap.text, snap, snap.rect, snap.title, detail=detail)
 
 
@@ -248,6 +270,9 @@ class Watch:
         self._latest: Frame | None = None
         self._changes: deque[Frame] = deque(maxlen=6)
         self._deadline = 0.0
+        self._reason = ""
+        self._continuity = 0
+        self._expired = 0.0
         self._worker = threading.Thread(target=self._run, name="Windows observer", daemon=True)
         self._timer = threading.Thread(target=self._watchdog, name="Observer timeout", daemon=True)
 
@@ -266,8 +291,23 @@ class Watch:
             self._timer.start()
         return self
 
+    @property
+    def wait_reason(self):
+        """界面只读取受控提示，避免把窗口原文或异常堆栈作为共享状态。"""
+        with self._lock:
+            return self._reason
+
+    def _pause(self, reason):
+        """持锁撤回缓存，保留授权与唯一工作线程。连续失败只产生一次断点。"""
+        self._latest = None
+        self._changes.clear()
+        if not self._reason:
+            self._continuity += 1
+        self._reason = reason
+
     def _clear(self):
         self._stop.set()
+        self._reason = ""
         self._wake.set()
         self._latest = None
         self._changes.clear()
@@ -312,21 +352,31 @@ class Watch:
         self._emit("error", message)
 
     def _watchdog(self):
-        # PrintWindow can stall inside another application. Stop publishing even
-        # if the OS hasn't yet returned control of its DC to the worker.
-        while not self._stop.wait(0.25):
+        """原生采集可能卡在操作系统内。先停止发布，等原调用退出，绝不并发补开。"""
+        while not self._stop.wait(min(.25, _TIMEOUT)):
             with self._lock:
-                if time.monotonic() < self._deadline or self._stop.is_set():
-                    continue
-                if self.source.monitor:
-                    # 保留唯一工作线程，阻塞返回前不再持有或发布失效画面。
-                    self._latest = None
-                    self._changes.clear()
-                    self._deadline = time.monotonic() + _TIMEOUT
-                    continue
-                self._clear()
-            self._emit("error", "画面更新超时，已停止共享。")
-            return
+                now = time.monotonic()
+                if now >= self._deadline and not self._stop.is_set():
+                    self._expired = now
+                    self._pause("采集超时，等待原来源恢复")
+                    self._deadline = now + _TIMEOUT
+
+    def _retry(self, error, attempt):
+        """只响应可恢复采样异常。退避期间保留停止入口，不接受另一个窗口替代。"""
+        if isinstance(error, privacy.Hidden):
+            reason = "隐私保护中，等待安全画面"
+        elif isinstance(error, d.ScanLimit):
+            reason = "控件过多，请缩小共享范围"
+        elif isinstance(error, d.Unavailable):
+            reason = "原窗口暂不可用，等待恢复"
+        else:
+            reason = "画面变化中，正在恢复"
+        with self._lock:
+            if self._stop.is_set():
+                return
+            self._pause(reason)
+        delay = .15 if self.source.monitor else .06
+        self._stop.wait(min(1., delay * 2**min(5, attempt)))
 
     def _run(self):
         try:
@@ -341,22 +391,27 @@ class Watch:
                     from nowtime.adapters.windows.window_tree import Family
 
                     scope = Family(self.source.hwnd, self.source.pid, self.source.title)
-                version = 0
-                baseline = None
-                previous = None
+                if not self.source.monitor:
+                    from nowtime.adapters.windows.window_tree import Fixed
+                    scope = _Bound(scope, tuple(Fixed(s) for s in (self.source, *self.source.peers) if not s.follow))
+                version = failures = 0
+                previous = baseline = prior = None
                 while not self._stop.is_set():
                     self._wake.clear()
                     start = time.monotonic()
+                    with self._lock:
+                        self._deadline = start + _TIMEOUT
                     try:
                         frame = _sample(api, self.source, scope, self._stop, version + 1)
-                    except d.FrameMoved:
-                        self._stop.wait(0.15 if self.source.monitor else 0.05)
+                    except d.FrameMoved as exc:
+                        previous = baseline = None
+                        self._retry(exc, failures)
+                        failures += 1
                         continue
                     version += 1
                     if self._stop.is_set():
                         return
                     if frame.snapshot is not None and self._observe_input:
-                        prior = previous.snapshot.activity if previous and previous.snapshot else None
                         activity = input_focus.activity(frame.snapshot, prior)
                         if visits:
                             activity = visits.merge(frame.snapshot, activity)
@@ -380,20 +435,33 @@ class Watch:
                         or _different(baseline, thumb)
                         or _local_change(previous, frame)
                     )
-                    if changed:
-                        baseline = thumb
-                        frame = replace(frame, changed=True)
                     with self._lock:
                         if self._stop.is_set():
                             return
-                        self._deadline = time.monotonic() + _TIMEOUT
+                        now = time.monotonic()
+                        if start <= self._expired or now >= self._deadline:
+                            self._pause("采集超时，等待原来源恢复")
+                            previous = baseline = None
+                            continue
+                        if previous and previous.protection != frame.protection:
+                            self._pause("隐私保护范围已更新")
+                        if self._reason:
+                            previous, changed = None, True
+                        self._reason = ""
+                        failures = 0
+                        frame = replace(frame, changed=changed, continuity=self._continuity)
+                        self._deadline = now + _TIMEOUT
                         self._expire(frame.created)
                         if changed:
+                            baseline = thumb
                             # After a long idle period, retain the immediately preceding
                             # baseline as well as the new state for "what changed?".
                             if not self._changes and previous:
                                 self._changes.append(replace(previous, changed=True))
                             self._changes.append(frame)
+                        # 丢弃旧图不丢弃接管事实，迟到的采集不得替换最后一次有效活动。
+                        if self._observe_input and frame.snapshot is not None:
+                            prior = frame.snapshot.activity
                         self._latest = previous = frame
                     self._emit("frame", frame)
                     self._wake.wait(max(0.0, start + _PERIOD - time.monotonic()))

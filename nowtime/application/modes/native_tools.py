@@ -92,6 +92,7 @@ class Gate:
         self.bound_text = ""
         self.ticket = None
         self.snapshot = None
+        self.continuity = None
         self.steps = 0
         self.last = None
         self.until = 0
@@ -148,6 +149,7 @@ class Gate:
                         self.bound, self.bound_text = direct, self.final_text
                 if self.bound:
                     result["原话绑定操作"] = self.bound.action["type"]
+        self.continuity = frame.continuity
         self.ticket, self.snapshot = result["ticket"], snap
         return result
 
@@ -157,6 +159,9 @@ class Gate:
         if not token or not snap or args.get("ticket") != token or monotonic() - snap.created > 15:
             raise desktop.DesktopError("已忽略旧操作，请按最新指令重新观察。")
         self.ticket = self.snapshot = None
+        frame = self.session.feed.latest(max_age=1.5)
+        if not frame or frame.continuity != self.continuity:
+            raise desktop.DesktopError("画面曾中断，请重新观察。")
         action = {k: v for k, v in args.items() if k != "ticket"}
         from nowtime.application.actions.evidence import advice_only
 

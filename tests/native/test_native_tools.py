@@ -106,6 +106,16 @@ class NativeToolTests(unittest.TestCase):
         with self.assertRaisesRegex(desktop.DesktopError, "重复"):
             self.gate.propose(dict(action, ticket=self.gate.observe()["ticket"]))
 
+    def test_ticket_invalid_after_gap(self):
+        """内容完全相同也必须获取恢复后的新票据。"""
+        self.gate.arm("点击自动换行")
+        ticket = self.gate.observe()["ticket"]
+        self.feed.latest.return_value = replace(frame(2), continuity=1)
+        with self.assertRaises(desktop.DesktopError):
+            self.gate.propose(dict(ticket=ticket, type="click", id=1))
+        new = self.gate.observe()["ticket"]
+        self.assertIsNotNone(self.gate.propose(dict(ticket=new, type="click", id=1)))
+
     def test_closing_and_detached_targets(self):
         self.gate.arm("点击显示设置")
         f = frame(2)

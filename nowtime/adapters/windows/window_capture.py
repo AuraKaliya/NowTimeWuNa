@@ -173,13 +173,13 @@ class _Capture:
                 if mode == _PRINT and all(lo == hi for lo, hi in image.getextrema()):
                     continue
                 if mode == _GRAPHICS and not image.getbbox():
-                    raise DesktopError("工作窗口仅返回黑帧，无法确认画面是否可用。")
+                    raise FrameMoved("工作窗口仅返回黑帧，等待同一窗口恢复。")
                 self.mode = mode
                 if monotonic() >= end:
                     raise FrameMoved(_RETRY)
                 self.valid()
                 return image
-            raise DesktopError("未能取得工作窗口的有效画面，已停止操作。")
+            raise FrameMoved("未能取得工作窗口的有效画面，等待恢复。")
         finally:
             self.serial.release()
 

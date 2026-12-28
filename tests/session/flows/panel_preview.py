@@ -126,11 +126,14 @@ def check_panel(app, panel, save):
     owner = SimpleNamespace(panel=p, pending=None, listening=True)
     session = SimpleNamespace(source=True, latest_version=55, alerts=False, sent=0, collaboration=facts,
                               options=SimpleNamespace(autonomous=True))
-    room = SimpleNamespace(c=owner, s=session, local=None, preview=None, analysis=None,
+    room = SimpleNamespace(c=owner, s=session, local=None, preview=None, analysis=None, audio_failed=False,
                            started=0, voice_start=1, first_token=1.4, reused=0, draft=SimpleNamespace(joins=0))
     DeepRoom.tick(room, 95, sample)
     assert "暂停" in p.scope_text.text() and "采样" not in p.scope_text.text()
     assert all(t in p.scope_text.toolTip() for t in ("采样 55", "编辑模式", "首字 400 ms"))
+    room.audio_failed = True
+    DeepRoom.tick(room, 96, sample)
+    assert "文字输入" in p.scope_text.toolTip()
     assert p.task_button.isVisible()
     requests = []
     p.task_requested.connect(lambda facts, text: requests.append((facts, text)))
@@ -155,6 +158,14 @@ def check_panel(app, panel, save):
     p.wait_for_frame()
     p.scope_status("本机转写")
     assert "恢复" in p.scope_text.text() and not p.overlay.isVisible()
+    p.wait_for_frame("隐私保护中，等待安全画面")
+    assert "隐私" in p.scope_text.text() and p._frame is None and not p.scope_title.toolTip()
+    assert not p._cursor_position and not p.thumbnail.point and not p.detail.isVisible()
+    protected = replace(sample, snapshot=replace(sample.snapshot, redactions=((0, 0, 2, 2),)))
+    p.show_frame(protected, "自主操作", 0, False)
+    assert "遮挡" in p.scope_text.text() and "遮挡" in p.scope_text.toolTip()
+    p.show_frame(sample, "自主操作", 0, False)
+    assert "遮挡" not in p.scope_text.toolTip() and not p._waiting_frame
     p.set_live(False)
     assert not p.scope_text.text() and not p.scope_text.toolTip()
     p.reset()

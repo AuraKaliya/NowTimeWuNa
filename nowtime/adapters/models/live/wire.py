@@ -82,6 +82,7 @@ class Wire:
         self.frames = self.mic_bytes = 0
         self._encoding = None
         self._frame_start = 0.0
+        self._frame_continuity = 0
         self._next_frame = 0.0
         self._fault = None
 
@@ -229,6 +230,7 @@ class Wire:
                 self._next_frame = now + 0.05
                 return
             self._frame_start = frame.created
+            self._frame_continuity = getattr(frame, "continuity", 0)
             self._encoding = asyncio.create_task(asyncio.to_thread(video_image, frame.image))
             return
         if not self._encoding.done():
@@ -238,7 +240,8 @@ class Wire:
         if (
             self.closed.is_set()
             or monotonic() - self._frame_start > 1.5
-            or self.latest(max_age=1.5) is None
+            or (latest := self.latest(max_age=1.5)) is None
+            or getattr(latest, "continuity", 0) != self._frame_continuity
         ):
             return
         packets = self.codec.video(jpeg)

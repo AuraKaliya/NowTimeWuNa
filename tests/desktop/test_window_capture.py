@@ -267,6 +267,19 @@ class Scope(TestCase):
                 self.assertEqual([cap._REQUEST.unpack(x.args[1])[3] for x in self.read.call_args_list], [0, 1, 1])
                 grant.close()
 
+    def test_empty_image_can_recover_in_same_grant(self):
+        """无画面时丢弃整帧，同一授权恢复后再取有效图像。损坏报文仍须终止。"""
+        self.arm()
+        self.read.side_effect = [None, None, None, bytes(len(_SOLID)), _MARKED, _MARKED[:-1]]
+        for _ in range(2):
+            with self.assertRaises(FrameMoved):
+                foreground._client_pixels(17, _RECT)
+        self.assertEqual(foreground._client_pixels(17, _RECT).getpixel((0, 0)), (85, 23, 13))
+        with self.assertRaises(DesktopError) as caught:
+            foreground._client_pixels(17, _RECT)
+        self.assertNotIsInstance(caught.exception, FrameMoved)
+        self.legacy.assert_not_called()
+
     def test_missing_helper(self):
         """两类工作端均不允许在没有隔离进程时借用不可取消的主线程打印。"""
         self.helper.return_value = None

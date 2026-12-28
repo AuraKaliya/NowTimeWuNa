@@ -678,15 +678,17 @@ class Panel(QWidget):
         return QSize(min(self.WIDTH, area.width()), min(self.LIVE_HEIGHT if active else self.HOME_HEIGHT,
                                                        area.height() - 12))
 
-    def wait_for_frame(self):
-        """缺帧期间清除已经失效的图像，保留会话和用户停止入口。"""
+    def wait_for_frame(self, reason=""):
+        """立即清除旧图、标题和定位，等待期间保留对话与停止入口。"""
         self._waiting_frame = True
-        self.overlay.clear()
         self.thumbnail.clear()
         self._frame = None
-        self._update_focus()
-        self.scope_text.setText("画面暂时中断，正在恢复…")
-        self.scope_text.setToolTip("等待所选显示器的新画面，已发出的操作不会自动重试。")
+        self.virtual_cursor(None, "")
+        self.scope_title.setText("正在恢复共享画面")
+        self.scope_title.setToolTip("")
+        message = reason or "画面暂时中断，正在恢复"
+        self.scope_text.setText(message + "…")
+        self.scope_text.setToolTip(escape(message + "。等待原来源的新画面，已发出的操作不会自动重试。"))
 
     def scope_status(self, message="", details=""):
         """任务进展和操作条件优先于计时，完整进展与诊断仅在悬停时展开。"""
@@ -700,7 +702,6 @@ class Panel(QWidget):
 
     def show_frame(self, frame, mode, count, monitored, *, collaboration=None):
         """按共享范围更新缩略图和操作限度，切换窗口后不沿用上个插件的状态。"""
-        recovered = self._waiting_frame
         self._waiting_frame = False
         self._facts = collaboration
         prefix = f"{mode}  ·  " if not PATHS.work_session else f"工作桌面 {PATHS.work_session} · {mode} · "
@@ -714,8 +715,6 @@ class Panel(QWidget):
         if background != self._background:
             self._background = background
             self.virtual_cursor(self.thumbnail.point, self._cursor_label)
-        elif recovered:
-            self.show_pointer(self._cursor_position)
         snap = frame.snapshot
         if collaboration and snap:
             snap = collaboration.scoped(snap)
@@ -734,6 +733,11 @@ class Panel(QWidget):
         if progress:
             self._scope_note = progress.split("。")[0]
             self._scope_tip = "\n".join(filter(None, (progress, self._scope_tip)))
+        if getattr(frame.snapshot, "redactions", ()):
+            self._scope_note = "已遮挡敏感区域" + (" · " + self._scope_note if self._scope_note else "")
+            self._scope_tip = "\n".join(filter(None, ("敏感区域已在本机遮挡，仅共享其余内容。", self._scope_tip)))
+        elif getattr(frame, "screen_mask", b""):
+            self._scope_tip = "\n".join(filter(None, ("屏幕中的深灰区域已在本机遮挡。", self._scope_tip)))
         self.scope_status()
         pic = QPixmap()
         self._frame = None

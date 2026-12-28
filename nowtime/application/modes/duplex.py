@@ -91,8 +91,14 @@ class DeepRoom:
         self.vision = server() if provider == providers.LOCAL_VISION else None
         self.channel = (service("tool_calls").FlashSession(provider, local_server=self.vision)
                         if provider else None)
-        self.detector = TurnAudio() if session.options.early else None
-        self.io = DeepAudio(self.hear, observer=self.detector)
+        self.audio_failed = False
+        self._new_input()
+
+    def _new_input(self):
+        """每次显式开麦创建独立转写流，旧设备回调不能改变新流状态。"""
+        self.detector = TurnAudio() if self.s.options.early else None
+        stream = DeepAudio(lambda kind, value: self.hear(kind, value, source=stream), observer=self.detector)
+        self.io = stream
 
     def begin(self):
         c = self.c
@@ -110,12 +116,56 @@ class DeepRoom:
             self.vision.start()
         if self.channel:
             self.channel.warm()
-        if self.detector:
-            self.detector.start()
-        self.io.start()
+        self._start_input()
 
-    def hear(self, kind, value):
-        if self.closed.is_set():
+    def _start_input(self):
+        """本机转写故障只影响输入，已选择的来源与推理通道仍归原会话。"""
+        try:
+            if self.detector:
+                self.detector.start()
+            self.io.start()
+        except Exception:
+            self.hear("error", "无法启动本机转写。")
+
+    def retry_audio(self):
+        """只响应用户重新开麦，不等待或抢占仍在关闭的设备。"""
+        if not self.audio_failed or self.closed.is_set():
+            return
+        c = self.c
+        if not self.io.wait_closed(0) or (self.detector and not self.detector.wait_closed(0)):
+            with QSignalBlocker(c.panel.mic):
+                c.panel.mic.setChecked(False)
+            c.panel.add("正在释放麦克风，请稍后重试。", "hint")
+        else:
+            self._new_input()
+            self.audio_failed = False
+            self.voice_turns.supersede(reset=True)
+            self._start_input()
+        c.refresh()
+
+    def _lost_input(self, token, message):
+        """放弃不完整的语音与旧提议，在同一共享中保留键盘入口。"""
+        c = self.c
+        if not self.s.source:
+            c.link.fail(str(message))
+            return
+        self.audio_failed = True
+        self.io.close()
+        if self.detector:
+            self.detector.close()
+        self.supersede_voice()
+        self.s.navigation.reset()
+        c.listening = False
+        with QSignalBlocker(c.panel.mic):
+            c.panel.mic.setChecked(False)
+        if c.stop is token:
+            self.analysis.cancel()
+            c.hold()
+        c.panel.add(str(message) + " 已关闭麦克风，仍在共享。可打字或点击麦克风重试。", "hint")
+        c.refresh()
+
+    def hear(self, kind, value, *, source=None):
+        if self.closed.is_set() or self.audio_failed or (source is not None and source is not self.io):
             return
         stamp = None
         if kind in VoiceTurns.KINDS:
@@ -135,9 +185,16 @@ class DeepRoom:
                     self.cut_now()
                 stamp = stamp, self.voice_turns.sequence
         elif kind == "error":
-            with self.voice_turns.lock:
-                self.voice_turns.disarm()
-            self.cut_now()
+            # 先让排在 Qt 队列里的语音定稿失效，不能等界面收到设备故障。
+            stamp = self.c.stop
+            if self.c.deep is self:
+                stamp.set()
+            self.voice_turns.supersede(reset=True)
+            if self.preview:
+                self.preview.stop.set()
+            kind = "device_error"
+        elif kind == "listening":
+            stamp = self.io
         self.signal.emit(stamp, kind, value)
 
     def cut_now(self):
@@ -425,7 +482,7 @@ class DeepRoom:
             if c.reply is None:
                 c.reply = c.panel.add("…")
         elif kind in ("finish", "proposal", "check_activity"):
-            waiting = self.s.source and self.s.source.monitor and not self.s.feed.latest(max_age=1.5)
+            waiting = self.s.source and not self.s.feed.latest(max_age=1.5)
             if (kind == "proposal" and not isinstance(value, Worklist) and not waiting
                     and not self.s.same_scene(value)):
                 if (self.s.options.autonomous and self.channel and not job.local and not value.direct
@@ -444,7 +501,13 @@ class DeepRoom:
         if self.closed.is_set() or c.deep is not self or c.closing:
             return
         w = c.panel
-        if kind in VoiceTurns.KINDS:
+        if kind == "device_error":
+            self._lost_input(job, value)
+            return
+        if kind == "listening":
+            if self.audio_failed or (job is not None and job is not self.io):
+                return
+        elif kind in VoiceTurns.KINDS:
             epoch, sequence = job
             if epoch != self.voice_turns.epoch or sequence < self.dispatched:
                 return
@@ -549,7 +612,7 @@ class DeepRoom:
             self.discard_preview()
         secs = int(now - self.started)
         elapsed = f"{secs // 60:02d}:{secs % 60:02d}"
-        status = "本机转写"
+        status = "文字输入" if self.audio_failed else "本机转写"
         diagnostics = []
         if self.s.source:
             diagnostics.append(f"采样 {self.s.latest_version}")

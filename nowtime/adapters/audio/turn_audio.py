@@ -103,7 +103,8 @@ class TurnAudio:
     def close(self):
         self.closed.set()
 
-    def wait_closed(self):
+    def wait_closed(self, timeout=2):
+        """允许界面以零等待核实旧检测线程已经退出。"""
         if self._worker.is_alive():
-            self._worker.join(2)
+            self._worker.join(timeout)
         return not self._worker.is_alive()

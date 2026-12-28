@@ -13,10 +13,11 @@ _FIELD = (r"(?:密码|口令|密钥|令牌|验证码|助记词|私钥|银行卡(
           r"private[_ -]?key|otp|cvv|pin code|security code)(?![a-z]))")
 _ASSIGNMENT = re.compile(_FIELD + r"""["']?\s*(?:[:=]|为|是|\bis\b)\s*["']?[^\s"'<>]""", re.I)
 _VALUE = re.compile(
-    r"sk-[a-z0-9_-]{12,}|\bbearer\s+\S{8,}|-----BEGIN [A-Z ]{0,36}PRIVATE KEY-----|"
+    r"(?<![a-z0-9])sk-[a-z0-9_-]{12,}|\bbearer\s+\S{8,}|-----BEGIN [A-Z ]{0,36}PRIVATE KEY-----|"
     r"\b(?:gh[pousr]_|github_pat_|xox[baprs]-)[a-z0-9_-]{16,}|"
     r"\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}|"
     + _FIELD + r"\s+(?:[0-9]{4,}|(?=[a-z0-9_./+-]{12,})(?=[a-z0-9_./+-]*[0-9_./+-])[a-z0-9_./+-]+)", re.I)
+_INPUT = re.compile(_FIELD, re.I)
 _LABEL = re.compile(r"\s*" + _FIELD + r"\s*[:=]?\s*", re.I)
 
 
@@ -48,7 +49,8 @@ def sensitive(node, ui):
     if exposed(name) or exposed(node.CachedLocalizedControlType or ""):
         return True
     if node.CachedControlType in (50003, 50004):
-        if _SECRET.search(unicodedata.normalize("NFKC", name)):
+        field = unicodedata.normalize("NFKC", name)
+        if _INPUT.search(field) or _SECRET.search(field):
             return True
         value = node.GetCachedPropertyValueEx(ui.UIA_ValueValuePropertyId, True)
         if isinstance(value, str) and exposed(value):

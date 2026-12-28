@@ -194,6 +194,7 @@ class Session:
         self.after = 0.0
         self.sampled = self.started
         self.stale = False
+        self.continuity = 0
         self.deferred = None
 
     def start(self):
@@ -304,41 +305,67 @@ class Session:
             return plan
         return resolve("actions").resolve_local(frame, text)
 
+    @property
+    def wait_reason(self):
+        """旧观察适配器可不提供原因，仍受最新帧时效限制。"""
+        reason = getattr(self.feed, "wait_reason", "")
+        return reason if isinstance(reason, str) else ""
+
     def frame_for_turn(self, stop, since, fence=None):
-        """Wait for a frame captured after the previous action or change of intent."""
+        """待上一操作实际退出，再获取晚于改口和执行栅栏的同源画面。"""
         deadline = monotonic() + 3.5
         requested = None
         while not stop.is_set() and not self.closed.is_set():
-            if monotonic() > deadline and not self.source.monitor:
-                raise ValueError("等待前一动作或最新画面超时。")
             if fence is not None:
                 if not fence.released.wait(0.025):
+                    if monotonic() > deadline:
+                        raise ValueError("等待前一动作结束超时，未重试。")
                     continue
                 # Also handle release just before the replacement worker entered this loop.
                 since = max(since, fence.finished_at)
             frame = self.feed.latest(max_age=1.5)
             # A matching timestamp can be a pre-action frame on the same Windows clock tick.
             if frame is not None and frame.created > since:
-                history = tuple(f for f in self.feed.history() if f.version < frame.version)
+                history = tuple(f for f in self.feed.history()
+                                if f.version < frame.version and f.continuity == frame.continuity)
                 if not (stop.is_set() or self.closed.is_set()):
                     if self.options.autonomous and frame.snapshot:
                         snap = self.collaboration.scoped(frame.snapshot)
                         frame = replace(frame, snapshot=snap, autonomous=True, collaboration=self.collaboration.encode(snap))
                     return frame, history
+            # 已明确暂缺画面时维持可取消的等待，不能借此延长执行栅栏。
+            now = monotonic()
+            if self.wait_reason or self.stale:
+                deadline = now + 3.5
+            elif now > deadline and not self.source.monitor:
+                raise ValueError("等待最新画面超时。")
             if since != requested and hasattr(self.feed, "refresh"):
                 requested = since
                 self.feed.refresh()
             stop.wait(0.025)
         return None
 
+    def _forget_view(self):
+        """观察空档两侧不可拼接历史、定位标记或主动提醒。保留对话与已发动作的核验记录。"""
+        self.stop_notice()
+        self.last_change = self.baseline = None
+        self.visual_previous = self.visual_verified = self.visual_owner = self.visual_mark = None
+        self.navigation.pending = None
+        if self.navigation.attempt:
+            # 定稿仍需消费已发过的前缀，不能将同一句话当成新任务重放。
+            self.navigation.attempt.stop.set()
+
     def sample(self, now):
+        """取当前授权的新画面，界面两次轮询之间的短暂停顿同样重建基准。"""
         frame = self.feed.latest(max_age=2.0)
         if frame is None:
-            self.stale = now - self.sampled > 2.5
+            self.stale = self.stale or bool(self.wait_reason) or now - self.sampled > 2.5
             if self.stale:
-                self.stop_notice()
-                self.last_change = self.baseline = None
+                self._forget_view()
             return None
+        if self.stale or self.continuity != frame.continuity:
+            self._forget_view()
+            self.continuity = frame.continuity
         self.stale = False
         if frame.version == self.latest_version:
             return None
@@ -353,7 +380,7 @@ class Session:
             self.collaboration.note(status)
             if self.review.complete:
                 self.review = None
-        changes = self.feed.history()
+        changes = tuple(f for f in self.feed.history() if f.continuity == frame.continuity)
         change = frame if frame.changed else (changes[-1] if changes else None)
         if change is not None and (
             self.last_change is None or self.last_change.version < change.version
@@ -387,7 +414,7 @@ class Session:
         ):
             return None
         frame = self.feed.latest(max_age=1.25)
-        if frame is None:
+        if frame is None or frame.continuity != self.continuity:
             return None
         previous = self.baseline
         self.in_flight = change

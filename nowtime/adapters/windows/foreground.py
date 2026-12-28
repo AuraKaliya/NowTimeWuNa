@@ -34,6 +34,7 @@ from nowtime.adapters.windows.window import (
     _query_path as _query_path,
     _UNSAFE_EXES as _UNSAFE_EXES,
     _SECRET,
+    Unavailable as Unavailable,
     _clean,
     same_title,
     _rect,
@@ -178,18 +179,22 @@ _SCAN_BATCH = 1400
 _SCAN_LIMIT = 4 * _SCAN_BATCH
 
 
+class ScanLimit(FrameMoved):
+    """窗口过于复杂时保留会话，提示用户减少同时显示的内容。"""
+
+
 def _indices(nodes, strict, stop, started):
     """按缓存长度扩展本地核验，不把跨次枚举的元素拼成同一帧。"""
     size = nodes.Length
     if type(size) is not int or size < 0 or strict and size > _SCAN_LIMIT:
-        raise DesktopError("窗口控件过多，无法完整核对当前范围，请缩小共享范围。")
+        raise ScanLimit("窗口控件过多，无法完整核对当前范围，请缩小共享范围。")
     end = size if strict else min(size, _SCAN_BATCH)
     # FindAllBuildCache 是一次原生请求。超大缓存分批解码，逾时只丢弃整帧。
     def check():
         """大缓存包括原生采样时间，若已过期不再继续逐项解码。"""
         _checkpoint(stop)
         if size > _SCAN_BATCH and time.monotonic() - started >= 1.5:
-            raise FrameMoved("窗口控件较多，完整核验已过期。")
+            raise ScanLimit("窗口控件较多，完整核验已过期。")
 
     for base in range(0, end, _SCAN_BATCH):
         for index in range(base, min(base + _SCAN_BATCH, end)):
@@ -200,7 +205,7 @@ def _indices(nodes, strict, stop, started):
 
 
 def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None, areas=None):
-    """完整采集用于本机复核。普通快照仅保留一页，启用图像时仍检查后续敏感字段。"""
+    """完整采集用于本机复核。摘要容量不限制文字和图像的隐私核查。"""
     from nowtime.adapters.windows.window_tree import process
 
     _checkpoint(stop)
@@ -248,11 +253,12 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None, 
             if not delay or exc.hresult & 0xffffffff != 0x80004005:
                 raise
             _checkpoint(stop, delay)
-    omitted = not (vision or complete) and nodes.Length > _SCAN_BATCH
+    strict = vision or complete or areas is not None
+    omitted = not strict and nodes.Length > _SCAN_BATCH
     controls = []
     row_index = None
     x, y, right, bottom = rect
-    for i in _indices(nodes, vision or complete, stop, started):
+    for i in _indices(nodes, strict, stop, started):
         obj = nodes.GetElement(i)
         handle = int(obj.CachedNativeWindowHandle or 0) & 0xFFFFFFFF
         if handle and not within(hwnd, handle):
@@ -273,7 +279,7 @@ def _scan(api, hwnd, rect, vision, *, complete=False, stop=None, coverage=None, 
             continue
         if len(controls) >= SUMMARY_LIMIT and not file_view and not complete:
             omitted = True
-            if not vision:
+            if not strict:
                 break
             continue
         r = obj.CachedBoundingRectangle
@@ -343,7 +349,7 @@ def _bitmap(rect, draw):
     """Render exactly one physical-pixel rectangle into a worker-owned GDI bitmap."""
     width, height = rect[2] - rect[0], rect[3] - rect[1]
     if width * height > 32_000_000:
-        raise DesktopError("窗口太大，请缩小后重试。")
+        raise Unavailable("窗口太大，请缩小后重试。")
     # 32-bit, top-down DIB, independent of monitor color depth.
     info = (w.DWORD * 10)(40, width, -height, (32 << 16) | 1)
     dib = c.WinDLL("gdi32").CreateDIBSection
@@ -354,13 +360,13 @@ def _bitmap(rect, draw):
     try:
         bmp = dib(dest, info, 0, c.byref(bits), 0, 0)
         if not bmp or not bits:
-            raise DesktopError("无法创建截图位图。")
+            raise Unavailable("暂时无法创建截图位图。")
         try:
             old = gui.SelectObject(dest, bmp)
             try:
                 draw(dest)
                 if not c.windll.gdi32.GdiFlush():
-                    raise DesktopError("无法同步屏幕画面。")
+                    raise Unavailable("暂时无法同步屏幕画面。")
                 pixels = c.string_at(bits, width * height * 4)
             finally:
                 gui.SelectObject(dest, old)
@@ -389,12 +395,15 @@ def _print_pixels(hwnd, rect):
     """Print the selected client only. Never crop the whole display on failure."""
 
     def paint(dest):
+        c.set_last_error(0)
         if not _user.PrintWindow(hwnd, dest, 3):
-            raise DesktopError("目标窗口不支持截图，请关闭视觉后重试。")
+            if c.get_last_error() == 5:
+                raise DesktopError("未获窗口截图权限，请检查后重新选择。")
+            raise Unavailable("目标窗口当前无法截图，请还原窗口或关闭视觉。")
 
     image = _bitmap(rect, paint)
     if not image.getbbox():
-        raise DesktopError("窗口截图全黑，请关闭视觉后重试。")
+        raise Unavailable("窗口截图全黑，请还原窗口或关闭视觉。")
     return image
 
 
@@ -442,7 +451,8 @@ def _observe(api, hwnd, vision, *, expected=None, stop=None, strict_text=False, 
     except comtypes.COMError as exc:
         # UIA_E_ELEMENTNOTAVAILABLE。页面切换可能在读取缓存节点时令其失效。
         # 只废弃本次只读采样，交给既有同源重采和超时逻辑，不能重发任何输入。
-        if exc.hresult & 0xffffffff == 0x80040201:
+        # 元素正在消失、缓存重建、提供者忙、调用超时可重新取帧。拒绝访问不重试。
+        if exc.hresult & 0xffffffff in (0x80040201, 0x80004005, 0x8001010A, 0x80131505, 0x800705B4):
             raise FrameMoved("控件树正在更新。") from exc
         raise
     _checkpoint(stop)
@@ -512,7 +522,7 @@ def describe(snapshot: Snapshot, action: dict) -> str:
             or type(val) is not str
             or not 1 <= len(val) <= 200
             or not val.strip()
-            or _SECRET.search(val)
+            or _SECRET.search(val) or privacy.exposed(val)
             or _FORBIDDEN_TEXT.search(val.lstrip())
             or any(unicodedata.category(ch)[0] == "C" or ch in "\u2028\u2029" for ch in val)
         ):
@@ -685,6 +695,7 @@ def _check_node(node):
         or node.CurrentIsPassword
         or not node.CurrentIsEnabled
         or _SECRET.search(node.CurrentName or "")
+        or privacy.exposed(node.CurrentName or "")
         or _RISK.search(node.CurrentName or "")
         or _RISK.search(node.CurrentClassName or "")
     ):

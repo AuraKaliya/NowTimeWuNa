@@ -282,6 +282,14 @@ class Frame:
     autonomous: bool = False
     collaboration: str = field(default="", repr=False, compare=False)
     detail: WindowDetail | None = field(default=None, kw_only=True, repr=False, compare=False)
+    # 同一次共享内的连续观察段。缺帧或保护范围改变后旧缓存不能补入新段。
+    continuity: int = field(default=0, kw_only=True, repr=False, compare=False)
+    screen_mask: bytes = field(default=b"", kw_only=True, repr=False, compare=False)
+
+    @property
+    def protection(self):
+        """整屏按可见遮罩比较，单窗和组合按局部范围比较，仅用于本机缓存失效。"""
+        return self.screen_mask or getattr(self.snapshot, "redactions", ())
 
 
 def inside(point, box):

@@ -230,22 +230,18 @@ def _identity(hwnd, *, disabled=False):
     names = {}
     for item in path:
         cls = gui.GetClassName(item).casefold()
-        if (
-            cls in _IGNORED
-            or (item == root and cls == "windows.ui.core.corewindow")
-            or not gui.IsWindowVisible(item)
-            or gui.IsIconic(item)
-            or (not disabled and not gui.IsWindowEnabled(item))
-            or d._user.IsHungAppWindow(item)
-        ):
-            raise DesktopError("请先还原目标窗口，确认它可用且不属于终端或桌宠。")
+        if cls in _IGNORED or (item == root and cls == "windows.ui.core.corewindow"):
+            raise DesktopError("此类窗口不能共享。")
+        if (not gui.IsWindowVisible(item) or gui.IsIconic(item)
+                or (not disabled and not gui.IsWindowEnabled(item)) or d._user.IsHungAppWindow(item)):
+            raise d.Unavailable("原窗口已最小化、隐藏或暂时无响应。")
         pid = _pid(item)
         if pid not in names:
             names[pid] = process(pid)
     cloaked = w.DWORD()
     d._dwm.DwmGetWindowAttribute(root, 14, c.byref(cloaked), c.sizeof(cloaked))
     if cloaked.value:
-        raise DesktopError("该窗口位于其他桌面或已隐藏。")
+        raise d.Unavailable("该窗口位于其他桌面或已隐藏。")
     if hwnd != root and not _eligible_child(hwnd, root):
         raise DesktopError("请选择控件所属窗口。")
     owners = tuple(_owners(root))
@@ -355,6 +351,28 @@ class _Scope:
     title: str
 
 
+class Fixed:
+    """固定单窗和组合中的每个固定成员都要在采集前后匹配原进程及父链。"""
+
+    def __init__(self, source):
+        self.source = source
+        self.binding = None
+
+    def verify(self):
+        """窗口标题仍由采集器逐帧复查。缺帧不得重置已建立的绑定。"""
+        s = self.source
+        try:
+            if _pid(s.hwnd) != s.pid:
+                raise DesktopError("共享窗口已关闭或进程已改变，请重新选择。")
+            binding = process(s.pid)[0], _chain(s.hwnd), gui.GetClassName(s.hwnd)
+        except _ERRORS as exc:
+            raise DesktopError("无法核对原窗口，请重新选择。") from exc
+        if self.binding is None:
+            self.binding = binding
+        elif self.binding != binding:
+            raise DesktopError("原应用实例或窗口归属已改变，请重新选择。")
+
+
 class Family:
     """Explicit, per-watch grant for the selected window's own dialogs and new child processes."""
 
@@ -375,7 +393,11 @@ class Family:
             }
             self.path = _chain(hwnd)
             self._selected = self.origin
-            self._validate()
+            # 保留最初的出生时间和父链。首次 resolve 与后续采样都先核对授权。
+            try:
+                self._validate()
+            except FrameMoved:
+                pass
         except _ERRORS as exc:
             raise DesktopError("无法核对所选窗口及其父进程。") from exc
 

@@ -8,7 +8,7 @@ import time
 import unicodedata
 from ctypes import wintypes as w
 import win32gui as gui
-from nowtime.core.observation import DesktopError
+from nowtime.core.observation import DesktopError, FrameMoved
 
 
 _user = c.WinDLL("user32", use_last_error=True)
@@ -79,6 +79,10 @@ def same_title(a: str, b: str) -> bool:
     )
 
 
+class Unavailable(FrameMoved):
+    """原窗口仍存在，但当前状态不能采样。"""
+
+
 def _rect(hwnd):
     """观察与执行均使用目标窗口的物理像素，避免跨线程 DPI 虚拟化。"""
     old = _user.SetThreadDpiAwarenessContext(-4)
@@ -89,7 +93,7 @@ def _rect(hwnd):
         if old:
             _user.SetThreadDpiAwarenessContext(old)
     if width < 8 or height < 8:
-        raise DesktopError("窗口太小，请调整大小。")
+        raise Unavailable("窗口太小，请调整大小。")
     return x, y, x + width, y + height
 
 

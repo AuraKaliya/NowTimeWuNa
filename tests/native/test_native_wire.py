@@ -183,6 +183,35 @@ class WireTests(unittest.TestCase):
                 time.sleep(0.03)
             self.assertFalse(client.frames)
 
+    def test_encoding_cannot_cross_recovery(self):
+        """异步编码完成时来源已恢复，仍应丢弃上一段画面。"""
+        import asyncio
+
+        async def exercise():
+            """直接推动发送循环，两次调用之间模拟快速恢复。"""
+            before = SimpleNamespace(image=fixture(), created=time.monotonic(), continuity=0)
+            source = unittest.mock.Mock(return_value=before)
+            client = Wire(QWEN, "", [], source, lambda *_: None)
+            client.ready.set()
+            client.codec.video = unittest.mock.Mock(return_value=["video"])
+            client.pcm(UP)
+            await client._outgoing(None)
+            await client._encoding
+            source.return_value = SimpleNamespace(image=before.image, created=time.monotonic(), continuity=1)
+            client.pcm(UP)
+            await client._outgoing(None)
+            self.assertEqual(client.frames, 0)
+            client.codec.video.assert_not_called()
+            client.pcm(UP)
+            await client._outgoing(None)
+            await client._encoding
+            client.pcm(UP)
+            await client._outgoing(None)
+            self.assertEqual(client.frames, 1)
+
+        with patch("nowtime.adapters.models.live.wire._write"):
+            asyncio.run(exercise())
+
     def test_microphone_gap_does_not_splice_a_command(self):
         client = Wire(QWEN, "", [], latest, lambda *_: None)
         client.ready.set()

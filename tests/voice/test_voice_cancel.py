@@ -158,6 +158,43 @@ class DeepCancellation(TestCase):
         while self.events:
             self.room.accept(*self.events.pop(0))
 
+    @patch("nowtime.application.modes.duplex.QSignalBlocker")
+    def test_loss_keeps_authorized_view_and_requires_explicit_reopen(self, blocker):
+        """丢失语音先阻断已排队的指令，保留屏幕和文字，旧设备释放后才允许手动重开。"""
+        room, c = self.room, self.c
+        room.s.source = object()
+        room.hear("onset", True)
+        room.hear("final", "切换显示")
+        room.hear("error", "合成故障")
+        self.assertTrue(c.stop.is_set())
+        self.deliver()
+        c.direct.assert_not_called()
+        c.link.fail.assert_not_called()
+        c.hold.assert_called_once()
+        self.assertFalse(c.listening)
+        self.assertFalse(room.closed.is_set())
+        c.panel.mic.setChecked.assert_called_with(False)
+        old = room.io
+        old.wait_closed.return_value = False
+        Companion.listen(c, True)
+        self.assertTrue(room.audio_failed)
+        old.wait_closed.return_value = True
+        with patch("nowtime.application.modes.duplex.DeepAudio") as create:
+            Companion.listen(c, True)
+            create.return_value.start.assert_called_once()
+        self.assertFalse(room.audio_failed)
+        c.stop = Event()
+        room.hear("error", "旧设备迟到", source=old)
+        self.deliver()
+        self.assertFalse(c.stop.is_set())
+
+    def test_mic_only_loss_has_no_view_to_preserve(self):
+        """仅麦克风模式下不可悄悄启用屏幕共享。"""
+        self.room.s.source = None
+        self.room.hear("error", "设备断开")
+        self.deliver()
+        self.c.link.fail.assert_called_once()
+
     def test_manual_stop_retires_pending_final(self):
         self.c.supersede_voice.side_effect = self.room.supersede_voice
         self.room.hear("onset", True)

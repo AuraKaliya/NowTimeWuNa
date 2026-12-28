@@ -37,6 +37,17 @@ class FirstStep(TestCase):
         snap = replace(base.snapshot, image="synthetic", capabilities=(self.cap,), **fields)
         self.feed.latest.return_value = replace(base, snapshot=snap)
 
+    def test_gap_does_not_replay_first_step(self):
+        """缺帧时终止提前动作，保留已处理的前缀直到定稿到达。"""
+        self.nav.attempt = job = Mock()
+        job.stop.is_set.side_effect = lambda: job.stop.set.called
+        self.feed.latest.return_value = None
+        self.feed.wait_reason = "画面暂时不可用"
+        self.s.sample(monotonic())
+        self.assertTrue(job.stop.is_set())
+        self.assertEqual(self.nav.finish(self.owner, self.words), "")
+        self.assertIsNone(self.nav.attempt)
+
     def test_dynamic_read(self):
         live = ListeningPreview(self.s)
         live.revise(self.owner, self.words)

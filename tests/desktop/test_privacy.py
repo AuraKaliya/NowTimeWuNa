@@ -116,6 +116,23 @@ class Redaction(TestCase):
         with Image.open(BytesIO(frame.detail.jpeg)) as im:
             self.assertLess(max(im.getpixel((480, 60))), 100)
 
+    def test_text_tail_excludes_earlier_parent(self):
+        """摘要满后仍需看到遮罩依据，避免重叠容器把内容带回模型。"""
+        self.find.return_value = tree(control("包含未公开内容的容器"), *([self.other] * 129),
+                                      control("编辑", role=50004, password=True))
+        snap = d._observe(self.api, SOURCE.hwnd, False)
+        self.assertNotIn("未公开内容", snap.text)
+        self.assertTrue(snap.redactions)
+        self.grab.assert_not_called()
+
+    def test_custom_field_and_public_task_name(self):
+        """常见字段命名分隔符不能造成漏检，普通单词末尾也不代表凭据前缀。"""
+        self.find.return_value = tree(control("access_token", role=50004, value="示例"),
+                                     control("task-1234567890123456", (0, 280, 250, 340)))
+        snap = d._observe(self.api, SOURCE.hwnd, False)
+        self.assertNotIn("access_token", snap.text)
+        self.assertIn("task-", snap.text)
+
     def test_strict_executors_cannot_reuse_a_masked_surface(self):
         self.find.return_value = tree(control("隐私", password=True))
         with self.assertRaises(DesktopError):
@@ -131,6 +148,7 @@ class Redaction(TestCase):
             for operating in (False, True):
                 frame = watch._screen(self.api, watch.Source(monitor=8, interactive=operating), RECT, Event(), 1)
                 self.assertNotIn(CREDENTIAL, frame.text)
+                self.assertTrue(frame.protection)
                 with Image.open(BytesIO(base64.b64decode(frame.image))) as image:
                     self.assertLess(max(image.getpixel((490, 55))), 100)
                     self.assertGreater(min(image.getpixel((810, 140))), 220)
@@ -164,3 +182,92 @@ class Redaction(TestCase):
         with Image.open(BytesIO(base64.b64decode(group.image))) as image:
             self.assertLess(max(image.getpixel((450, 60))), 100)
             self.assertGreater(min(image.getpixel((450, 350))), 220)
+
+    def test_busy_and_stale_uia_are_recoverable_but_denial_is_not(self):
+        for code in (0x80004005, 0x80040201, 0x8001010A, 0x80131505):
+            self.find.side_effect = d.comtypes.COMError(code - 2**32, "暂不可读", None)
+            with self.assertRaises(FrameMoved):
+                self.observe()
+        self.find.side_effect = d.comtypes.COMError(-2147024891, "拒绝访问", None)
+        with self.assertRaises(d.comtypes.COMError):
+            self.observe()
+        self.grab.assert_not_called()
+
+    def test_blank_and_failed_single_window_can_recover(self):
+        with patch.object(d, "_bitmap", return_value=Image.new("RGB", (32, 32))), self.assertRaises(FrameMoved):
+            d._print_pixels(30, RECT)
+        with (patch.object(d, "_bitmap", side_effect=lambda rect, paint: paint(1)),
+              patch.object(d._user, "PrintWindow", return_value=False), self.assertRaises(FrameMoved)):
+            d._print_pixels(30, RECT)
+
+    def test_hidden_window_is_temporary_closed_window_is_terminal(self):
+        with (patch.object(window_tree.gui, "IsWindow", return_value=True) as exists,
+              patch.object(window_tree, "_chain", return_value=(30,)),
+              patch.object(window_tree.gui, "GetClassName", return_value="普通窗口"),
+              patch.object(window_tree.gui, "IsWindowVisible", return_value=True),
+              patch.object(window_tree.gui, "IsIconic", return_value=True)):
+            with self.assertRaises(FrameMoved):
+                window_tree.identify(30)
+            exists.return_value = False
+            with self.assertRaises(DesktopError) as result:
+                window_tree.identify(30)
+            self.assertNotIsInstance(result.exception, FrameMoved)
+
+    def test_same_source_after_unlocated_private_region_and_title_change(self):
+        import time
+        from nowtime.adapters.windows import privacy
+        from tests.desktop.test_watch import _frame
+
+        first, retrying, resume, ready = Event(), Event(), Event(), Event()
+        published = []
+
+        def sample(*args):
+            """先正常，再暴露无法定位的受保护区域，最后让新画面恢复。"""
+            if not first.is_set():
+                return _frame(args[-1], "旧画面")
+            if not resume.is_set():
+                retrying.set()
+                raise privacy.Hidden()
+            return _frame(args[-1], "恢复画面")
+
+        def post(kind, content):
+            """仅收集版本和短标识。"""
+            published.append((kind, content.text))
+            (first if len(published) == 1 else ready).set()
+
+        with (patch.object(d, "_session"), patch.object(watch, "_sample", side_effect=sample),
+              patch.object(watch, "_PERIOD", .01)):
+            feed = watch.Watch(SOURCE, post).start()
+            try:
+                self.assertTrue(retrying.wait(1))
+                until = time.monotonic() + .5
+                while feed.latest() and time.monotonic() < until:
+                    time.sleep(.005)
+                self.assertIsNone(feed.latest())
+                self.assertFalse(feed.history())
+                self.assertIn("隐私", feed.wait_reason)
+                resume.set()
+                self.assertTrue(ready.wait(1))
+                self.assertTrue(feed.latest().changed)
+                self.assertEqual([h.text for h in feed.history()], ["恢复画面"])
+                self.assertFalse(feed.wait_reason)
+            finally:
+                feed.close()
+                self.assertTrue(feed.wait_closed())
+
+    def test_reused_window_and_new_title_remain_terminal(self):
+        with (patch.object(window_tree, "process", return_value=(55, "绘制")) as proc,
+              patch.object(window_tree, "_chain", return_value=(30,)),
+              patch.object(window_tree.gui, "GetClassName", return_value="绘制"),
+              patch.object(window_tree, "_pid", return_value=21)):
+            guard = window_tree.Fixed(SOURCE)
+            guard.verify()
+            proc.return_value = (77, "绘制")
+            with self.assertRaises(DesktopError) as result:
+                guard.verify()
+            self.assertNotIsInstance(result.exception, FrameMoved)
+        with patch.object(d, "_target", return_value=(SOURCE.pid, "已打开另一文档")):
+            with self.assertRaises(DesktopError) as result:
+                self.observe()
+            self.assertNotIsInstance(result.exception, FrameMoved)
+        self.grab.assert_not_called()
