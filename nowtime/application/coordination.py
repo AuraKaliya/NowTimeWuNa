@@ -136,26 +136,17 @@ def hold(self):
     if self.native.call:
         self.native.abort(manual=True)
         return
-    # Interrupting a turn must not revoke the user's selected source, nor
-    # implicitly authorize a replacement action.
-    target = self.target
     if self.session:
         self.session.pause(self.steps, self.working, self.pending, self.text)
         self.session.after = monotonic()
     elif self.busy and self.question:
-        if target:
-            self.single_correction = self.question[-800:]
-        elif self.reply:
+        if self.reply:
             self.history += [
                 {"role": "user", "content": self.question},
                 {"role": "assistant", "content": self.text[:800] + "（被打断，按新指令继续）"},
             ]
             self.history = self.history[-16:]
     self.cancel()
-    if target:
-        self.target = target
-        self.label_target()
-        self.refresh()
 
 def cancel(self):
     """终止当前工作并使旧回调失效。"""
@@ -176,9 +167,9 @@ def cancel(self):
     self.reply = None
     self.busy = False
     self.activity = ""
-    self.target = self.pending = None
-    self.panel.target.setText(" ")
-    self.panel.target.setToolTip("取消窗口共享")
+    self.pending = None
+    if self.session and getattr(self.session, "once_active", False) is True:
+        self.link.end()
     self.steps = []
     self.panel.close_plan()
     self.panel.partial.hide()
@@ -192,13 +183,9 @@ def start(self, text):
     """开始一轮正式对话或桌面操作。"""
     if self.working or self.pending:
         return
-    target = self.target
     self.cancel()
     self.stop = threading.Event()
     self.busy = True
-    self.target = target
-    if target:
-        self.label_target()
     self.question = text
     self.panel.add(text, "user")
     self.text = ""
@@ -206,16 +193,6 @@ def start(self, text):
         self.session.begin(text)
         if not self.session.options.operate and not self.session.options.deep:
             self.reply = self.panel.add("…")
-        self.analyze()
-    elif target:
-        if self.single_correction:
-            self.question = (
-                "之前的任务已中断，请以最新指令为准，重新检查状态。原要求："
-                + self.single_correction
-                + "。最新指令："
-                + text
-            )
-            self.single_correction = ""
         self.analyze()
     else:
         self.activity = "正在想…"
@@ -229,11 +206,8 @@ def analyze(self):
     """按作用范围发起分析。"""
     self.activity = "正在读取窗口…"
     self.refresh()
-    if self.session:
-        self.link.request()
-        return
-    args = self.cfg.provider, self.target, self.question, self.steps.copy()
-    self.work(lambda stop, post: turns.plan(*args, stop, post))
+    self.link.request()
+
 
 def _mark(self, active, location, frame):
     """候选只留在本次预览，换帧、换轮、结束共享或超时任一发生即撤销。"""
@@ -412,7 +386,7 @@ def on_message(self, token, kind, value):
         self.panel.add(outcome or operations.receipt(value), "hint")
         if remember_outcome and self.session:
             self.session.remember("assistant", outcome)
-        limit = 12 if self.session else 6
+        limit = 6 if self.session and getattr(self.session, "once_active", False) is True else 12
         if len(self.steps) >= limit:
             if self.session:
                 self.session.complete("本轮到达步骤上限，请用户核实。")
@@ -431,7 +405,7 @@ def on_message(self, token, kind, value):
             active.complete(value, self.steps)
         self.cancel()
         self.panel.add(value)
-        if not active:
+        if active and getattr(active, "once_active", False) is True:
             self.panel.add("已停止共享。", "hint")
     elif kind == "error":
         skill_review.finish(self, kind)

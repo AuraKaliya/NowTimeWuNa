@@ -9,11 +9,10 @@ from nowtime.application.ports.registry import resolve as service
 from nowtime.application.conversation import awareness
 from nowtime.core import observation as desktop
 from nowtime.application.ports import models as providers
-from nowtime.application.ports.observation import observe
 from nowtime.application.conversation.awareness import context as context
 from nowtime.core.profiles import Provider
 
-from nowtime.core.actions import Target, Plan
+from nowtime.core.actions import Plan
 from nowtime.application.actions.evidence import advice_only, model_answer
 from nowtime.core.operations import FILES, REVIEWED, CONTROLS
 
@@ -89,35 +88,6 @@ def parse_action(answer):
         ):
             raise ValueError("没有可核实的结果。")
     return action
-
-
-def plan(
-    provider: Provider,
-    target: Target,
-    goal: str,
-    steps: list[str],
-    stop: threading.Event,
-    post: Callable,
-):
-    if stop.is_set():
-        return
-    snap = observe(target, stop)
-    if stop.is_set():
-        return
-    post("status", "正在分析窗口…")
-    task = json.dumps({"用户目标": goal, "已经执行的步骤": steps}, ensure_ascii=False)
-    observation = task + "\n本次观察数据：\n" + snap.text
-    content = observation
-    if snap.image:
-        content = [
-            {"type": "text", "text": observation},
-            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + snap.image}},
-        ]
-    messages = [
-        {"role": "system", "content": service("observation").ACTION_PROMPT},
-        {"role": "user", "content": content},
-    ]
-    _proposal(provider, messages, snap, steps, stop, post)
 
 
 def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, repair=True, frame=None, question=""):

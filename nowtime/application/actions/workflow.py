@@ -1,15 +1,12 @@
 """授权窗口组的分步探索。每一步重新读取界面，由模型选择一个当前操作，结果单独复核。"""
 
-from contextlib import nullcontext
 import json
 import re
 from dataclasses import dataclass
 from time import monotonic
 from typing import Protocol
-from uuid import uuid4
 
 from nowtime.application.actions.online import StructuredRequests
-from nowtime.application.ports.actions import ActionResult
 from nowtime.core.observation import DesktopError
 
 
@@ -118,13 +115,12 @@ class Workflow(StructuredRequests):
     planning = (STEP,)
     reviewing = (REVIEW,)
 
-    def __init__(self, guard, ports, fence, limit=16, *, execution=None):
+    def __init__(self, guard, ports, fence, limit=16):
         super().__init__(guard)
         self.ports = dict(ports)
         if isinstance(getattr(guard, "ports", None), dict) and (guard.ports.keys() != self.ports.keys()
                 or any(p is not guard.ports[name] for name, p in self.ports.items())):
             raise DesktopError("操作端口与本次授权不一致。")
-        self.execution = execution
         self.fence = fence
         self.limit = limit
         self.trace = []
@@ -166,36 +162,25 @@ class Workflow(StructuredRequests):
                 raise DesktopError("连续重复查看旧页，没有获得新信息。")
             self._pages.add(destination)
             return current
-        uid = uuid4().hex
-        self.fence.start(uid)
-        result = ActionResult(uid, "未发出", "未满足")
-        try:
-            self.guard.check(frame)
-            self.guard.authorize(choice, value, before[0], self.trace)
-            if stop.is_set():
-                raise DesktopError("本轮已停止。")
-            issue = self.execution
-            def submitted():
-                """以首次实际提交为界，绑定失败或让出时不增加计数。"""
-                nonlocal result
-                self.submissions += 1
-                result = ActionResult(uid, "可能已发出", "待核对")
+        self.guard.check(frame)
+        self.guard.authorize(choice, value, before[0], self.trace)
+        if stop.is_set():
+            raise DesktopError("本轮已停止。")
 
-            with issue(uid, choice, submitted) if issue else nullcontext(stop) as permit:
-                if not issue:
-                    submitted()
-                self.ports[choice.app].perform(choice.key, value, permit)
-                after, menu = self.see(stop)
-                if after == before[0] and menu == before[1]:
-                    raise DesktopError("未能观察到操作效果。")
-            result = ActionResult(uid, "已受理", "已满足")
-            self._pages.clear()
-            self._revisits = 0
-            self.trace.append({"应用": choice.app, "标识": choice.key, "操作": choice.label, "值": value,
-                               "回读": after[choice.app]})
-            return after, menu
-        finally:
-            self.fence.finish(result)
+        def submitted():
+            """只统计获得许可且实际发出的步骤。"""
+            self.submissions += 1
+
+        with self.guard.execution(self.fence, choice, submitted) as permit:
+            self.ports[choice.app].perform(choice.key, value, permit)
+            after, menu = self.see(stop)
+            if after == before[0] and menu == before[1]:
+                raise DesktopError("未能观察到操作效果。")
+        self._pages.clear()
+        self._revisits = 0
+        self.trace.append({"应用": choice.app, "标识": choice.key, "操作": choice.label, "值": value,
+                           "回读": after[choice.app]})
+        return after, menu
 
     def page_summary(self, states, words, answer=()):
         """仅在本次已展示的同帧页中选取相关读数。包含总数说明，不能把摘要当成所有证据。"""
@@ -230,8 +215,7 @@ class Workflow(StructuredRequests):
         current = self.see(stop)
         while True:
             states, choices = current
-            if self.execution:
-                choices = self.guard.planning_choices(states, choices, self.trace)
+            choices = self.guard.planning_choices(states, choices, self.trace)
             data = {"用户原话": words, "现场": states, "已生效历史": self.trace,
                     "菜单": {i: [c.app, c.label] for i, c in enumerate(choices, 1)}}
             data.update(self.page_summary(states, words))

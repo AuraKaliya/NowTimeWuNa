@@ -28,6 +28,34 @@ class SessionTests(unittest.TestCase):
         self.s.sample(self.t + at)
         return current
 
+    def test_coalesced_sample_wakeup_has_no_images(self):
+        """多个画面只排一个无载荷信号。取样与通知交错时下一帧仍能唤醒。"""
+        self.s.start(notify_frames=True)
+        for i in range(1, 12):
+            self.feed.latest.return_value = frame(i)
+            self.s.receive("frame", self.feed.latest.return_value)
+        self.s.notify.assert_called_once_with(self.s, "sample", None)
+        self.s.consume_signal()
+        self.assertEqual(self.s.sample(self.t).version, 11)
+        self.s.receive("gap", None)
+        self.assertEqual(self.s.notify.call_count, 2)
+        self.s.close()
+        self.s.consume_signal()
+        self.s.receive("frame", frame(12))
+        self.assertEqual(self.s.notify.call_count, 2)
+
+    def test_arrival_during_refresh_never_waits_for_next_timer(self):
+        """以同步重采模拟时间窗口，不依赖机器速度。"""
+        self.feed.latest.return_value = None
+        def refresh():
+            self.feed.latest.return_value = frame(2)
+            self.s.receive("frame", self.feed.latest.return_value)
+        self.feed.refresh.side_effect = refresh
+        with patch.object(self.s._arrival, "wait", side_effect=lambda _: self.assertTrue(self.s._arrival.is_set())):
+            self.assertEqual(self.s.frame_for_turn(threading.Event(), 0)[0].version, 2)
+        self.feed.refresh.assert_called_once()
+        self.s.notify.assert_not_called()
+
     def test_scope_and_commands(self):
         with self.assertRaises(ValueError):
             realtime.Options(watch.Source(monitor=1), operate=True)

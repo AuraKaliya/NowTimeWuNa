@@ -37,11 +37,14 @@ class LiveLink:
             from nowtime.application.routines import restore
 
             s.routines = restore(getattr(c.cfg, "routines", []))
-        w.set_live(True)
+        w.set_live(not options.once)
         c.dock()
         w.scope_title.setText("正在连接…")
         w.scope_text.setText("Esc 停止共享")
-        if options.source is None:
+        if options.once:
+            c.label_target()
+            tip = "提交后按需观察，每一步都要确认。任务结束或取消时停止共享。"
+        elif options.source is None:
             tip = "麦克风在本机转写，不读取屏幕。可直接说话或打字，按 Esc 结束。"
         elif options.operate:
             tip = "已开启连续导航。" if options.auto else "每步操作都会先征求确认。"
@@ -64,7 +67,7 @@ class LiveLink:
         if options.alerts:
             w.add("变化提醒已开启" + (" · " + options.topic if options.topic else "。"), "hint")
         try:
-            s.start()
+            s.start(notify_frames=True)
             self.owner.panel.end_live.setToolTip("关闭实时观察和麦克风 (Esc)")
         except Exception:
             self.fail("无法开始观察，请重新选择共享范围。")
@@ -238,6 +241,10 @@ class LiveLink:
         c = self.owner
         if s is not self.current or c.closing:
             return
+        if kind == "sample":
+            s.consume_signal()
+            self.tick()
+            return
         if kind == "error":
             self.fail(value)
             return
@@ -317,11 +324,7 @@ class LiveLink:
                         if not daily.run(s, provider, frame, goal, stop, post, fence, explain=explain):
                             explain()
                         return
-                    plan = s.resolve_local(frame, goal)
-                    if plan:
-                        post("proposal", plan)
-                        return
-                    if daily.run(s, provider, frame, goal, stop, post, fence):
+                    if daily.first_step(s, provider, frame, goal, stop, post, fence):
                         return
                 post("status", "正在看…" if mode == "chat" else "正在分析窗口…")
                 turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post)

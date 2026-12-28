@@ -356,10 +356,14 @@ class Watch:
         while not self._stop.wait(min(.25, _TIMEOUT)):
             with self._lock:
                 now = time.monotonic()
+                wake = False
                 if now >= self._deadline and not self._stop.is_set():
+                    wake = self._latest is not None
                     self._expired = now
                     self._pause("采集超时，等待原来源恢复")
                     self._deadline = now + _TIMEOUT
+            if wake:
+                self._emit("gap", None)
 
     def _retry(self, error, attempt):
         """只响应可恢复采样异常。退避期间保留停止入口，不接受另一个窗口替代。"""
@@ -374,7 +378,10 @@ class Watch:
         with self._lock:
             if self._stop.is_set():
                 return
+            wake = self._latest is not None
             self._pause(reason)
+        if wake:
+            self._emit("gap", None)
         delay = .15 if self.source.monitor else .06
         self._stop.wait(min(1., delay * 2**min(5, attempt)))
 

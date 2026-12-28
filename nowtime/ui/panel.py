@@ -476,7 +476,7 @@ class Panel(QWidget):
             "实时音画输入", "把声音和画面共享给千问，文字回复", "native", "#8D4FC4", "#E1C5FF"
         )
         self.control = shortcut(
-            "单次操作", "选好窗口，每一步都由你确认", "pointer", "#107D80", "#AEEAE9"
+            "仅本次任务", "按需观察，每步确认，结束后自动停止共享", "pointer", "#107D80", "#AEEAE9"
         )
         for i, action in enumerate((self.dictation, self.control, self.connect_model)):
             if i:
@@ -541,9 +541,9 @@ class Panel(QWidget):
         self.entry.submit.connect(self.redirect)
         edit.addWidget(self.entry)
         bar = box(gap=2)
-        self.talk = self.mic = btn("开启麦克风", "mic", " 麦克风", "mic", check=True)
+        self.mic = btn("开启麦克风", "mic", " 麦克风", "mic", check=True)
         self.mic.toggled.connect(self.mic_state)
-        self.screen = btn("选择窗口或屏幕进行单次操作", "screen")
+        self.screen = btn("仅为本次任务选择窗口或屏幕", "screen")
         self.live = btn("实时协作 · 选择共享范围", "live", check=True)
         self.native = btn("实时音画输入", "native", check=True)
         self.deep = btn("本机转写 · 选择模型或仅本机", "deep", check=True)
@@ -554,7 +554,7 @@ class Panel(QWidget):
         self.entries = (
             ("实时协作", "live", self.live, self.cooperate),
             ("本机转写", "deep", self.deep, self.dictation),
-            ("单次操作", "pointer", self.screen, self.control),
+            ("仅本次任务", "pointer", self.screen, self.control),
             ("实时音画输入", "native", self.native, self.connect_model),
         )
         for caption, glyph, button, home in self.entries:

@@ -37,11 +37,13 @@ class SessionView:
         c = self.owner
         s = c.session
         observation_state = "未共享"
-        if s and s.feed:
+        if s and getattr(s.options, "once", False) is True:
+            observation_state = "按需观察" if s.once_active else "等待任务"
+        elif s and s.feed:
             observation_state = "等待恢复" if s.stale else ("观察中" if s.latest_version else "等待首帧")
         return SessionState(
             s.session_id if s else self.chat_id, self.generation,
-            s.options.mode if s else ("单次" if c.target else "对话"), c.busy,
+            s.options.mode if s else "对话", c.busy,
             self.pending.action_id if self.pending else None, observation_state,
             c.cfg.pointer_mode, not c.action_fence.released.is_set(),
             s.collaboration.status() if s and s.options.autonomous else "",

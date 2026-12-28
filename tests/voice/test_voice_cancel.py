@@ -75,7 +75,7 @@ class VoiceCancellation(TestCase):
         c.supersede_voice = lambda: Companion.supersede_voice(c)
         Companion.receive_audio(c, "partial", "更改")
         old = c.audio.emit.call_args.args
-        Companion.input(c, "显示行号")
+        Companion.submit(c, "显示行号")
         c.stop = Event()
         Companion.checked_audio(c, *old)
         c.on_audio.assert_not_called()

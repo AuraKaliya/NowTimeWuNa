@@ -81,6 +81,10 @@ class NativeToolTests(unittest.TestCase):
         self.assertNotIn("ticket", self.gate.observe())
         NativeHub._caption(hub, call, "heard_end", "看一下就好")
         self.assertEqual(self.gate.final_text, "看一下就好")
+        self.assertEqual(self.session.last_user, "看一下就好")
+        before = self.session.after
+        NativeHub._caption(hub, call, "heard_end", "看一下就好")
+        self.assertEqual(self.session.after, before)
         self.feed.refresh.assert_called_once()
         with self.assertRaises(desktop.DesktopError):
             self.gate.observe()

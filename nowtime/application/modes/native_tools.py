@@ -99,10 +99,18 @@ class Gate:
 
     def arm(self, text=""):
         self.retire()
-        self.final_text = text
-        self.session.collaboration.begin(text if self.session.options.autonomous else "")
         self.armed = self.session.options.operate
         self.until = monotonic() + 50
+        if text:
+            self.confirm(text)
+
+    def confirm(self, text):
+        """一次定稿只接纳一次。声起与临时字幕没有任务修订权。"""
+        if not text or self.final_text:
+            return
+        self.ticket = self.snapshot = None
+        self.final_text = text
+        self.session.begin(text)
 
     def check(self):
         if not self.armed or monotonic() > self.until or self.session.closed.is_set():

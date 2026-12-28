@@ -308,7 +308,8 @@ class ExploreTests(unittest.TestCase):
         self.snap = frame(*(node(f"资料{i}目录", i) for i in range(130)))
         port = x.DesktopSurface(self.snap, "浏览所有目录")
         guard = SimpleNamespace(ports={"窗口": port}, check=Mock(), authorize=Mock())
-        flow = Workflow(guard, guard.ports, Mock(), execution=Mock())
+        guard.execution = Mock()
+        flow = Workflow(guard, guard.ports, Mock())
         flow.until = monotonic() + 30
         first = flow.see(self.stop)
         choice, = (c for c in first[1] if c.observation)
@@ -328,7 +329,7 @@ class ExploreTests(unittest.TestCase):
         self.assertEqual(flow.see(self.stop)[0]["窗口"]["覆盖"]["当前页"], 1)
         self.assertEqual((flow.submissions, flow.trace), (0, []))
         flow.fence.start.assert_not_called()
-        flow.execution.assert_not_called()
+        guard.execution.assert_not_called()
         self.submit.assert_not_called()
 
     def page_workflow(self, *, limit=20):
@@ -337,6 +338,8 @@ class ExploreTests(unittest.TestCase):
         port = x.DesktopSurface(self.snap, "浏览所有目录", limit=limit)
         guard = SimpleNamespace(ports={"窗口": port}, check=Mock(), authorize=Mock(),
                                 checkpoint=Mock(), answer=Mock())
+        guard.planning_choices = lambda states, menu, trace: menu
+        guard.execution = lambda fence, choice, submitted: nullcontext(submitted() or self.stop)
         return Workflow(guard, guard.ports, Mock(), limit=1)
 
     def test_observations_do_not_use_the_last_action(self):

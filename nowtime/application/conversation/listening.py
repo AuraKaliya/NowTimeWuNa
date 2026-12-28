@@ -1,6 +1,7 @@
 """持续输入与只读预览的共享状态。定稿后由各会话模式独立调度。"""
 
 from threading import Lock
+from weakref import ref
 from time import monotonic
 
 from nowtime.application import session as realtime
@@ -115,6 +116,7 @@ class ListeningPreview:
         self.words = ""
         self.deadline = self.requested = 0.0
         self.mark = None
+        self._checked = None
         self.summary = ""
 
     def clear(self, panel):
@@ -124,20 +126,21 @@ class ListeningPreview:
             panel.preview_text("")
         if self.mark is not None:
             panel.virtual_cursor(None, "")
-        self.mark = None
+        self.mark = self._checked = None
         self.words = ""
 
     def revise(self, owner, words):
         """改口立即撤下旧标记。缺帧时主动请求新观察，限制刷新频率。"""
-        self.clear(owner.panel)
         s = self.session
-        if not words or not s.feed or s.closed.is_set() or owner.session is not s:
+        text = str(words).strip()[-2000:] if words else ""
+        if not text or not s.feed or s.closed.is_set() or owner.session is not s:
+            self.clear(owner.panel)
             return
         if s.visual_mark:
             s.visual_mark = None
             owner.panel.virtual_cursor(None, "")
         now = monotonic()
-        self.words = str(words).strip()[-2000:]
+        self.words = text
         self.deadline = now + 3.0
         if now - self.requested >= 0.35:
             self.requested = now
@@ -158,8 +161,15 @@ class ListeningPreview:
         after = max(s.after, fence.finished_at)
         frame = s.feed.latest(max_age=1.0)
         hit, summary = None, ""
+        checked = None
         if (frame and not s.stale and frame.version == s.latest_version and fence.released.is_set()
                 and frame.created > after and (frame.snapshot is None or s.observes(frame.snapshot))):
+            # 同帧的新词要立即查，重复心跳无需重新定位。异步识字仍可在原帧上补回结果。
+            if not (owner.deep and owner.deep.local.reader):
+                if (self._checked and self._checked[0]() is frame
+                        and self._checked[1:] == (self.words, after)):
+                    return
+                checked = (ref(frame), self.words, after)
             if s.options.autonomous and frame.snapshot:
                 from nowtime.application.conversation.early import observation
                 summary = observation(s, frame, self.words, after, cfg=getattr(owner, "cfg", None)) or ""
@@ -168,6 +178,7 @@ class ListeningPreview:
                     and (not frame.snapshot or frame.snapshot.created > after)):
                 # OCR 只可提供临时位置，不将识别内容加入模型历史。
                 hit = owner.deep.local.resolve(self.words, frame, final=False)
+        self._checked = checked
         if self.summary != summary:
             self.summary = summary
             panel.preview_text(summary)

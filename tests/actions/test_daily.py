@@ -111,12 +111,16 @@ class DailyTests(TestCase):
         """进入执行器后、首次实际按下前检测到接管，既不计为写入也不能留未决回执。"""
         grant = daily.Grant(self.session, self.frame, self.words, self.stop)
         grant.ports = {"窗口": self.port}
-        engine = daily.Workflow(grant, grant.ports, self.fence, execution=grant.execution)
+        engine = daily.Workflow(grant, grant.ports, self.fence)
+        collaboration = self.session.collaboration
+        finished = self.enterContext(patch.object(collaboration, "finished", wraps=collaboration.finished))
         self.port.perform.side_effect = Takeover("选区已变化")
         with self.assertRaises(Takeover):
             engine.plan(self.session, self.provider, self.frame, self.words, self.stop, self.post)
         self.assertEqual(engine.submissions, 0)
         self.assertEqual(self.fence.last.submission, "未发出")
+        self.assertIs(self.fence.last, finished.call_args.args[0])
+        self.assertEqual(self.fence.last.effect, "未满足")
         self.assertFalse(self.session.collaboration.book.pending)
 
     def test_review_loses_ownership(self):

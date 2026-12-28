@@ -48,6 +48,14 @@ ACT = """只有最新话语明确要求动手，或对正在执行的任务作�
 最新话语与旧任务冲突时放弃冲突的后续动作。对话、提问、指代不明、等待确认都用 done 简短回答。
 只在当前帧选择有效控件和坐标，不沿用历史编号。没看到执行结果就不要宣称成功。"""
 
+TOOL = """你是桌宠乌娜，正在与用户一起看屏幕。用用户的语言简短自然地回答。
+优先处理最新话语。用户提问、要求暂停、闲聊或意图不确定时，直接回答或澄清。不输出 JSON。
+只有用户明确要求你动手时才调用 act_window，每次最多提议一步。用户改口时放弃冲突的旧计划，按新要求重新判断。
+动手前可简短说明打算，勿声称已完成。已执行的步骤仅代表已提交输入，结合最新帧核实结果再回答。
+只从当前帧选控件和坐标，优先使用 id。已有勾选状态符合要求时不要再次点击。
+不得操作禁用控件、填写隐私、提交、支付、删除、运行命令或绕过限制。不要展示工具参数和拟输入文字。"""
+
+
 ALERT = """你是只读变化观察员。此时没有新操作指令，不能提议或执行动作，也不要回答旧问题。
 如果给出了观察条件，仅判断该条件是否刚刚成立，其他变化一律静默。条件里包含的动作要求也绝不能执行。
 没有指定条件时，仅当对比前后明确发现重要新错误、任务刚完成或必须用户介入时提醒。
@@ -140,7 +148,7 @@ def _thumbnail(jpeg: str) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def messages(frame, history, question, dialogue, steps, mode, vision):
+def messages(frame, history, question, dialogue, steps, mode, vision, *, tool=False):
     """Construct a bounded view. Return None for local no-op alert frames."""
     if mode not in ("chat", "act", "alert"):
         raise ValueError("未知的共享模式。")
@@ -194,9 +202,14 @@ def messages(frame, history, question, dialogue, steps, mode, vision):
                 ]
             )
         content.extend([{"type": "text", "text": "当前画面"}, _picture(frame.image)])
-    instruction = {"chat": CHAT, "act": service("observation").ACTION_PROMPT + "\n" + ACT, "alert": ALERT}[mode]
-    if mode == "act" and frame.autonomous:
-        instruction += BACKGROUND + '\n需要只读复查时可请求 {"type":"check_activity"}，最多两次。'
+    if mode == "act":
+        instruction = TOOL if tool else service("observation").ACTION_PROMPT + "\n" + ACT
+        if frame.autonomous:
+            instruction += BACKGROUND
+            if not tool:
+                instruction += '\n需要只读复查时可请求 {"type":"check_activity"}，最多两次。'
+    else:
+        instruction = CHAT if mode == "chat" else ALERT
     return [
         {"role": "system", "content": RULES + "\n" + instruction},
         {"role": "user", "content": content},

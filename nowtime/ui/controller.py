@@ -49,7 +49,7 @@ class Companion(QObject):
         self.commands = SessionCommands(self)
         self.stop = threading.Event()
         self.busy = self.listening = False
-        self.target = self.reply = None
+        self.reply = None
         self.steps = []
         self.activity = self.question = self.text = ""
         self.input_hidden = self.working = False
@@ -60,7 +60,6 @@ class Companion(QObject):
         self.voice_turns = VoiceTurns()
         self.want_audio = False
         self.not_before = 0.0
-        self.single_correction = ""
         self.action_fence = realtime.ActionFence()
         self.deep = None
         self.native = NativeHub(self)
@@ -82,13 +81,11 @@ class Companion(QObject):
         w.task_requested.connect(lambda facts, text: coordination.quick(self, facts, text))
         w.interrupt.connect(self.manual_hold)
         w.drafting.connect(self.drafting)
-        w.deep.clicked.connect(self.choose_deep)
-        w.live.clicked.connect(self.choose_live)
-        w.native.clicked.connect(self.open_native)
+        for title, _, button, _ in w.entries:
+            button.clicked.connect(lambda checked=False, preset=title: self.configure_session(preset))
         w.end_live.clicked.connect(self.disarm)
         w.mic.toggled.connect(self.listen)
         w.pointer_changed.connect(self.pointer_preference)
-        w.screen.clicked.connect(self.choose)
         w.settings.clicked.connect(self.preferences)
         w.target.clicked.connect(self.disarm)
         w.fresh.clicked.connect(self.reset)
@@ -148,75 +145,62 @@ class Companion(QObject):
     def session(self):
         return self.link.current
 
-    def choose_live(self):
-        c = self
-        c.panel.live.setChecked(bool(self.session))
-        if c.modal or c.working:
-            return
-        if self.session:
-            c.disarm()
-            return
-        c.open()
-        # No microphone or screen feed whilst the consent dialog is open.
-        had_mic = c.panel.mic.isChecked()
-        c.silence()
-        c.modal = dlg = LivePicker(c.panel, c.cfg)
-        dlg.voice.setChecked(had_mic)
-        accepted = dlg.exec()
-        c.modal = None
-        if accepted and not c.closing:
-            self.commands.start(dlg.result_options)
-        elif had_mic and not c.closing:
-            c.panel.mic.setChecked(True)
-        dlg.deleteLater()
-
-    def choose_deep(self):
-        c = self
-        c.panel.deep.setChecked(bool(c.deep))
-        if c.modal or c.working or c.closing:
-            return
-        if self.session:
-            c.disarm()
-            return
-        c.open()
-        c.silence()
-        c.modal = dlg = DeepPicker(c.panel, c.cfg)
-        accepted = dlg.exec()
-        c.modal = None
-        if accepted and not c.closing:
-            self.commands.start(dlg.result_options)
-        dlg.deleteLater()
+    @property
+    def target(self):
+        """临时任务与持续观察共用会话持有的范围。"""
+        s = self.session
+        return s.source if s and s.options.once else None
 
     def open_live(self):
         self.open()
         if not self.session:
-            self.choose_live()
+            self.configure_session("实时协作")
 
-    def open_native(self):
-        self.panel.native.setChecked(bool(self.native.call))
-        if self.modal:
+    def configure_session(self, preset):
+        """快捷入口只预选设置。切换方案时不传递旧授权、临时密钥或历史。"""
+        w = self.panel
+        w.live.setChecked(bool(self.session and not self.target and not self.native.call))
+        w.deep.setChecked(bool(self.deep))
+        w.native.setChecked(bool(self.native.call))
+        if self.modal or self.working or self.closing:
             return
-        if self.native.call:
+        if self.session:
             self.disarm()
             return
-        if self.working:
+        if self.busy:
             return
-        self.silence()
         self.open()
-        self.modal = dlg = NativePicker(self.panel, self.cfg)
-        dlg.test.connect(self.test_provider)
-        accepted = dlg.exec()
-        if self.probe:
-            self.probe.set()
-            self.probe = None
-        self.modal = None
-        dlg.secret.clear()
-        dlg.workspace.clear()
-        if accepted and not self.closing:
-            self.cfg.native_engine = dlg.engine.currentIndex() + 1
-            self.save()
-            self.commands.start(dlg.result_options)
-        dlg.deleteLater()
+        had_mic = w.mic.isChecked()
+        self.silence()
+        pickers = {"实时协作": LivePicker, "本机转写": DeepPicker,
+                   "仅本次任务": PickWindow, "实时音画输入": NativePicker}
+        while preset and not self.closing:
+            picker = pickers[preset]
+            self.modal = dlg = picker(w, self.cfg.provider if picker is PickWindow else self.cfg)
+            if picker is LivePicker:
+                dlg.voice.setChecked(had_mic)
+            if picker is NativePicker:
+                dlg.test.connect(self.test_provider)
+            try:
+                accepted = dlg.exec()
+                preset = dlg.next_preset
+            finally:
+                self.modal = None
+                if picker is NativePicker:
+                    if self.probe:
+                        self.probe.set()
+                        self.probe = None
+                    dlg.secret.clear()
+                    dlg.workspace.clear()
+                dlg.deleteLater()
+            if accepted and not self.closing:
+                if picker is NativePicker:
+                    self.cfg.native_engine = dlg.engine.currentIndex() + 1
+                    self.save()
+                self.commands.start(dlg.result_options)
+                return
+        if had_mic and not self.closing:
+            w.mic.setChecked(True)
 
     def receive_audio(self, kind, value):
         # Wake HTTP/desktop waits directly. All UI state is mutated by queued slots.
@@ -556,7 +540,6 @@ class Companion(QObject):
         self.link.end()
         self.panel.mic.setChecked(False)
         self.near = self.want_audio = self.listening = False
-        self.single_correction = ""
         self.cancel()
         self.question = self.text = ""
 
@@ -566,7 +549,7 @@ class Companion(QObject):
         self.panel.reset()
 
     def reject_step(self):
-        if self.session:
+        if self.session and not self.target:
             self.supersede_voice()
             self.hold()
             self.panel.add("已取消本轮，仍在观察。可以直接说新要求。", "hint")
@@ -585,22 +568,15 @@ class Companion(QObject):
 
     def submit(self, text):
         """将面板正式输入交给当前会话，草稿走单独的撤销路径。"""
-        if text and len(text) <= 4000:
-            state = self.commands.snapshot()
-            self.supersede_voice()
-            self.panel.entry.clear()
-            self.commands.submit(state.session_id, text)
-        else:
-            self.input(text)
-
-    def input(self, text):
-        if text:
-            if len(text) > 4000:
-                self.panel.add("一次最多发送 4000 个字符。", "alert")
-                return
-            self.supersede_voice()
-            self.panel.entry.clear()
-            self.direct(text)
+        if not text:
+            return
+        if len(text) > 4000:
+            self.panel.add("一次最多发送 4000 个字符。", "alert")
+            return
+        state = self.commands.snapshot()
+        self.supersede_voice()
+        self.panel.entry.clear()
+        self.commands.submit(state.session_id, text)
 
     def launch(self, func):
         self.threads = [t for t in self.threads if t.is_alive()]
@@ -671,23 +647,6 @@ class Companion(QObject):
         mark = "图文" if self.target.vision else "文字"
         self.panel.target.setText(f" {mark}  ·  {self.target.title[:18]}")
         self.panel.target.setToolTip("单击取消共享  " + escape(self.target.title))
-
-    def choose(self):
-        if self.modal or self.busy or self.session:
-            return
-        self.open()
-        self.silence()
-        self.modal = dlg = PickWindow(self.panel, self.cfg.provider)
-        if dlg.exec() and dlg.target:
-            self.target = dlg.target
-            self.label_target()
-            self.panel.quick.hide()
-            self.panel.welcome.hide()
-            self.panel.add("输入或说出任务后才共享。每次点击确认只执行一步，按 Esc 可停止。", "hint")
-        self.modal = None
-        dlg.deleteLater()
-        self.panel.entry.setFocus()
-        self.refresh()
 
     def test_provider(self, provider):
         if self.probe:

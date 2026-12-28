@@ -73,7 +73,7 @@ def execute(c, automatic):
         c.panel.add("前一步尚未结束，请稍后重试。", "hint")
         return
     session = c.session
-    if session and session.source and not session.feed.latest(max_age=1.5):
+    if session and session.feed and not session.feed.latest(max_age=1.5):
         # 只保留尚未交给执行线程的提议。恢复时仍走原有身份、画面与取消检查。
         session.deferred = (c.generation, item, automatic)
         session.feed.refresh()
@@ -91,7 +91,10 @@ def execute(c, automatic):
     try:
         dispatcher.describe(item.snapshot, item.action)
         snapshot = item.snapshot
-        if session:
+        if session and getattr(session.options, "once", False) is True:
+            if not session.once_active or not session.owns(snapshot):
+                raise DesktopError("本次任务的授权已结束。")
+        elif session:
             frame = session.feed.latest(max_age=1.5)
             if not frame or not frame.snapshot or not session.owns(frame.snapshot):
                 raise DesktopError("未取得当前授权画面，请重新观察。")
@@ -166,7 +169,8 @@ def execute(c, automatic):
                     mouse.at(1, False)
             else:
                 result = handler.execute(request, context)
-            if not exact_toggle:
+            # 已有同一步的独立回读时直接交付。其余动作保留界面稳定时间。
+            if not exact_toggle and result.effect != "已满足":
                 stop.wait(0.18)
         except Exception as exc:
             result = context.failed(exc)

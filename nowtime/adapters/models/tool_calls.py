@@ -21,14 +21,6 @@ FLASH = providers.Provider(
     "DeepSeek", "https://api.deepseek.com", "deepseek-flash", "DEEPSEEK_API_KEY", True
 )
 
-_INSTRUCTION = """你是桌宠乌娜，正在与用户一起看屏幕。用用户的语言简短自然地回答。
-优先处理最新话语。用户提问、要求暂停、闲聊或意图不确定时，直接回答或澄清。不输出 JSON。
-只有用户明确要求你动手时才调用 act_window，每次最多提议一步。用户改口时放弃冲突的旧计划，按新要求重新判断。
-动手前可简短说明打算，勿声称已完成。已执行的步骤仅代表已提交输入，结合最新帧核实结果再回答。
-只从当前帧选控件和坐标，优先使用 id。已有勾选状态符合要求时不要再次点击。
-不得操作禁用控件、填写隐私、提交、支付、删除、运行命令或绕过限制。不要展示工具参数和拟输入文字。"""
-
-
 def _tool(vision, files=False, commands=()):
     # Each request already binds a single snapshot. No model-supplied prior frame or handle.
     declaration = next(t for t in native_tools.tools(True, files=files, commands=commands)
@@ -68,15 +60,10 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
     else:
         # Reuse the shared timeline, including the optional previous thumbnail for comparisons.
         messages = awareness.messages(
-            frame, history, question, dialogue, steps, "act" if operate else "chat", provider.vision
+            frame, history, question, dialogue, steps, "act" if operate else "chat", provider.vision,
+            tool=operate,
         )
-        messages[0]["content"] = (
-            awareness.RULES + "\n只能观察和对话，不能操作。根据画面回答，看不到就说明。"
-        )
-        if operate:
-            messages[0]["content"] = awareness.RULES + "\n" + _INSTRUCTION
-            if frame.autonomous:
-                messages[0]["content"] += awareness.BACKGROUND
+    messages[0]["content"] += awareness.BACKGROUND
     messages[0]["content"] += "\n用文字回复，首句直接给出结论、观察或关键问题。"
     messages[0]["content"] += "不要用寒暄或填充句开头，不复述用户的问题。"
     body = {

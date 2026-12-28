@@ -34,7 +34,6 @@ from nowtime.application.ports.settings import validate_character
 from nowtime.ui.style import box, btn, icon, label
 from nowtime.ui.choices import CAPTION, KIND, Choice, SourceChoice, category
 from nowtime.ui.glass import Glass
-from nowtime.core.actions import Target
 
 
 class Switch(QCheckBox):
@@ -95,7 +94,7 @@ class Dialog(QDialog):
         self.surface = Glass("dialog")
         outer.addWidget(self.surface)
         self.shell = box(self.surface, True, 14, (22, 19, 22, 19))
-        heading = box(gap=10)
+        self.heading = heading = box(gap=10)
         logo = label("")
         logo.setPixmap(
             icon(
@@ -452,6 +451,25 @@ class Sources(SourceChoice):
 
 
 class SourceDialog(Dialog):
+    """同一协作设置的预选项。切换时丢弃尚未确认的权限，重新显示对应的接收方与范围。"""
+
+    def __init__(self, panel, title):
+        super().__init__(panel, "协作设置")
+        self.next_preset = None
+        self.preset = Choice()
+        self.preset.setAccessibleName("输入与共享方式")
+        for key, name in (("实时协作", "持续共享 · 文字或语音"), ("本机转写", "本机转写 · 选择服务"),
+                          ("仅本次任务", "仅本次任务 · 逐步确认"), ("实时音画输入", "连续音画 · 交给实时模型")):
+            self.preset.addItem(name, key)
+        self.preset.setCurrentIndex(self.preset.findData(title))
+        self.preset.currentIndexChanged.connect(self.change_preset)
+        self.heading.insertWidget(3, self.preset)
+
+    def change_preset(self):
+        """更换预选项只更新设置页面，明确确认之前不开流。"""
+        self.next_preset = self.preset.currentData()
+        self.reject()
+
     def selector(self):
         """搜索和分类放入下拉列表，刷新仍由用户显式触发。"""
         row = box()
@@ -465,7 +483,7 @@ class SourceDialog(Dialog):
 
 class PickWindow(SourceDialog):
     def __init__(self, panel, provider):
-        super().__init__(panel, "单次操作")
+        super().__init__(panel, "仅本次任务")
         self.target = None
         self.provider = provider
         self.main.addWidget(label("选择要操作的范围", "option"))
@@ -503,7 +521,8 @@ class PickWindow(SourceDialog):
         if not item:
             return
         hwnd, title, pid, monitor = item
-        self.target = Target(hwnd, title, pid, self.vision.isChecked(), monitor)
+        self.target = watch.Source(hwnd, title, pid, self.vision.isChecked(), monitor, interactive=bool(monitor))
+        self.result_options = realtime.Options(self.target, operate=True, once=True)
         super().accept()
 
 

@@ -1,5 +1,6 @@
 """真实在线探索的离线反例。模型、应用和时间只使用合成数据。"""
 
+from contextlib import nullcontext
 from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase
@@ -20,6 +21,8 @@ class WorkflowTests(TestCase):
     def setUp(self):
         self.stop = Event()
         self.post, self.port, self.guard = Mock(), Mock(), Mock()
+        self.guard.planning_choices.side_effect = lambda states, menu, trace: menu
+        self.guard.execution.side_effect = lambda fence, choice, submitted: nullcontext(submitted() or self.stop)
         self.count = 0
         self.port.observe.side_effect = lambda: dict(value=self.count, actions=[dict(id="next", label="展开")])
         self.port.perform.side_effect = self.write

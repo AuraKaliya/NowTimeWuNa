@@ -3,7 +3,7 @@
 from dataclasses import replace
 from time import monotonic
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from nowtime.application.conversation.listening import ListeningPreview
 from nowtime.application.session import ActionFence, Session, Options
@@ -50,6 +50,33 @@ class ListeningTests(TestCase):
         self.preview.revise(self.owner, "")
         self.cursor.assert_called_with(None, "")
         self.assertFalse(self.session.owns(self.base.snapshot))
+
+    def test_new_frame_wakes_preview_without_a_timer_or_a_second_commit(self):
+        """模拟采样线程只投递唤醒，界面直接消费最近帧，心跳不重复定位。"""
+        from nowtime.application.modes.standard import LiveLink
+        from nowtime.application.conversation import local_intent
+
+        s, c = self.session, self.owner
+        link = LiveLink.__new__(LiveLink)
+        link.owner, link.current, link.listening_preview = c, s, self.preview
+        c.closing = False
+        c.near, c.listening = True, True
+        self.feed.history.return_value = ()
+        s.start(notify_frames=True)
+        self.show(self.other)
+        self.preview.revise(c, "帮我看看晶格剪影")
+        self.assertIsNone(self.preview.mark)
+        self.show(self.first)
+        s.latest_version -= 1
+        s.receive("frame", self.feed.latest.return_value)
+        with patch.object(local_intent, "mentioned", wraps=local_intent.mentioned) as locate:
+            link.deliver(*s.notify.call_args.args)
+            self.assertIn("晶格剪影", self.preview.mark[1])
+            link.tick()
+            self.assertEqual(locate.call_count, 1)
+            self.preview.revise(c, "改成柚木纹理")
+            self.assertIsNone(self.preview.mark)
+            self.assertEqual(locate.call_count, 2)
 
     def test_control_moves_changes_then_disappears(self):
         self.preview.revise(self.owner, "切换晶格剪影")

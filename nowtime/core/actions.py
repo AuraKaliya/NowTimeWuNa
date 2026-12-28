@@ -11,15 +11,6 @@ from nowtime.core.observation import Snapshot
 
 
 @dataclass(frozen=True)
-class Target:
-    hwnd: int
-    title: str
-    pid: int
-    vision: bool
-    monitor: int = 0
-
-
-@dataclass(frozen=True)
 class Plan:
     snapshot: Snapshot
     action: Mapping[str, str | int | float]

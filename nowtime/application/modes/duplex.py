@@ -280,17 +280,11 @@ class DeepRoom:
                 job.frame = frame
                 if job.stop.is_set() or self.closed.is_set():
                     return
-                if not tentative and not steps and frame and frame.autonomous:
-                    plan = s.resolve_local(frame, job.words)
-                    if plan:
-                        post("proposal", plan)
-                        return
-                    if getattr(s.options, "progressive", False) and not verify:
-                        from nowtime.application.actions import daily
+                if not tentative and not steps and not verify and frame and frame.autonomous:
+                    from nowtime.application.actions import daily
 
-                        provider = s.options.provider
-                        if daily.run(s, provider, frame, job.words, job.stop, post, fence):
-                            return
+                    if daily.first_step(s, s.options.provider, frame, job.words, job.stop, post, fence):
+                        return
                 if not tentative:
                     if verify:
                         post(

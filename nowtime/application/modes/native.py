@@ -166,17 +166,16 @@ class NativeHub:
                     self.c.disarm()
                 elif intent == "hold":
                     self.abort(manual=True)
-                elif call.gate.armed and self.c.session:
-                    if call.gate.final_text and call.gate.final_text != final:
-                        self.abort()
+                elif self.c.session is call.s and call.gate.until:
+                    if call.gate.final_text:
+                        if call.gate.final_text != final:
+                            self.abort()
                         return
-                    call.gate.ticket = call.gate.snapshot = None
-                    call.gate.final_text = final
-                    # 定稿时抬高时间下界，不能把定稿前的窗口读数转成操作凭据。
-                    call.s.after = monotonic()
-                    call.s.feed.refresh()
-                    if self.c.session.options.autonomous:
-                        self.c.session.collaboration.begin(final)
+                    call.gate.confirm(final)
+                    # 定稿以前的窗口读数不能转成操作凭据。
+                    if call.gate.armed:
+                        call.s.after = monotonic()
+                        call.s.feed.refresh()
             return
         if channel == "caption" and call.suspended:
             return

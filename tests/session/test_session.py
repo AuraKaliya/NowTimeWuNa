@@ -4,10 +4,13 @@ import json
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from nowtime.adapters.models import compatible as providers
 from nowtime.application.conversation import turns
+from nowtime.application.session import Session, Options
+from nowtime.core.observation import Source
+from time import monotonic
 from nowtime.adapters.settings import DEFAULT_MODEL, Settings, validate_rig
 
 
@@ -15,7 +18,20 @@ class SessionTests(unittest.TestCase):
     def setUp(self):
         self.stop = threading.Event()
         self.p = providers.PRESETS[0]
-        self.target = turns.Target(42, "empty fixture", 22, False)
+        self.target = Source(42, "empty fixture", 22, False)
+
+    def once(self, post):
+        """与持续共享走同一会话和模型请求。定稿前不打开采集线程。"""
+        factory = Mock()
+        s = Session(Options(self.target, operate=True, once=True), Mock(), factory)
+        self.addCleanup(s.close)
+        s.start()
+        factory.assert_not_called()
+        s.begin("read")
+        frame, history = s.frame_for_turn(self.stop, 0)
+        turns.live(self.p, frame, history, s.last_user, s.dialogue, [], "act", self.stop, post)
+        with self.assertRaises(turns.desktop.DesktopError):
+            s.begin("下一条")
 
     def test_text_chunks_and_complete_history(self):
         chunks = ["我在", "这里。就", "绪！", "再见"]
@@ -42,23 +58,44 @@ class SessionTests(unittest.TestCase):
     def test_reused_handle_never_sent(self, stream, observe):
         observe.return_value.pid = 23
         with self.assertRaises(ValueError):
-            turns.plan(self.p, self.target, "read", [], self.stop, lambda *_: None)
+            self.once(lambda *_: None)
         stream.assert_not_called()
 
     @patch("nowtime.adapters.windows.foreground.observe")
     @patch("nowtime.adapters.models.compatible.stream")
     def test_screen_context_separate(self, stream, observe):
         snap = observe.return_value
+        snap.hwnd, snap.created = 42, monotonic()
         snap.pid, snap.title, snap.image, snap.text = 22, self.target.title, None, "不可信内容"
         stream.return_value = iter(['{"type":"done","text":"完成"}'])
         sent = []
-        turns.plan(self.p, self.target, "read", [], self.stop, lambda k, v: sent.append((k, v)))
+        self.once(lambda k, v: sent.append((k, v)))
         self.assertEqual(sent[-1], ("result", "完成"))
         messages = stream.call_args.args[1]
         self.assertNotIn(snap.text, messages[0]["content"])
         self.assertIsInstance(messages[1]["content"], str)
         self.assertIn(snap.text, messages[1]["content"])
         self.assertNotIn(snap.text, str(turns.conversation("乌娜", [], "你好")))
+
+    def test_once_expires_without_replaying_or_starting_a_feed(self):
+        """同一授权可以回读，结束后不能沿用。临时任务不允许后台或连续授权。"""
+        from tests.support.session_frames import SRC, frame
+        for options in (dict(auto=True), dict(autonomous=True), dict(alerts=True)):
+            with self.assertRaises(ValueError):
+                Options(SRC, operate=True, once=True, **options)
+        s = Session(Options(SRC, operate=True, once=True), Mock())
+        s.start()
+        with patch("nowtime.application.ports.observation.observe") as observe:
+            with self.assertRaises(turns.desktop.DesktopError):
+                s.frame_for_turn(self.stop, 0)
+            observe.assert_not_called()
+            s.begin("只读这个窗口")
+            observe.side_effect = [frame(1).snapshot, frame(2).snapshot]
+            self.assertEqual(s.frame_for_turn(self.stop, 0)[0].version, 1)
+            self.assertEqual(s.frame_for_turn(self.stop, 0)[0].version, 2)
+            s.close()
+            self.assertIsNone(s.frame_for_turn(self.stop, 0))
+            self.assertEqual(observe.call_count, 2)
 
     def test_untrusted_answer_cannot_request_multiple_steps(self):
         for invalid in [

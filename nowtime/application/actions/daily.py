@@ -1,6 +1,7 @@
 """日常协作中的逐步规划。使用正式指令、固定窗口组和当前服务，一轮一份授权。"""
 
 from contextlib import contextmanager
+from uuid import uuid4
 from time import monotonic
 import re
 
@@ -208,27 +209,46 @@ class Grant:
             self.ctx.follow(future)
 
     @contextmanager
-    def execution(self, uid, choice, submitted):
-        """记录真实的首个写入与回读，未核实的操作保留待查。"""
+    def execution(self, fence, choice, submitted):
+        """同一份回执更新任务与执行栅栏。子任务全部退出后才允许下一步。"""
         session = self.session
         target = next(t for t in self.targets if t[0] == self.ports[choice.app].hwnd)
-        session.collaboration.exploring(uid, target, "逐步操作 · " + choice.app)
-        ctx = self.ctx = ExecutionContext(uid, self.stop, None, collaboration=session.collaboration,
-                                         validate=lambda: self.check(self.frame))
+        uid = uuid4().hex
+        ctx = ExecutionContext(uid, self.stop, None, collaboration=session.collaboration,
+                               validate=lambda: self.check(self.frame))
         ctx.on_commit = submitted
+        fence.start(uid)
+        verified = False
         try:
+            self.check(self.frame)
+            session.collaboration.exploring(uid, target, "逐步操作 · " + choice.app)
+            self.ctx = ctx
             yield self
             if ctx.submission == "未发出":
                 raise DesktopError("未取得实际提交依据。")
-            result = ActionResult(uid, "已受理", "已满足")
+            verified = True
             self.stats.append(choice.app)
-        except BaseException:
-            result = ActionResult(uid, ctx.submission, "待核对")
-            raise
         finally:
             ctx.drain()
             self.ctx = None
-            session.collaboration.finished(result)
+            effect = "未满足" if ctx.submission == "未发出" else "待核对"
+            result = ctx.accepted(verified=True) if verified else ActionResult(uid, ctx.submission, effect)
+            try:
+                session.collaboration.finished(result)
+            finally:
+                fence.finish(result)
+
+
+def first_step(session, provider, frame, words, stop, post, fence):
+    """文字和本机转写定稿共用起步顺序。先重建本机候选，再按授权进入逐步探索。"""
+    if stop.is_set() or session.closed.is_set():
+        return True
+    plan = session.resolve_local(frame, words)
+    if plan:
+        if not stop.is_set() and not session.closed.is_set():
+            post("proposal", plan)
+        return True
+    return run(session, provider, frame, words, stop, post, fence)
 
 
 def run(session, provider, frame, words, stop, post, fence, *, explain=None):
@@ -281,7 +301,7 @@ def run(session, provider, frame, words, stop, post, fence, *, explain=None):
             engine_type = VisualWorkflow
         elif goal:
             raise DesktopError("该窗口有专用操作入口，无法用视觉探索代替。")
-        engine = engine_type(grant, grant.ports, fence, execution=grant.execution)
+        engine = engine_type(grant, grant.ports, fence)
         engine.plan(session, provider, frame, words, stop, post)
     except Takeover as exc:
         if not stop.is_set() and not session.closed.is_set():

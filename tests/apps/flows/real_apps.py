@@ -485,16 +485,16 @@ def check_flow(c, card, mode, live, web, files, base):
         print("Ready:", mode, "observer + real speech decoder", flush=True)
         assert gui.GetForegroundWindow() not in roots, "A test window is still active after startup"
         with audit:
-            c.input(WEAK)
+            c.submit(WEAK)
             wait(program.waiting.is_set, "old request")
             interrupt("weak", "暂停")
-            c.input(FIRST)
+            c.submit(FIRST)
             wait(lambda: len(audit.log) == 2 and c.pending is not None, "web -> Explorer", 45)
             assert not c.panel.approve.isVisible()
             interrupt("hold", "暂停")
             assert web.checked("显示网格") and not web.checked("显示标尺") and files.selected(0)
             print("PASS browser -> Explorer -> interrupted iframe click", flush=True)
-            c.input(SECOND)
+            c.submit(SECOND)
             wait(
                 lambda: len(audit.log) == 5 and c.pending is not None,
                 "follow child, observe and return",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from uuid import uuid4
 from dataclasses import dataclass, field, replace
-from threading import Event
+from threading import Event, Lock
 from nowtime.application.actions.execution import ActionFence
 from nowtime.application.collaboration import Collaboration
 from nowtime.application.ports.registry import resolve
@@ -87,9 +87,12 @@ class Options:
     visual_explore: bool = False
     visual_memory: bool = False
     visual_gestures: tuple[str, ...] = ()
+    once: bool = False
 
     @property
     def mode(self):
+        if self.once:
+            return "仅本次任务 · 逐步确认"
         if self.autonomous:
             return "自主操作"
         if self.auto:
@@ -97,6 +100,9 @@ class Options:
         return "逐步确认" if self.operate else "只读"
 
     def __post_init__(self):
+        if self.once and (not self.operate or not self.source or self.source.follow or self.source.peers
+                          or self.autonomous or self.auto or self.deep or self.native or self.alerts):
+            raise ValueError("仅本次任务需要固定范围，逐步确认，不持续采集。")
         if (type(self.visual_gestures) is not tuple or any(g not in ("click", "scroll", "drag")
                                                              for g in self.visual_gestures)
                 or self.visual_gestures and not self.visual_explore):
@@ -171,7 +177,12 @@ class Session:
         self.source = options.source
         self.notify = notify
         self.closed = Event()
-        self.feed = (factory or open_feed)(self.source, self.receive) if self.source else None
+        self._arrival = Event()
+        self._signal_lock = Lock()
+        self._signal_pending = False
+        self._notify_frames = False
+        self.once_active = False
+        self.feed = (factory or open_feed)(self.source, self.receive) if self.source and not options.once else None
         if options.deep:
             self.interval = 5.0
         self.dialogue = []
@@ -196,19 +207,36 @@ class Session:
         self.continuity = 0
         self.deferred = None
 
-    def start(self):
+    def start(self, *, notify_frames=False):
+        """界面订阅就绪信号。无界面的调用方可只等待任务所需的新观察。"""
+        self._notify_frames = notify_frames
         if self.feed:
             if self.options.autonomous and hasattr(self.feed, "inspect_objects"):
                 self.feed.inspect_objects(resolve("actions").objects.observe)
             self.feed.start()
 
     def receive(self, kind, value):
-        # Frames are polled, never queued as GUI events. No image backlog.
-        if not self.closed.is_set() and kind == "error":
+        """采样线程只唤醒等待者，最多挂一个空通知，图像由接收方按当前授权重取。"""
+        if self.closed.is_set():
+            return
+        if kind == "error":
             self.notify(self, "error", str(value))
+        elif kind in ("frame", "gap"):
+            self._arrival.set()
+            with self._signal_lock:
+                if not self._notify_frames or self._signal_pending:
+                    return
+                self._signal_pending = True
+            self.notify(self, "sample", None)
+
+    def consume_signal(self):
+        """先解除合并再读取现场，采样线程此后产生的新帧仍能唤醒下一轮。"""
+        with self._signal_lock:
+            self._signal_pending = False
 
     def close(self):
         self.closed.set()
+        self._arrival.set()
         self.navigation.reset()
         self.lesson = None
         self.skill_history.clear()
@@ -249,6 +277,11 @@ class Session:
         self.dialogue = self.dialogue[-12:]
 
     def begin(self, text):
+        """只接纳定稿。一次授权只允许启动一轮，轮内每步都要重新观察。"""
+        if self.options.once:
+            if self.once_active or not text.strip() or self.closed.is_set():
+                raise watch.DesktopError("本次授权已结束，请重新选择共享范围。")
+            self.once_active = True
         self.silence()
         self.review = None
         self.visual_previous, self.visual_verified = self.visual_verified, None
@@ -322,6 +355,20 @@ class Session:
                     continue
                 # Also handle release just before the replacement worker entered this loop.
                 since = max(since, fence.finished_at)
+            if self.options.once:
+                from nowtime.application.ports.observation import observe
+                if not self.once_active:
+                    raise watch.DesktopError("尚未提交本次任务。")
+                snap = observe(self.source, stop)
+                if self.closed.is_set() or stop.is_set():
+                    return None
+                if not self.owns(snap) or snap.created <= since:
+                    raise watch.DesktopError("当前窗口身份或画面已变化，请重新选择。")
+                self.latest_version += 1
+                return watch.Frame(self.latest_version, snap.created, True, snap.image, snap.text,
+                                   snap, snap.rect, snap.title), ()
+            # 清标志在取帧之前，避免新画面恰在取帧与等待之间到达而丢失唤醒。
+            self._arrival.clear()
             frame = self.feed.latest(max_age=1.5)
             # A matching timestamp can be a pre-action frame on the same Windows clock tick.
             if frame is not None and frame.created > since:
@@ -341,7 +388,7 @@ class Session:
             if since != requested and hasattr(self.feed, "refresh"):
                 requested = since
                 self.feed.refresh()
-            stop.wait(0.025)
+            self._arrival.wait(0.025)
         return None
 
     def _forget_view(self):
