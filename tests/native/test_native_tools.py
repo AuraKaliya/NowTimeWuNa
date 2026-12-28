@@ -91,6 +91,15 @@ class NativeToolTests(unittest.TestCase):
         self.feed.latest.return_value = replace(frame(2), created=self.session.after + 0.001)
         self.assertIn("ticket", self.gate.observe())
 
+    def test_explanation_does_not_issue_an_action_ticket(self):
+        """音画定稿只要求讲解，允许读数，禁止签发操作票据。"""
+        self.gate.arm("只讲解如何勾选自动换行")
+        self.assertNotIn("ticket", self.gate.observe())
+        self.assertIsNone(self.gate.ticket)
+        with self.assertRaises(desktop.DesktopError):
+            self.gate.propose(dict(type="click", id=1, ticket="失效"))
+        self.assertFalse(self.session.collaboration.book.steps)
+
     def test_one_fresh_observation_per_action(self):
         self.gate.arm("点击显示设置")
         old = self.gate.observe()

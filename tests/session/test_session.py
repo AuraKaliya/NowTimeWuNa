@@ -3,6 +3,7 @@
 import json
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -20,14 +21,14 @@ class SessionTests(unittest.TestCase):
         self.p = providers.PRESETS[0]
         self.target = Source(42, "empty fixture", 22, False)
 
-    def once(self, post):
+    def once(self, post, words="read"):
         """与持续共享走同一会话和模型请求。定稿前不打开采集线程。"""
         factory = Mock()
         s = Session(Options(self.target, operate=True, once=True), Mock(), factory)
         self.addCleanup(s.close)
         s.start()
         factory.assert_not_called()
-        s.begin("read")
+        s.begin(words)
         frame, history = s.frame_for_turn(self.stop, 0)
         turns.live(self.p, frame, history, s.last_user, s.dialogue, [], "act", self.stop, post)
         with self.assertRaises(turns.desktop.DesktopError):
@@ -96,6 +97,18 @@ class SessionTests(unittest.TestCase):
             s.close()
             self.assertIsNone(s.frame_for_turn(self.stop, 0))
             self.assertEqual(observe.call_count, 2)
+
+    def test_once_explanation_cannot_request_confirmation(self):
+        """仅一次任务也把本轮最新定稿交给相同的只读判断。"""
+        from tests.support.session_frames import frame
+
+        emitted = []
+        snap = replace(frame(1).snapshot, hwnd=42, title=self.target.title)
+        with (patch("nowtime.application.ports.observation.observe", return_value=snap),
+              patch.object(turns.providers, "stream", return_value=['{"type":"click","id":1}']),
+              self.assertRaisesRegex(turns.desktop.DesktopError, "仅作说明")):
+            self.once(lambda kind, value: emitted.append(kind), "只讲解如何勾选自动换行")
+        self.assertNotIn("proposal", emitted)
 
     def test_untrusted_answer_cannot_request_multiple_steps(self):
         for invalid in [

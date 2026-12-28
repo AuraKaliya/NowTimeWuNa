@@ -54,6 +54,9 @@ class LocalTests(TestCase):
     def test_no_tool_on_location_miss_readback_and_deny(self):
         for phrase in (
             "只标出没有的按钮",
+            "只讲解如何勾选自动换行",
+            "只告诉我展开目录的步骤",
+            "如何使用这个菜单",
             "先别点",
             "显示行号是否勾选",
             "不要勾选显示行号",

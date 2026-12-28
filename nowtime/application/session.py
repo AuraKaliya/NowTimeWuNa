@@ -358,6 +358,10 @@ class Session:
         """按当前授权重建用户指定的常用流程，否则解析正式的本机指令。"""
         from nowtime.application.routines import reuse
         from nowtime.application.actions.object_surface import planned_command
+        from nowtime.application.actions.evidence import advice_only
+
+        if advice_only(text):
+            return None
 
         if (self.options.progressive and frame.autonomous and getattr(frame.snapshot, "capabilities", ())
                 and planned_command(text) is not None):

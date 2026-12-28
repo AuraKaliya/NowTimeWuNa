@@ -9,6 +9,7 @@ from time import monotonic
 from nowtime.application.ports.registry import resolve as service
 from nowtime.core import observation as watch
 from nowtime.application.conversation import turns
+from nowtime.application.actions.evidence import advice_only
 
 _CHECKBOX = 50002
 _TOGGLE = r"(取消勾选|取消选中|勾选|选中|勾上)"
@@ -78,7 +79,7 @@ def read_only(text: str) -> bool:
     """Keep tool permission off even on a miss or when only pixels are available."""
     kind, _ = _parse(text)
     key = _compact(text)
-    return kind in {"locate", "state", "decline"} or any(
+    return advice_only(text) or kind in {"locate", "state", "decline"} or any(
         word in key
         for word in ("只标", "只圈", "只指", "别点", "别动", "不要点", "不要操作", "不要勾选")
     )
@@ -208,7 +209,7 @@ def resolve(
         return Match("无法确认该复选框的当前状态。", pos)
     if kind == "state" or node.checked == (not kind.startswith("取消")):
         return Match("当前已勾选。" if node.checked else "当前未勾选。", pos)
-    if operate is not True:
+    if operate is not True or advice_only(text):
         return Match("当前只读，未更改勾选状态。", pos)
     if service("observation").auto_allowed(snap, action) and _identity(snap, action) is not None:
         plan = turns.Plan(snap, action, service("observation").describe(snap, action))

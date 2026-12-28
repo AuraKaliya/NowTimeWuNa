@@ -157,6 +157,17 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(content[-1]["image_url"]["url"].endswith(self.snap.image))
         self.assertIn("x", self.body["tools"][0]["function"]["parameters"]["properties"])
 
+    def test_instruction_only_never_offers_or_accepts_a_click(self):
+        """会话允许操作，用户本轮只问方法。错误返回的工具调用不能变成待确认步骤。"""
+        words = "只讲解如何勾选自动换行"
+        with self.assertRaises(ERROR):
+            self.ask(tool(), CALL, DONE, operate=True, text=words)
+        self.assertNotIn("tools", self.body)
+        self.assertNotIn("tool_choice", self.body)
+        self.assertNotIn("proposal", [kind for kind, _ in self.events])
+        self.ask(token("点击复选框即可切换。"), END, DONE, operate=True, text=words)
+        self.assertEqual(self.events[-1], ("finish", "点击复选框即可切换。"))
+
     def test_chat_and_display_provide_no_tools(self):
         for image in (self.snap, frame(10, "显示器", monitor=True, image=jpeg("blue")), None):
             self.snap = image

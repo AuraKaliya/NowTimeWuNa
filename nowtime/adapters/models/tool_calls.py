@@ -12,6 +12,7 @@ from time import monotonic
 import httpx
 
 from nowtime.application.conversation import awareness, turns
+from nowtime.application.actions.evidence import advice_only, model_answer
 from nowtime.adapters.windows import foreground as desktop
 from nowtime.application.modes import native_tools
 from nowtime.adapters.models import compatible as providers
@@ -55,6 +56,8 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
         raise ValueError("本机视觉模型只能回答问题。")
     if operate and (frame is None or frame.snapshot is None):
         raise ValueError("请先选择共享范围并开启操作权限。")
+    # 允许操作的会话也要服从本轮只读要求，不能向服务声明本轮无权使用的工具。
+    operate = operate and not advice_only(question)
     if frame is None:
         messages = turns.conversation("乌娜", dialogue, question)
     else:
@@ -451,6 +454,8 @@ def run(
     )
     if cancelled():
         return
+    # 按实际发出的工具声明解析返回，防止服务仍返回未声明的操作。
+    operate = "tools" in body
     reply = _Reply(operate)
     try:
         if channel is None:
@@ -484,10 +489,6 @@ def run(
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
         raise ProviderError("模型响应格式异常，已停止操作。") from None
     if audit and not cancelled():
-        from nowtime.application.actions.evidence import advice_only, model_answer
-
-        if kind == "proposal" and advice_only(question):
-            raise ProviderError("本轮仅作说明，未执行操作。")
         if kind == "finish":
             result = model_answer(result, frame, steps, question)
             post("chunk", result)

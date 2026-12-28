@@ -9,6 +9,7 @@ from time import monotonic
 
 from nowtime.core import observation as desktop
 from nowtime.application.conversation import turns
+from nowtime.application.actions.evidence import advice_only
 from nowtime.application.ports.actions import ActionRequest
 from nowtime.application.ports.registry import resolve
 
@@ -134,6 +135,9 @@ class Gate:
         if preview or not self.final_text.strip():
             result["提示"] = "当前仅供预读，定稿后须重新读取窗口。"
             return result
+        if advice_only(self.final_text):
+            result["提示"] = "本轮只读，请直接回答，不提供操作票据。"
+            return result
         result["ticket"] = secrets.token_hex(5)
         if self.session.options.autonomous:
             if not self.steps:
@@ -171,7 +175,6 @@ class Gate:
         if not frame or frame.continuity != self.continuity:
             raise desktop.DesktopError("画面曾中断，请重新观察。")
         action = {k: v for k, v in args.items() if k != "ticket"}
-        from nowtime.application.actions.evidence import advice_only
 
         if advice_only(self.final_text):
             raise desktop.DesktopError("本轮仅作说明，未执行操作。")
