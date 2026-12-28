@@ -113,6 +113,12 @@
 
 脚本统一位于 `run/`，扩展名为 `.ps1`。各类 `test_*.py` 保留可发现的 unittest 方法。`fixtures/` 管理本类别对象与恢复，`flows/` 管理集成操作。跨类别的无业务判定辅助放在 `support/`。直接运行独立流程使用包名，例如 `python -B -X utf8 -m tests.voice.fixtures.real_speech --help`。不得在导入阶段开始真实操作。
 
+### 遮挡与恢复
+
+- [合成窗口](desktop/test_privacy.py)对比公开术语和字段值。检查文字、摘要之外的控件、负坐标、原尺寸细节、拼接窗口和显示器的像素。定位不明或两次检测不一致时禁止输出不可靠图像。
+- [连续观察](desktop/test_watch.py)和[恢复调度](actions/test_monitor_recovery.py)分别核实同源重采、缓存撤回、迟到帧、超时、改口和终止。恢复只允许重新核对未提交的操作。[提前滚动](duplex/test_early_steps.py)核对定稿不再重放第一步。
+- [原生工具](native/test_native_tools.py)和[发送循环](native/test_native_wire.py)核对断点前的票据和编码结果失效。[语音取消](voice/test_voice_cancel.py)核对设备错误先阻止排队语音，文字入口保留，旧流退出后才能重开。
+
 ### 桌面界面离屏检查
 
 `.\tests\run\RunSession.ps1` 会在独立 Qt 离屏进程使用 100%、150%、200% 缩放，检查首页与更多菜单、权限重置、进度和诊断信息、输入草稿、停止、确认目标和对话框按钮。使用合成窗口与默认偏好，不枚举真实桌面、不连接服务、不启动设备。
