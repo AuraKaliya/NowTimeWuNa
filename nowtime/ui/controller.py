@@ -21,10 +21,10 @@ from nowtime.adapters.models import compatible as providers
 from nowtime.application import session as realtime
 from nowtime.application.conversation import turns
 from nowtime.application.conversation.listening import VoiceTurns
-from nowtime.ui.dialogs import NativePicker, PickWindow, Preferences, LivePicker
+from nowtime.ui.dialogs import Preferences, LivePicker
 from nowtime.application.modes.standard import LiveLink
 from nowtime.application.modes.native import NativeHub
-from nowtime.adapters.models.live.protocol import Engine, LiveError
+from nowtime.adapters.models.live.protocol import ENGINES, Engine, LiveError
 from nowtime.adapters.models.live.wire import probe as probe_native
 from nowtime.ui.panel import Panel
 from nowtime.ui.pet import Pet
@@ -81,8 +81,7 @@ class Companion(QObject):
         w.task_requested.connect(lambda facts, text: coordination.quick(self, facts, text))
         w.interrupt.connect(self.manual_hold)
         w.drafting.connect(self.drafting)
-        for title, _, button, _ in w.entries:
-            button.clicked.connect(lambda checked=False, preset=title: self.configure_session(preset))
+        w.live.clicked.connect(self.configure_session)
         w.end_live.clicked.connect(self.disarm)
         w.mic.toggled.connect(self.listen)
         w.pointer_changed.connect(self.pointer_preference)
@@ -97,11 +96,7 @@ class Companion(QObject):
         self.menu = QMenu()
         self.menu.setWindowFlag(Qt.WindowStaysOnTopHint)
         self.menu.addAction("打开对话", self.open)
-        self.tray_routes = []
-        for caption, _, button, _ in w.entries:
-            # 托盘的实时协作入口在共享期间仅唤回面板，不中断正在进行的任务。
-            action = self.menu.addAction(caption, self.open_live if button is w.live else button.click)
-            self.tray_routes.append((action, button))
+        self.tray_live = self.menu.addAction("实时协作", self.open_live)
         self.menu.addAction("资料学习…", self.open_references)
         w.more.menu().addAction("打开任务检查点…", self.open_checkpoints)
         w.more.menu().addAction("资料学习…", self.open_references)
@@ -155,13 +150,12 @@ class Companion(QObject):
     def open_live(self):
         self.open()
         if not self.session:
-            self.configure_session("实时协作")
+            self.configure_session()
 
-    def configure_session(self, preset):
-        """快捷入口只预选设置。切换方案时不传递旧授权、临时密钥或历史。"""
+    def configure_session(self):
+        """首页、菜单和托盘共用一个授权页，确认后才启动设备与连接。"""
         w = self.panel
-        w.live.setChecked(bool(self.session and not self.target and not self.native.call))
-        w.native.setChecked(bool(self.native.call))
+        w.live.setChecked(bool(self.session))
         if self.modal or self.working or self.closing:
             return
         if self.session:
@@ -172,33 +166,25 @@ class Companion(QObject):
         self.open()
         had_mic = w.mic.isChecked()
         self.silence()
-        pickers = {"实时协作": LivePicker,
-                   "仅本次任务": PickWindow, "实时音画输入": NativePicker}
-        while preset and not self.closing:
-            picker = pickers[preset]
-            self.modal = dlg = picker(w, self.cfg.provider if picker is PickWindow else self.cfg)
-            if picker is LivePicker:
-                dlg.voice.setChecked(had_mic)
-            if picker is NativePicker:
-                dlg.test.connect(self.test_provider)
-            try:
-                accepted = dlg.exec()
-                preset = dlg.next_preset
-            finally:
-                self.modal = None
-                if picker is NativePicker:
-                    if self.probe:
-                        self.probe.set()
-                        self.probe = None
-                    dlg.secret.clear()
-                    dlg.workspace.clear()
-                dlg.deleteLater()
-            if accepted and not self.closing:
-                if picker is NativePicker:
-                    self.cfg.native_engine = dlg.engine.currentIndex() + 1
-                    self.save()
-                self.commands.start(dlg.result_options)
-                return
+        self.modal = dlg = LivePicker(w, self.cfg)
+        dlg.voice.setChecked(had_mic)
+        dlg.test.connect(self.test_provider)
+        try:
+            accepted = dlg.exec()
+        finally:
+            self.modal = None
+            if self.probe:
+                self.probe.set()
+                self.probe = None
+            dlg.clear_credentials()
+            dlg.deleteLater()
+        if accepted and not self.closing:
+            options = dlg.result_options
+            if options.native:
+                self.cfg.native_engine = ENGINES.index(options.native) + 1
+                self.save()
+            self.commands.start(options)
+            return
         if had_mic and not self.closing:
             w.mic.setChecked(True)
 
@@ -267,7 +253,7 @@ class Companion(QObject):
         elif view.action_id:
             state = "即将导航" if self.panel.step.text() == "即将导航" else "等待确认"
         elif self.target and not state:
-            state = "等待任务"
+            state = view.observation
         elif self.session and self.session.notice_stop:
             state = "正在判断变化…"
         typed = bool(self.deep and self.deep.audio_off)
@@ -287,13 +273,11 @@ class Companion(QObject):
         w.status.setToolTip(escape(f"{state}\n{service}"))
         self.pet.ear = self.listening
         self.pet.working = view.executing
-        w.busy(bool(self.busy or teaching))
-        w.native.setEnabled(bool(native) or (not self.busy and not self.session))
-        w.screen.setEnabled(not self.busy and not self.session)
-        w.live.setEnabled(not native and (bool(self.session) or not self.busy))
-        w.sync_entries()
-        for action, button in self.tray_routes:
-            action.setEnabled(button.isEnabled())
+        waiting = bool(self.target and self.session.goal.waiting)
+        w.busy(bool(self.busy or teaching), continuing=waiting)
+        w.live.setEnabled(bool(self.session) or not self.busy)
+        w.sync_menu()
+        self.tray_live.setEnabled(w.live.isEnabled())
         w.settings.setEnabled(not self.working)
         w.fresh.setEnabled(not self.working)
         w.mic.setEnabled(True)
@@ -302,7 +286,10 @@ class Companion(QObject):
         w.mic.setToolTip("关闭麦克风" if w.mic.isChecked() else "开启麦克风 · 操作时可以随时改口")
         w.approve.setEnabled(not self.near and not operations.autonomous(self))
         w.target.setVisible(bool(self.target and not self.pending))
-        if native:
+        if self.target:
+            self.label_target()
+            w.entry.setPlaceholderText("补充或改口，回车继续当前任务 · Esc 结束" if waiting else "描述本次目标，发送后才读取窗口…")
+        elif native:
             w.mic.setToolTip("关闭麦克风并结束音画共享")
             w.entry.setPlaceholderText("随时说话，或输入修改后的要求…")
         elif typed:
@@ -320,7 +307,7 @@ class Companion(QObject):
                 else "问问当前画面，或比较刚才的变化…"
             )
         else:
-            w.entry.setPlaceholderText("描述要在窗口中做的事…" if self.target else "想问什么，或需要我做什么？")
+            w.entry.setPlaceholderText("想问什么，或需要我做什么？")
 
     def dock(self):
         self.panel.dock(self.pet)
@@ -489,9 +476,9 @@ class Companion(QObject):
                 self.panel.add("没听清后半句，请再说一次。", "hint")
         QTimer.singleShot(1650, expire)
 
-    def direct(self, text):
+    def direct(self, text, *, continuing=False):
         """处理暂停、改口与正式指令。"""
-        return coordination.direct(self, text)
+        return coordination.direct(self, text, continuing=continuing)
 
     def supersede_voice(self):
         self.link.preview()
@@ -514,6 +501,9 @@ class Companion(QObject):
                 self.hold()
 
     def manual_hold(self):
+        if self.session and getattr(self.session.options, "once", False) is True:
+            self.disarm()
+            return
         # A stop click retires queued ASR packets too. An ordinary speech
         # onset still needs the final transcript from its own utterance.
         self.supersede_voice()
@@ -567,9 +557,13 @@ class Companion(QObject):
             self.panel.add("一次最多发送 4000 个字符。", "alert")
             return
         state = self.commands.snapshot()
+        continuing = state.turn_id if self.target and self.session.goal.waiting else None
+        if continuing is not None and realtime.command(text) == "direct" and not self.session.observer_ready:
+            self.panel.add("上轮观察正在退出，已保留输入。请稍后继续。", "hint")
+            return
         self.supersede_voice()
         self.panel.entry.clear()
-        self.commands.submit(state.session_id, text)
+        self.commands.submit(state.session_id, text, continue_turn=continuing)
 
     def launch(self, func):
         self.threads = [t for t in self.threads if t.is_alive()]
@@ -638,7 +632,10 @@ class Companion(QObject):
 
     def label_target(self):
         mark = "图文" if self.target.vision else "文字"
-        self.panel.target.setText(f" {mark}  ·  {self.target.title[:18]}")
+        scope = "只读" if self.session.goal.read_only else self.session.options.mode
+        if self.session.goal.waiting:
+            scope = "已暂停读屏"
+        self.panel.target.setText(f" 结束任务  ·  {scope}  ·  {mark}  ·  {self.target.title[:14]}")
         self.panel.target.setToolTip("单击取消共享  " + escape(self.target.title))
 
     def test_provider(self, provider):
@@ -666,11 +663,11 @@ class Companion(QObject):
         self.launch(ask)
 
     def tested(self, token, p, err):
-        if token != self.probe or not isinstance(self.modal, (Preferences, NativePicker)):
+        if token != self.probe or not isinstance(self.modal, (Preferences, LivePicker)):
             return
         self.modal.check.setEnabled(True)
-        if isinstance(self.modal, NativePicker):
-            self.modal.engine.setEnabled(True)
+        if isinstance(self.modal, LivePicker):
+            self.modal.models.setEnabled(True)
             self.modal.secret.setEnabled(True)
             self.modal.workspace.setEnabled(True)
             self.modal.update_info()

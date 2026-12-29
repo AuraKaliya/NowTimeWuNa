@@ -79,9 +79,10 @@ def _skill_request(owner, text):
     return handle(owner, text)
 
 
-def direct(self, text):
+def direct(self, text, *, continuing=False):
     """处理暂停、改口与正式指令。"""
-    intent = realtime.command(text)
+    limited = self.session and getattr(self.session.options, "once", False) is True
+    intent = realtime.command(text, task=limited)
     if self.session and getattr(self.session, "lesson", None) is not None:
         from nowtime.application.skills.teaching import Lesson, command
         if isinstance(self.session.lesson, Lesson) and intent != "end":
@@ -101,6 +102,17 @@ def direct(self, text):
             self.deep.analysis.cancel()
         self.hold()
         self.panel.add("已暂停，可以继续说。", "hint")
+    elif limited:
+        # 语音定稿可以立即打断，只有用户明确选择继续才把后续内容交给原任务。
+        if self.session.goal.active:
+            self.hold()
+        if text.strip().startswith(("新任务：", "新任务:")) and self.session.goal.waiting:
+            self.disarm()
+            self.panel.add("新目标请在实时协作中重新选择范围。", "hint")
+        elif self.session.goal.waiting and not continuing:
+            self.panel.offer_update(text)
+        else:
+            self.start(text)
     elif not self.native.call and _reference_request(self, text):
         return
     elif answer := local_answer(self, text):
@@ -157,8 +169,11 @@ def cancel(self):
     self.busy = False
     self.activity = ""
     self.pending = None
-    if self.session and getattr(self.session, "once_active", False) is True:
+    if (self.session and getattr(self.session.options, "once", False) is True
+            and self.session.goal.active):
+        # 暂停、澄清已在撤销前转入等待。其它退出必须同时释放范围和语音。
         self.link.end()
+        self.panel.mic.setChecked(False)
     self.steps = []
     self.panel.close_plan()
     self.panel.partial.hide()
@@ -179,8 +194,13 @@ def start(self, text):
     self.panel.add(text, "user")
     self.text = ""
     if self.session:
-        self.session.begin(text)
-        if not self.session.options.operate and not self.deep:
+        try:
+            self.session.begin(text)
+        except (DesktopError, OSError, RuntimeError, ValueError) as exc:
+            self.disarm()
+            self.panel.add(str(exc) if isinstance(exc, DesktopError) else "无法开始本次观察。", "alert")
+            return
+        if not self.session.options.operate and not self.deep and not self.session.options.once:
             self.reply = self.panel.add("…")
         self.analyze()
     else:
@@ -219,6 +239,15 @@ def on_message(self, token, kind, value):
         return
     outcome = None
     remember_outcome = False
+    if kind == "clarify":
+        active = self.session
+        if (not active or getattr(active.options, "once", False) is not True
+                or not active.goal.active or self.pending or self.working):
+            return
+        active.clarify(value, self.steps)
+        self.cancel()
+        self.panel.add(value)
+        return
     if kind == "proposal" and isinstance(value, worklist.Worklist):
         if not operations.autonomous(self) or self.native.call or self.session.worklist:
             return
@@ -364,7 +393,12 @@ def on_message(self, token, kind, value):
         self.busy = False
         self.activity = ""
     elif kind == "proposal":
-        if operations.queue(self, value, len(self.steps) + 1):
+        step = len(self.steps) + 1
+        if self.session and getattr(self.session.options, "once", False) is True:
+            if not self.session.goal.active or self.session.goal.read_only:
+                return
+            step = self.session.goal.attempts + 1
+        if operations.queue(self, value, step):
             schedule(
                 operations.pause_before_step(self), lambda: self.auto_step(token, value)
             )
@@ -375,12 +409,13 @@ def on_message(self, token, kind, value):
         self.panel.add(outcome or operations.receipt(value), "hint")
         if remember_outcome and self.session:
             self.session.remember("assistant", outcome)
-        limit = 6 if self.session and getattr(self.session, "once_active", False) is True else 12
-        if len(self.steps) >= limit:
+        single = self.session and getattr(self.session.options, "once", False) is True
+        limit = 6 if single and not self.session.options.autonomous else 12
+        if (self.session.goal.attempts if single else len(self.steps)) >= limit:
             if self.session:
                 self.session.complete("本轮到达步骤上限，请用户核实。")
             self.cancel()
-            self.panel.add(f"本轮已执行 {limit} 步，请核对结果。", "hint")
+            self.panel.add(f"已到 {limit} 步操作上限，请核对实际结果。", "hint")
         else:
             if self.session:
                 self.session.after = monotonic()
@@ -394,12 +429,15 @@ def on_message(self, token, kind, value):
             active.complete(value, self.steps)
         self.cancel()
         self.panel.add(value)
-        if active and getattr(active, "once_active", False) is True:
+        if active and getattr(active.options, "once", False) is True:
             self.panel.add("已停止共享。", "hint")
     elif kind == "error":
         skill_review.finish(self, kind)
         if self.session:
             self.session.pause(self.steps, self.working)
-        self.cancel()
+        if self.session and getattr(self.session.options, "once", False) is True:
+            self.disarm()
+        else:
+            self.cancel()
         self.panel.add(value, "alert")
     self.refresh()

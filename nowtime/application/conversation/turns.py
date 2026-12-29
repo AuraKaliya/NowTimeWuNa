@@ -18,7 +18,7 @@ from nowtime.core.operations import FILES, REVIEWED, CONTROLS
 
 
 def proposal(snap, action, *, autonomous=False):
-    """在三种会话中共享同一动作契约，区分文件拖放与画布拖动。"""
+    """共用同一动作契约，区分文件拖放与画布拖动。"""
     from nowtime.application.actions.targets import bind_target
 
     if autonomous:
@@ -48,7 +48,7 @@ def conversation(name, history, question):
         f"你是桌面上的 Live2D 小伙伴「{name}」。用用户的语言，像朋友一样自然交谈，"
         f"{style}用纯文本，少用标记。"
         "这次是普通聊天，无法看到屏幕或实际操作电脑。"
-        "若用户需要观察或操作软件，提醒他单击下方的「实时」选择共享范围和操作模式。"
+        "若用户需要观察或操作软件，提醒他打开「实时协作」选择共享范围和操作权限。"
         "不要声称执行了任何动作。"
     )
     return [
@@ -80,7 +80,7 @@ def parse_action(answer):
         action = None
     if not isinstance(action, dict) or not isinstance(action.get("type"), str):
         raise ValueError("模型没有给出单步动作，请换个说法重试。")
-    if action["type"] == "done":
+    if action["type"] in ("done", "clarify"):
         if (
             set(action) != {"type", "text"}
             or not isinstance(action["text"], str)
@@ -90,7 +90,8 @@ def parse_action(answer):
     return action
 
 
-def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, repair=True, frame=None, question=""):
+def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, repair=True,
+              frame=None, question="", task=False, read_only=False):
     answer = ""
     for s in providers.stream(provider, messages, stop):
         if stop.is_set():
@@ -101,6 +102,13 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
     if stop.is_set():
         return
     action = parse_action(answer)
+    if action["type"] == "clarify":
+        if not task or len(action["text"]) > 600:
+            raise ValueError("本次请求无法接纳该追问。")
+        post("clarify", action["text"].strip())
+        return
+    if read_only and action["type"] != "done":
+        raise desktop.DesktopError("只读任务不能执行操作。")
     if autonomous and action == {"type": "check_activity"}:
         post("check_activity", None)
         return
@@ -116,7 +124,7 @@ def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, 
             raise
         correction = {"role": "user", "content": f"上一步未发出。请只纠正动作字段。{exc}"}
         return _proposal(provider, [*messages, correction], snap, steps, stop, post,
-                         autonomous=True, repair=False, frame=frame, question=question)
+                         autonomous=True, repair=False, frame=frame, question=question, task=task)
     if steps and item.summary == steps[-1] and item.action["type"] in {"type", "click", "drag", "move", "copy", "open"}:
         raise ValueError("刚执行过相同动作，已停止重复操作。请检查窗口。")
     if not stop.is_set():
@@ -133,19 +141,20 @@ def live(
     mode: str,
     stop: threading.Event,
     post: Callable,
+    *, task=False,
 ):
     """Process an immutable, already-authorized frame. Never capture or execute input here."""
     if stop.is_set():
         return
-    messages = awareness.messages(frame, history, question, dialogue, steps, mode, provider.vision)
+    messages = awareness.messages(frame, history, question, dialogue, steps, mode, provider.vision, task=task)
     if stop.is_set():
         return
-    if mode == "chat":
+    if mode == "chat" and not task:
         chat(provider, messages, stop, post)
-    elif mode == "act":
+    elif mode in ("act", "chat"):
         post("status", "正在分析窗口…")
         _proposal(provider, messages, frame.snapshot, steps, stop, post, autonomous=frame.autonomous,
-                  frame=frame, question=question)
+                  frame=frame, question=question, task=task, read_only=mode == "chat")
     elif mode == "alert":
         result = ""
         if messages is not None:

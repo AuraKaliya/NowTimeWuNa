@@ -38,7 +38,7 @@ class SessionView:
         s = c.session
         observation_state = "未共享"
         if s and getattr(s.options, "once", False) is True:
-            observation_state = "按需观察" if s.once_active else "等待任务"
+            observation_state = "按需观察" if s.goal.active else s.goal.phase
         elif s and s.feed:
             observation_state = "等待恢复" if s.stale else ("观察中" if s.latest_version else "等待首帧")
         return SessionState(
@@ -82,11 +82,20 @@ class SessionCommands(SessionView):
         self.owner.link.begin(options)
         return self.owner.session.session_id if self.owner.session else None
 
-    def submit(self, session_id, text):
+    def submit(self, session_id, text, *, continue_turn=None):
         """拒绝过期会话输入，接受本次正式文本。"""
         if self.owner.closing or session_id != self.snapshot().session_id or not text:
             return None
-        self.owner.direct(text)
+        session = self.owner.session
+        if session and getattr(session.options, "once", False) is True and session.goal.waiting:
+            # 补充只能指向界面实际展示的那轮，迟到的发送按钮不能延长授权。
+            if continue_turn != self.generation:
+                return None
+            self.owner.direct(text, continuing=True)
+        elif continue_turn is not None:
+            return None
+        else:
+            self.owner.direct(text)
         return self.generation
 
     def decide(self, action_id, accepted):

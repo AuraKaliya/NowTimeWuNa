@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QStyleOptionComboBox
+from PySide6.QtWidgets import QApplication
 
 from nowtime.adapters.settings import Settings
 from nowtime.application.collaboration import Collaboration
@@ -88,21 +88,23 @@ def check_panel(app, panel, save):
     assert p.card.scene == "home"
     assert p.scroller.verticalScrollBar().maximum() == 0
     assert p.width() <= app.primaryScreen().availableGeometry().width()
-    for (caption, _, target, home), (item, actual) in zip(p.entries, p.routes, strict=True):
-        assert item.text() == caption and actual is target
-        inside(home, p.scroller.viewport())
-        called = []
-        target.clicked.connect(lambda _=False, record=called: record.append(True))
-        home.click()
-        item.trigger()
-        assert len(called) == 2
-        target.setEnabled(False)
-        p.sync_menu()
-        p.sync_entries()
-        assert not home.isEnabled() and not item.isEnabled()
-        target.setEnabled(True)
-    p.sync_entries()
+    inside(p.live, p.scroller.viewport())
+    assert p.live_action.text() == "实时协作" and p.live is p.cooperate
+    called = []
+    p.live.clicked.connect(lambda: called.append(True))
+    p.live.click()
+    p.live_action.trigger()
+    assert len(called) == 2 and not p.live.isChecked()
+    p.live.setEnabled(False)
     p.sync_menu()
+    assert not p.live_action.isEnabled()
+    p.live.setEnabled(True)
+    p.sync_menu()
+    p.busy(False, continuing=True)
+    flush(app)
+    assert p.go.text() == "继续任务"
+    inside(p.go, p.composer)
+    p.busy(False)
     p.welcome.rename("自定义的很长很长的角色名称" * 3)
     flush(app)
     inside(p.cooperate, p.welcome)
@@ -202,6 +204,60 @@ def check_panel(app, panel, save):
     assert not p.proposal.toPlainText() and not p.entry.toPlainText() and p.card.scene == "home"
 
 
+def check_goal(app, save):
+    """真实面板发送、改口和确认补充，模型只返回合成问题或结果。"""
+    from tests.session.test_task_scope import Host, Options, SRC
+    from tests.support.session_frames import frame
+    from nowtime.ui.controller import Companion
+
+    opts = Options(replace(SRC, title="季度销售表"), once=True)
+    c = Host(opts)
+    c.link.end()
+    c.panel = p = Panel(Settings())
+    c.pet = c.tray_live = Mock()
+    c.listening = False
+    c.link.update_ready = Mock()
+    c.refresh = Companion.refresh.__get__(c)
+    c.label_target = Companion.label_target.__get__(c)
+    p.submit.connect(c.submit)
+    p.drafting.connect(c.drafting)
+    p.target.clicked.connect(c.disarm)
+    p.show()
+    try:
+        def capture(source, stop):
+            current = frame(1)
+            return replace(current, snapshot=replace(current.snapshot, title=source.title))
+        with patch("nowtime.application.ports.observation.observe", side_effect=capture) as read:
+            c.link.begin(opts)
+            p.entry.setPlainText("帮我核对一下季度销售额")
+            p.go.click()
+            c.answer({"type": "clarify", "text": "要核对哪个工作表？"})
+            flush(app)
+            assert p.go.text() == "继续任务" and p.target.isVisible()
+            assert p.live.isChecked() and c.session.goal.waiting
+            p.entry.setPlainText("第二张表，只看第一季度")
+            flush(app)
+            inside(p.target, p)
+            inside(p.go, p.composer)
+            save(p, "等待补充")
+            assert read.call_count == 1
+            p.go.click()
+            c.answer({"type": "done", "text": "已核对第一季度。"})
+            assert read.call_count == 2 and c.session is None
+            assert not p.target.isVisible() and not p.live.isChecked() and not p.go.text()
+            c.link.begin(opts)
+            p.entry.setPlainText("先看第一列")
+            p.go.click()
+            p.entry.setPlainText("改成第三列")
+            assert c.session.goal.waiting and p.go.text() == "继续任务"
+            p.target.click()
+            assert c.session is None and read.call_count == 2
+    finally:
+        c.link.end()
+        p.hide()
+        p.deleteLater()
+
+
 def check_checkpoints(app, panel, save):
     """离屏检查审阅、持久化与接续。只对合成目录写入，确认前不修改任务。"""
     from tempfile import TemporaryDirectory
@@ -257,9 +313,8 @@ def check_checkpoints(app, panel, save):
 def check_dialogs(app, panel, save):
     """覆盖主弹窗、权限切换、折叠与授权信息的固定位置，不连接任何服务。"""
     cfg = Settings()
-    for cls, name in ((dialogs.Preferences, "偏好"),
-                      (dialogs.LivePicker, "共享"), (dialogs.NativePicker, "通话"), (dialogs.PickWindow, "单次")):
-        d = cls(panel, cfg.provider if cls is dialogs.PickWindow else cfg)
+    for cls, name in ((dialogs.Preferences, "偏好"), (dialogs.LivePicker, "共享")):
+        d = cls(panel, cfg)
         d.show()
         if cls is dialogs.Preferences:
             save(d, name)
@@ -273,37 +328,43 @@ def check_dialogs(app, panel, save):
             d.connection.toggle.setChecked(False)
         else:
             flush(app)
-            inside(d.preset, d.surface)
-            assert d.preset.width() >= 150 and d.preset.count() == 3
-            option = QStyleOptionComboBox()
-            d.preset.initStyleOption(option)
-            assert option.currentText == d.preset.currentText(), (option.currentText, d.preset.width())
-            assert d.source.currentData() is None
-            if cls is dialogs.LivePicker:
-                save(d, "协作设置")
-                assert d.models.isVisible() and not d.advanced.body.isVisible()
-                d.voice.setChecked(True)
-                assert d.ok.isEnabled() and not d.mode.isVisible()
-                d.advanced.toggle.click()
-                assert d.early.isVisible()
-                d.early.setChecked(True)
-                save(d, "仅麦克风")
-                d.voice.setChecked(False)
-                assert not d.early.isChecked()
+            inside(d.models, d.surface)
+            assert d.source.currentData() is None and not d.once.isVisible()
+            save(d, "协作设置")
+            assert d.models.isVisible() and not d.advanced.body.isVisible()
+            d.voice.setChecked(True)
+            assert d.ok.isEnabled() and not d.mode.isVisible()
+            d.advanced.toggle.click()
+            assert d.early.isVisible()
+            d.early.setChecked(True)
+            save(d, "仅麦克风")
+            d.voice.setChecked(False)
+            assert not d.early.isChecked()
             d.source.setCurrentIndex(1)
-            if cls is not dialogs.PickWindow:
-                assert d.mode.currentIndex() == 0
-                d.mode.setCurrentIndex(3)
-                if cls is dialogs.LivePicker:
-                    save(d, name)
-                d.follow.setChecked(True)
-                d.peers[0].setCurrentIndex(1)
-                assert d.selected_source(False).peers
-                d.source.setCurrentIndex(2)
-                assert d.mode.currentIndex() == 0 and not d.follow.isChecked()
-                assert not d.selected_source(False).peers
-            if cls in (dialogs.PickWindow, dialogs.NativePicker):
-                save(d, name)
+            assert d.mode.currentIndex() == 0
+            d.mode.setCurrentIndex(3)
+            save(d, name)
+            d.follow.setChecked(True)
+            d.peers[0].setCurrentIndex(1)
+            assert d.selected_source(False).peers
+            d.once.click()
+            assert not d.selected_source(False).peers and not d.follow.isChecked()
+            assert not d.progressive.isVisible() and d.mode.currentIndex() == 3
+            d.mode.setCurrentIndex(1)
+            save(d, "任务到期")
+            d.source.setCurrentIndex(2)
+            assert not d.once.isChecked() and d.mode.currentIndex() == 0 and not d.follow.isChecked()
+            assert not d.selected_source(False).peers
+            d.models.setCurrentIndex(d.models.findText(dialogs.ENGINES[2].name))
+            assert d.source.currentData() is None and not d.ok.isEnabled()
+            d.source.setCurrentIndex(1)
+            assert not d.once.isVisible() and not d.ok.isEnabled()
+            d.transmit.click()
+            assert d.ok.isEnabled() and d.ok.text() == "开始发送音画"
+            d.access_options.toggle.setChecked(False)
+            save(d, "连续音画")
+            d.secret.textEdited.emit("合成占位")
+            assert not d.transmit.isChecked() and not d.ok.isEnabled()
             flush(app)
             inside(d.consent, d.surface)
             assert not d.scroll.isAncestorOf(d.consent)
@@ -313,13 +374,8 @@ def check_dialogs(app, panel, save):
         inside(d.ok, d.surface)
         inside(d.dismiss, d.surface)
         assert d.surface.height() <= app.primaryScreen().availableGeometry().height()
-        if cls is dialogs.LivePicker:
-            # 已经选择了窗口和权限。切换只预选新的表单，旧表单绝不能被确认。
-            d.mode.setCurrentIndex(3)
-            d.preset.setCurrentIndex(d.preset.findData("仅本次任务"))
-            assert d.next_preset == "仅本次任务" and d.result() == 0 and d.result_options is None
-        else:
-            d.dismiss.click()
+        d.dismiss.click()
+        assert d.result() == 0
         assert not d.isVisible()
         d.deleteLater()
 
@@ -427,7 +483,7 @@ def check_choices(app, panel, save):
         assert not popup.isVisible()
         d.deleteLater()
 
-    # 普通下拉也须限制宽高。保留麦克风模式和单次操作原有的选择语义。
+    # 普通下拉也须限制宽高。分别验证仅开麦和临时共享的选择语义。
     single = [(1, long_title)]
     with sources(single):
         d = dialogs.LivePicker(panel, Settings())
@@ -450,23 +506,25 @@ def check_choices(app, panel, save):
         assert d.source.currentData() is None and "仅麦克风" in d.source.currentText()
         d.dismiss.click()
         d.deleteLater()
-        d = dialogs.PickWindow(panel, replace(Settings().provider, vision=False))
+        d = dialogs.LivePicker(panel, Settings(profiles=[replace(Settings().provider, name="合成", base_url="https://example.invalid", key_env="", vision=False)]))
         d.show()
         popup = expand(app, d, d.source)
-        assert not popup.tabs.isVisible() and d.windows.findText(long_title) == 1
+        assert not popup.tabs.isVisible() and d.source.itemData(1)[1] == long_title
         single.clear()
         d.populate()
         d.source.showPopup()
         flush(app)
         assert popup.empty.isVisible() and not d.ok.isEnabled()
         QTest.keyClick(popup.search, Qt.Key_Return)
-        assert d.target is None and popup.isVisible()
+        assert d.result_options is None and popup.isVisible()
         single.append((1, long_title))
         d.populate()
         expand(app, d, d.source)
         QTest.keyClick(popup.search, Qt.Key_Return)
+        d.once.setChecked(True)
         d.accept()
-        assert d.target.title == long_title and d.target.hwnd == 1 and not d.target.vision
+        chosen = d.result_options.source
+        assert d.result_options.once and chosen.title == long_title and chosen.hwnd == 1 and not chosen.vision
         d.deleteLater()
 
 
@@ -598,6 +656,7 @@ def main():
           patch.object(dialogs.gpu_ocr, "available", return_value=False)):
         panel = Panel(Settings(pointer_mode="preview"))
         check_panel(app, panel, save)
+        check_goal(app, save)
         check_checkpoints(app, panel, save)
         with sources([(1, "文稿编辑器"), (2, "任务清单")]):
             check_dialogs(app, panel, save)

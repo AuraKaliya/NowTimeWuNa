@@ -91,10 +91,11 @@ def execute(c, automatic):
     try:
         dispatcher.describe(item.snapshot, item.action)
         snapshot = item.snapshot
-        if session and getattr(session.options, "once", False) is True:
-            if not session.once_active or not session.owns(snapshot):
-                raise DesktopError("本次任务的授权已结束。")
-        elif session:
+        limited = session and getattr(session.options, "once", False) is True
+        if limited and (not session.goal.active or not session.owns(snapshot)
+                        or session.goal.attempts >= (12 if virtual else 6)):
+            raise DesktopError("本次任务的授权已结束。")
+        if session and (not limited or virtual):
             frame = session.feed.latest(max_age=1.5)
             if not frame or not frame.snapshot or not session.owns(frame.snapshot):
                 raise DesktopError("未取得当前授权画面，请重新观察。")
@@ -125,9 +126,14 @@ def execute(c, automatic):
                 return
         if virtual and isinstance(exc, DesktopError):
             session.collaboration.note("未发出，需核对用户活动和当前目标")
-        c.hold()
+        if session and getattr(session.options, "once", False) is True:
+            c.disarm()
+        else:
+            c.hold()
         c.panel.add(str(exc) if isinstance(exc, DesktopError) else "无法访问目标窗口。", "alert")
         return
+    if limited:
+        session.goal.attempts += 1
     c.working = True
     c.activity = "正在后台操作…" if virtual else "正在操作…"
     c.panel.close_plan()

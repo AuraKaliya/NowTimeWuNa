@@ -156,7 +156,7 @@ class Gate:
                     direct = (reuse(snap, words, self.session.routines)
                               or resolve("actions").resolve_local(replace(frame, autonomous=True), words))
                     if isinstance(direct, Worklist):
-                        raise desktop.DesktopError("组合任务需在普通实时协作中核对依赖。请单独指定当前一步。")
+                        raise desktop.DesktopError("连续音画连接只接受当前一步。组合任务请改用按需请求的对话模型。")
                     if direct:
                         self.bound, self.bound_text = direct, self.final_text
                 if self.bound:

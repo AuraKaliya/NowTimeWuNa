@@ -132,6 +132,29 @@ class DisplayTests(unittest.TestCase):
         with self.assertRaises(d.DesktopError):
             gate.propose(args)
 
+    def test_task_limited_read_only_screen_has_no_control_catalog(self):
+        """定稿后只按所选显示器读取遮罩画面。只读授权不收集可点击对象。"""
+        source = replace(SOURCE, interactive=False, title="测试屏幕")
+        s = realtime.Session(realtime.Options(source, once=True), Mock())
+        self.addCleanup(s.close)
+        with (patch.object(monitors, "monitor", return_value=(RECT, source.title)),
+              patch.object(d, "_session"),
+              patch.object(watch, "_layers", return_value=LAYERS),
+              patch.object(monitors, "protected", return_value=False),
+              patch.object(watch, "_monitor_pixels", return_value=Image.new("RGB", (1000, 500))) as pixels,
+              patch.object(displays, "catalog", side_effect=AssertionError("只读屏幕不能枚举操作对象"))):
+            s.start()
+            pixels.assert_not_called()
+            s.begin("请核对画面")
+            current, _ = s.frame_for_turn(Event(), 0)
+            self.assertIsNone(current.snapshot)
+            self.assertTrue(current.image)
+            self.assertNotIn("控件", current.text)
+            s.clarify("哪一区域？", ())
+            with self.assertRaises(d.DesktopError):
+                s.frame_for_turn(Event(), 0)
+            pixels.assert_called_once()
+
     def test_post_capture_mask_and_motion(self):
         layer = watch._Layer(1, (0, 0, 1000, 500), (101, "前窗"), True)
         with (

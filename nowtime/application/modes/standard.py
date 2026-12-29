@@ -37,13 +37,15 @@ class LiveLink:
             from nowtime.application.routines import restore
 
             s.routines = restore(getattr(c.cfg, "routines", []))
-        w.set_live(not options.once)
+        w.set_live(True)
         c.dock()
         w.scope_title.setText("正在连接…")
         w.scope_text.setText("Esc 停止共享")
         if options.once:
             c.label_target()
-            tip = "提交后按需观察，每一步都要确认。任务结束或取消时停止共享。"
+            w.scope.hide()
+            w.reject.setToolTip("拒绝并结束任务")
+            tip = f"{options.mode}。提交后开始观察，等待补充时暂停，任务结束后停止共享。"
         elif options.source is None:
             tip = "语音在本机识别，不读取屏幕。可直接说话或打字，按 Esc 结束。"
         elif options.operate:
@@ -81,8 +83,6 @@ class LiveLink:
                 self.fail("协作初始化失败，请检查所选服务和输入组件。")
                 return
         elif options.native:
-            w.live.setChecked(False)
-            w.native.setChecked(True)
             try:
                 c.native.begin(s)
             except Exception:
@@ -112,12 +112,12 @@ class LiveLink:
                 room.close()
                 self.owner.launch(room.join)
             self.owner.native.end()
-            self.owner.panel.native.setChecked(False)
             s.close()
             self.owner.panel.set_live(False)
             self.owner.dock()
-            if s.feed:
-                self.owner.launch(lambda: s.feed.wait_closed(1.5))
+            feed = s.observer
+            if feed:
+                self.owner.launch(lambda: feed.wait_closed(1.5))
 
     def fail(self, message):
         self.owner.silence()
@@ -146,7 +146,10 @@ class LiveLink:
         c.commands.publish()
         if c.pending and not s.options.native and now - c.pending.snapshot.created > 60:
             s.deferred = None
-            c.hold()
+            if s.goal:
+                c.disarm()
+            else:
+                c.hold()
             c.panel.add("上一步已超时，请重新说出要求。", "hint")
             return
         if self.listening_preview:
@@ -236,6 +239,11 @@ class LiveLink:
         c = self.owner
         if s is not self.current or c.closing:
             return
+        if kind == "task_feed_error":
+            feed, reason = value
+            if feed is s.feed:
+                self.fail(reason)
+            return
         if kind == "sample":
             s.consume_signal()
             self.tick()
@@ -272,7 +280,7 @@ class LiveLink:
             return
         s = self.current
         provider = s.options.provider or c.cfg.provider
-        mode = "act" if s.options.operate else "chat"
+        mode = "act" if s.options.operate and not (s.goal and s.goal.read_only) else "chat"
         goal, steps, dialogue = c.question, c.steps.copy(), s.dialogue.copy()
         since = s.after
         fence = c.action_fence
@@ -282,7 +290,7 @@ class LiveLink:
             if packet is not None and not (stop.is_set() or s.closed.is_set()):
                 frame, history = packet
                 from nowtime.application.conversation import locate
-                if not steps and getattr(frame, "detail", None) and not s.options.operate and locate.requested(goal):
+                if not s.options.once and not steps and getattr(frame, "detail", None) and not s.options.operate and locate.requested(goal):
                     post("status", "正在定位预览中的候选…")
                     message, position = locate.mark(provider, frame, goal, stop, lambda: s.feed.latest(max_age=1.5))
                     if not stop.is_set() and not s.closed.is_set():
@@ -319,6 +327,7 @@ class LiveLink:
                     if daily.first_step(s, provider, frame, goal, stop, post, fence):
                         return
                 post("status", "正在看…" if mode == "chat" else "正在分析窗口…")
-                turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post)
+                turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post,
+                           task=s.options.once)
 
         c.work(ask)

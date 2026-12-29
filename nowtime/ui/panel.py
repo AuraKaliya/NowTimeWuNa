@@ -213,35 +213,6 @@ class Greeting(QFrame):
             p.drawPixmap(self.width() - room, 0, layer)
 
 
-def shortcut(title, purpose, glyph, ink, paper):
-    """使用同一个按钮承载名称和用途，整行都可点击和键盘聚焦。"""
-    action = btn(title + " · " + purpose, kind="tile")
-    action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-    row = box(action, False, 13, (11, 0, 12, 0))
-    symbol = QLabel()
-    symbol.setObjectName("symbol")
-    symbol.setFixedSize(40, 40)
-    symbol.setAlignment(Qt.AlignCenter)
-    symbol.setStyleSheet(
-        f"background:qlineargradient(x1:0,y1:0,x2:0.8,y2:1,stop:0 #FFFFFF,stop:1 {paper});"
-        "border:1px solid white; border-radius:14px;"
-    )
-    symbol.setPixmap(icon(glyph, ink).pixmap(23, 23))
-    row.addWidget(symbol)
-    heading = box(vertical=True, gap=3)
-    heading.addStretch()
-    heading.addWidget(label(title, "option"))
-    heading.addWidget(label(purpose, "purpose"))
-    heading.addStretch()
-    row.addLayout(heading, 1)
-    arrow = QLabel()
-    arrow.setPixmap(icon("right", "#7687AA").pixmap(17, 17))
-    row.addWidget(arrow)
-    for item in action.findChildren(QLabel):
-        item.setAttribute(Qt.WA_TransparentForMouseEvents)
-    return action
-
-
 def _has_detail(pic):
     # PrintWindow may briefly supply a flat background before child controls paint.
     # Reject an empty crop instead of retaining a previous frame under the marker.
@@ -467,23 +438,8 @@ class Panel(QWidget):
         self.welcome = Greeting(cfg.name)
         self.log.addWidget(self.welcome)
         self.cooperate = self.welcome.call
-        self.quick = QFrame(objectName="shortcuts")
-        actions = box(self.quick, True, 0, (6, 5, 6, 5))
-        self.connect_model = shortcut(
-            "实时音画输入", "把声音和画面共享给千问，文字回复", "native", "#8D4FC4", "#E1C5FF"
-        )
-        self.control = shortcut(
-            "仅本次任务", "按需观察，每步确认，结束后自动停止共享", "pointer", "#107D80", "#AEEAE9"
-        )
-        for i, action in enumerate((self.control, self.connect_model)):
-            if i:
-                line = QFrame(objectName="divider")
-                line.setFixedHeight(1)
-                divider = box(margins=(64, 0, 14, 0))
-                divider.addWidget(line)
-                actions.addLayout(divider)
-            actions.addWidget(action)
-        self.log.addWidget(self.quick)
+        self.live = self.cooperate
+        self.live.setCheckable(True)
         main.addWidget(self.scroller, 1)
         self.target = btn("单击解除窗口共享", "close", " ", "target")
         self.target.hide()
@@ -540,25 +496,11 @@ class Panel(QWidget):
         bar = box(gap=2)
         self.mic = btn("开启麦克风", "mic", " 麦克风", "mic", check=True)
         self.mic.toggled.connect(self.mic_state)
-        self.screen = btn("仅为本次任务选择窗口或屏幕", "screen")
-        self.live = btn("实时协作 · 选择共享范围", "live", check=True)
-        self.native = btn("实时音画输入", "native", check=True)
-        self.more = btn("更多协作方式", "tools", " 更多", "tool")
+        self.more = btn("更多操作", "tools", " 更多", "tool")
         menu = QMenu(self.more)
         self.more.setMenu(menu)
-        self.routes = []
-        self.entries = (
-            ("实时协作", "live", self.live, self.cooperate),
-            ("仅本次任务", "pointer", self.screen, self.control),
-            ("实时音画输入", "native", self.native, self.connect_model),
-        )
-        for caption, glyph, button, home in self.entries:
-            button.setParent(self)
-            button.hide()
-            home.clicked.connect(button.click)
-            action = menu.addAction(icon(glyph), caption)
-            action.triggered.connect(button.click)
-            self.routes.append((action, button))
+        self.live_action = menu.addAction(icon("live"), "实时协作")
+        self.live_action.triggered.connect(self.live.click)
         menu.addSeparator()
         menu.addMenu(self.pointer_menu)
         menu.aboutToShow.connect(self.sync_menu)
@@ -587,11 +529,9 @@ class Panel(QWidget):
         height = self.height()
         compact = height < 614
         tight = height < 522
-        brief = height < 472
         gap = 6 if tight else 10 if compact else 14
         margin = 8 if tight else 13 if compact else 18
         lines = 32 if tight else 42 if compact else 48
-        tile = 37 if brief else 46 if tight else 56 if compact else 66
         self.content.setSpacing(gap)
         self.content.setContentsMargins(18, margin, 18, margin)
         self.entry.setFixedHeight(lines)
@@ -599,12 +539,8 @@ class Panel(QWidget):
         self.scope.layout().setContentsMargins(11, 5 if tight else 9, 10, 5 if tight else 9)
         self.review.layout().setContentsMargins(12, 4 if tight else 10, 12, 4 if tight else 10)
         self.review.layout().setSpacing(3 if tight else 7)
-        for action in (self.control, self.connect_model):
-            action.setFixedHeight(tile)
-            action.findChild(QLabel, "purpose").setVisible(not brief)
-            action.findChild(QLabel, "symbol").setFixedSize(QSize(30, 30) if brief else QSize(40, 40))
-        # 面板外阴影、标题、输入控件、卡片留白和分隔线均使用逻辑像素。
-        room = height - (32 + 34 + 61 + lines + 2 * (margin + gap) + 28 + 3 * tile)
+        # 欢迎页只有一个入口，留足标题和输入区，其余高度交给角色。
+        room = height - (32 + 34 + 61 + lines + 2 * (margin + gap) + 28)
         self.welcome.setFixedHeight(max(56, room - 4))
         self.welcome.arrange(self.welcome.height(), self.width() - 68)
         self.detail.setFixedWidth(min(320, self.width() - 94))
@@ -827,13 +763,17 @@ class Panel(QWidget):
         self.more.setVisible(self.scope.isHidden() and self.revise.isHidden())
 
     def sync_menu(self):
-        for action, button in self.routes:
-            action.setEnabled(button.isEnabled())
+        self.live_action.setEnabled(self.live.isEnabled())
+        self.live_action.setText("结束协作" if self.live.isChecked() else "实时协作")
 
-    def sync_entries(self):
-        """首页按钮跟随真实入口的可用性，不在视图复制业务判断。"""
-        for _, _, button, home in self.entries:
-            home.setEnabled(button.isEnabled())
+    def offer_update(self, text):
+        """语音补充先作为待确认草稿，不能覆盖正在输入的文字。"""
+        if not self.entry.toPlainText().strip():
+            self.entry.setPlainText(text)
+            self.entry.setFocus()
+            self.add("请核对补充内容，点「继续任务」后再读取窗口。", "hint")
+        else:
+            self.add("已保留输入框中的内容，未提交语音补充。", "hint")
 
     def mic_state(self, on):
         """用于常规切换，也支持在会话切换时静默同步图标。"""
@@ -848,7 +788,7 @@ class Panel(QWidget):
         dirty = bool(self.entry.toPlainText().strip())
         self.revise.setVisible(dirty and self.go.objectName() == "stop")
         self._update_tools()
-        if dirty and (self.live.isChecked() or self.native.isChecked()):
+        if dirty and self.live.isChecked():
             self.drafting.emit()
 
     def redirect(self):
@@ -886,16 +826,20 @@ class Panel(QWidget):
         self.proposal.clear()
         self.composer.show()
 
-    def busy(self, stop):
+    def busy(self, stop, *, continuing=False):
+        """显示下一次发送的授权含义，继续与开始新任务分开。"""
+        more = bool(continuing and not stop)
         role = "stop" if stop else "send"
-        if self.go.objectName() == role and self.go.property("ready"):
+        if self.go.objectName() == role and self.go.property("ready") and bool(self.go.text()) == more:
             return
         self.revise.setVisible(stop and bool(self.entry.toPlainText().strip()))
         self._update_tools()
         self.go.setProperty("ready", True)
         self.go.setObjectName(role)
-        self.go.setIcon(icon(role, "#FFFFFF"))
-        self.go.setToolTip("停止" if stop else "发送")
+        self.go.setText("继续任务" if more else "")
+        self.go.setFixedWidth(92 if more else 38)
+        self.go.setIcon(QIcon() if more else icon(role, "#FFFFFF"))
+        self.go.setToolTip("继续本次任务并重新读取所选范围" if more else "停止" if stop else "发送")
         self.go.setAccessibleName(self.go.toolTip())
         self.go.style().unpolish(self.go)
         self.go.style().polish(self.go)
@@ -908,7 +852,6 @@ class Panel(QWidget):
 
     def add(self, text, kind="bubble"):
         self.card.set_scene("chat")
-        self.quick.hide()
         self.welcome.hide()
         self.scroll_lock = True
         row = QWidget()
@@ -935,7 +878,6 @@ class Panel(QWidget):
         self.messages.clear()
         self.last = None
         self.welcome.show()
-        self.quick.show()
         self.entry.clear()
 
     def dock(self, pet):

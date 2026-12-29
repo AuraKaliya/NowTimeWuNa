@@ -79,9 +79,9 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn(snap.text, str(turns.conversation("乌娜", [], "你好")))
 
     def test_once_expires_without_replaying_or_starting_a_feed(self):
-        """同一授权可以回读，结束后不能沿用。临时任务不允许后台或连续授权。"""
+        """同一授权可以回读，结束后不能沿用。临时授权期间不可开启额外的持续采集。"""
         from tests.support.session_frames import SRC, frame
-        for options in (dict(auto=True), dict(autonomous=True), dict(alerts=True)):
+        for options in (dict(early=True), dict(native=object()), dict(alerts=True), dict(ocr=True)):
             with self.assertRaises(ValueError):
                 Options(SRC, operate=True, once=True, **options)
         s = Session(Options(SRC, operate=True, once=True), Mock())
@@ -91,7 +91,7 @@ class SessionTests(unittest.TestCase):
                 s.frame_for_turn(self.stop, 0)
             observe.assert_not_called()
             s.begin("只读这个窗口")
-            observe.side_effect = [frame(1).snapshot, frame(2).snapshot]
+            observe.side_effect = [frame(1), frame(2)]
             self.assertEqual(s.frame_for_turn(self.stop, 0)[0].version, 1)
             self.assertEqual(s.frame_for_turn(self.stop, 0)[0].version, 2)
             s.close()
@@ -104,7 +104,7 @@ class SessionTests(unittest.TestCase):
 
         emitted = []
         snap = replace(frame(1).snapshot, hwnd=42, title=self.target.title)
-        with (patch("nowtime.application.ports.observation.observe", return_value=snap),
+        with (patch("nowtime.application.ports.observation.observe", return_value=replace(frame(1), snapshot=snap)),
               patch.object(turns.providers, "stream", return_value=['{"type":"click","id":1}']),
               self.assertRaisesRegex(turns.desktop.DesktopError, "仅作说明")):
             self.once(lambda kind, value: emitted.append(kind), "只讲解如何勾选自动换行")

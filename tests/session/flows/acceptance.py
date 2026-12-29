@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication
 from nowtime.adapters.windows import foreground as desktop
 from nowtime.adapters.models import compatible as providers
 from nowtime.ui.controller import Companion
-from nowtime.ui.dialogs import PickWindow, Preferences
+from nowtime.ui.dialogs import LivePicker, Preferences
 from nowtime.ui.pet import live2d
 from nowtime.adapters.settings import Settings
 from nowtime.ui.style import STYLE
@@ -208,23 +208,28 @@ def run(opts):
 
         def select():
             dlg = c.modal
-            assert isinstance(dlg, PickWindow)
-            assert not dlg.vision.isChecked()
-            dlg.windows.setCurrentIndex(dlg.windows.findText(title))
-            assert dlg.windows.currentData()[0] == hwnd
+            assert isinstance(dlg, LivePicker)
+            if not opts.live:
+                dlg.models.addItem("离线模型", providers.Provider("合成", "https://example.invalid", "sample", "", True))
+                dlg.models.setCurrentIndex(dlg.models.count() - 1)
+            dlg.source.setCurrentIndex(1)
+            assert dlg.source.currentData()[0] == hwnd
+            dlg.once.setChecked(True)
+            dlg.mode.setCurrentIndex(1)
+            assert not dlg.images.isChecked()
             if opts.vision or not opts.live:
-                dlg.vision.setChecked(True)
+                dlg.images.setChecked(True)
             dlg.grab().save(str(out / "selector.png"))
             dlg.ok.click()
 
         with patch.object(desktop, "list_windows", lambda: [(hwnd, title)]):
             QTimer.singleShot(200, select)
-            w.screen.click()
+            w.live.click()
             old = c.generation
             w.target.click()
             assert not c.target
             QTimer.singleShot(140, select)
-            w.screen.click()
+            w.live.click()
             c.on_message(old, "proposal", object())
             c.on_message(old, "executed", "late")
             assert c.pending is None and not c.steps

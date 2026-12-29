@@ -38,7 +38,7 @@ def check_picker():
     sys.excepthook = capture
 
     def picker(vision=True):
-        """模拟用户进入普通实时协作，选中唯一主窗口并开启自主操作。"""
+        """模拟用户进入实时协作，选中唯一主窗口并开启自主操作。"""
         provider = Provider("测试", "https://example.invalid", "sample", "", vision)
         dialog = dialogs.LivePicker(panel, SimpleNamespace(provider=provider, profiles=[provider], active=0))
         dialog.show()
@@ -140,7 +140,47 @@ def check_picker():
         cfg = SimpleNamespace(provider=first, profiles=[first, second], active=0)
         d = dialogs.LivePicker(panel, cfg)
         d.show()
-        assert [d.preset.itemData(i) for i in range(d.preset.count())] == ["实时协作", "仅本次任务", "实时音画输入"]
+        assert d.models.isVisible() and not d.once.isVisible() and not d.transmit.isVisible()
+        for level in range(4):
+            choice = dialogs.LivePicker(panel, cfg)
+            choice.show()
+            choice.source.setCurrentIndex(1)
+            choice.mode.setCurrentIndex(level)
+            choice.voice.setChecked(True)
+            choice.once.click()
+            assert not choice.early.isVisible() and not choice.alerts.isVisible()
+            assert not choice.progressive.isVisible() and not choice.follow.isVisible()
+            choice.ok.click()
+            grant = choice.result_options
+            assert grant.once and grant.mic and grant.provider == first and not grant.duplex
+            assert grant.operate == bool(level) and grant.auto == (level == 2)
+            assert grant.autonomous == (level == 3) and not grant.source.vision
+        # 选择接收方不能顺带开麦、确认连续音画或保留旧的操作许可。
+        from nowtime.adapters.models.live import protocol
+        with patch.object(protocol, "setting", return_value=""):
+            choice = dialogs.LivePicker(panel, cfg)
+            choice.show()
+            choice.models.setCurrentIndex(choice.models.findText(protocol.ENGINES[0].name))
+            choice.source.setCurrentIndex(1)
+            choice.mode.setCurrentIndex(3)
+            choice.secret.setText("temporary-fixture")
+            assert not choice.ok.isEnabled() and not choice.voice.isChecked()
+            choice.accept()
+            assert choice.result_options is None
+            choice.transmit.click()
+            choice.models.setCurrentIndex(choice.models.findText(protocol.ENGINES[2].name))
+            assert not choice.secret.text() and not choice.transmit.isChecked()
+            assert not choice.source.currentData() and not choice.mode.currentIndex()
+            choice.source.setCurrentIndex(1)
+            choice.transmit.click()
+            choice.ok.click()
+            assert choice.result_options is None
+            choice.secret.setText("temporary-fixture")
+            choice.ok.click()
+            grant = choice.result_options
+            assert grant.native == protocol.ENGINES[2] and grant.mic and grant.source.vision
+            assert not grant.once and not grant.operate and not grant.provider and not grant.local_only
+            grant.native.access.clear()
         assert not d.ok.isEnabled() and not d.voice.isChecked()
         d.voice.click()
         d.advanced.toggle.click()

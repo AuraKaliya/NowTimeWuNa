@@ -191,15 +191,15 @@
     "skills": ["nowtime-realtime"],
     "paths": ["nowtime/application/conversation/*", "nowtime/application/modes/standard.py", "nowtime/application/session.py", "tests/realtime/flows/*"],
     "l1": ["tests.realtime.test_local_intent", "tests.realtime.test_interaction"],
-    "l2": ["tests.realtime.test_awareness", "tests.realtime.test_realtime", "tests.session.test_session"],
+    "l2": ["tests.realtime.test_awareness", "tests.realtime.test_realtime", "tests.session.test_session", "tests.session.test_task_scope"],
     "tasks": ["TASK-*", "COOP-*"]
   },
   "Panel": {
     "title": "面板、授权、桌宠与会话生命周期",
     "skills": ["nowtime-session", "nowtime-live2d"],
     "paths": ["nowtime/ui/*", "nowtime/application/session.py", "nowtime/bootstrap.py",
-      "tests/session/flows/panel_preview.py", "tests/session/flows/acceptance.py", "tools/assets/*"],
-    "l2": ["tests.session.test_panel", "tests.session.test_session"],
+      "tests/session/flows/panel_preview.py", "tests/session/flows/acceptance.py", "tests/session/test_task_scope.py", "tools/assets/*"],
+    "l2": ["tests.session.test_panel", "tests.session.test_session", "tests.session.test_task_scope"],
     "tasks": ["DISC-*", "HALT-*"]
   },
   "Vision": {

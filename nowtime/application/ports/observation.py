@@ -32,8 +32,8 @@ def open_feed(source: Source, notify) -> Feed:
     return resolve("feed")(source, notify)
 
 
-def observe(target, stop):
-    """单次采样，窗口身份保持与选择时一致。"""
+def observe(target: Source, stop) -> Frame:
+    """返回一次同源采样。仅观察屏幕时没有可操作快照。"""
     return resolve("snapshot")(target, stop)
 
 

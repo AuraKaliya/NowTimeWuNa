@@ -27,7 +27,7 @@ from nowtime.adapters.windows import foreground as desktop, watch
 from nowtime.adapters.models import compatible as providers
 from nowtime.application.conversation import turns
 from nowtime.ui.controller import Companion
-from nowtime.ui.dialogs import LivePicker, NativePicker, PickWindow
+from nowtime.ui.dialogs import LivePicker, ENGINES
 from nowtime.ui.panel import Bubble
 from nowtime.ui.pet import live2d
 from nowtime.adapters.settings import Settings
@@ -188,19 +188,24 @@ def test(live=False):
             patch("sounddevice.RawInputStream", side_effect=AssertionError("mic")),
             patch("sounddevice.RawOutputStream", side_effect=AssertionError("speaker")),
         ):
-            for cls in (LivePicker, NativePicker, PickWindow):
-                dlg = cls(w, c.cfg.provider if cls is PickWindow else c.cfg)
+            for duration in ("持续", "音画", "任务"):
+                dlg = LivePicker(w, c.cfg)
                 dlg.show()
-                dlg.source.setCurrentIndex(2)
-                if cls is PickWindow:
-                    assert dlg.vision.isChecked()
-                    dlg.accept()
-                    assert dlg.target.monitor == display
+                if duration == "音画":
+                    dlg.models.setCurrentIndex(dlg.models.findText(ENGINES[0].name))
+                    dlg.source.setCurrentIndex(2)
+                    dlg.transmit.setChecked(True)
                 else:
-                    assert dlg.mode.isEnabled() and dlg.mode.isVisible()
-                    dlg.mode.setCurrentIndex(3)
-                    assert dlg.selected_source(True).interactive
-                    if cls is LivePicker:
+                    dlg.source.setCurrentIndex(2)
+                assert dlg.mode.isEnabled() and dlg.mode.isVisible()
+                dlg.mode.setCurrentIndex(3)
+                assert dlg.selected_source(True).interactive
+                if duration == "任务":
+                    dlg.once.setChecked(True)
+                    dlg.accept()
+                    assert dlg.result_options.once and dlg.result_options.source.monitor == display
+                else:
+                    if duration == "持续":
                         dlg.accept()
                         assert dlg.result_options.autonomous and not dlg.result_options.mic
                         dlg.show()
@@ -210,7 +215,7 @@ def test(live=False):
                     QTest.qWait(100)
                     assert dlg.frameGeometry().height() <= dlg.screen().availableGeometry().height()
                     assert dlg.ok.isVisible()
-                    dlg.grab().save(str(out / (cls.__name__ + "-background.png")))
+                    dlg.grab().save(str(out / (duration + "-background.png")))
                     dlg.reject()
                 dlg.deleteLater()
             QTimer.singleShot(100, select)

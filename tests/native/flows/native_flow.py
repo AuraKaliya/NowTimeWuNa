@@ -26,7 +26,7 @@ from nowtime.adapters.windows import foreground as desktop, watch
 from nowtime.adapters.models.live import protocol as native_protocol
 from nowtime.adapters.models import compatible as providers
 from nowtime.ui.controller import Companion
-from nowtime.ui.dialogs import NativePicker
+from nowtime.ui.dialogs import LivePicker
 from nowtime.ui.pet import live2d
 from nowtime.adapters.settings import Settings
 from nowtime.ui.style import STYLE
@@ -103,20 +103,22 @@ def test():
 
     def pick():
         dlg = c.modal
-        assert isinstance(dlg, NativePicker)
+        assert isinstance(dlg, LivePicker)
+        dlg.models.setCurrentIndex(dlg.models.findText(native_protocol.ENGINES[0].name))
         dlg.secret.setText("temporary-test-secret")
-        dlg.engine.setCurrentIndex(1)
+        dlg.models.setCurrentIndex(dlg.models.findText(native_protocol.ENGINES[1].name))
         assert not dlg.secret.text()
-        dlg.engine.setCurrentIndex(2)
+        dlg.models.setCurrentIndex(dlg.models.findText(native_protocol.ENGINES[2].name))
         dlg.source.setCurrentIndex(1)
         assert dlg.source.currentData()[0] == hwnd
+        dlg.transmit.setChecked(True)
         dlg.mode.setCurrentIndex(2)
         with patch.object(native_protocol, "setting", return_value=""):
-            dlg.changed()
+            dlg.connection_info()
             dlg.grab().save(str(out / "native-no-key.png"))
             dlg.ok.click()
             assert dlg.isVisible() and not c.native.call
-        dlg.changed()
+        dlg.connection_info()
         dlg.grab().save(str(out / "native-picker.png"))
         dlg.secret.setText("temporary-test-secret")
         dlg.ok.click()
@@ -188,7 +190,7 @@ def test():
                 stream.return_value.__enter__.return_value.active = True
             w.grab().save(str(out / "native-home.png"))
             QTimer.singleShot(150, pick)
-            w.connect_model.click()
+            w.live.click()
             call = c.native.call
             assert call and w.entry.isReadOnly() and not c.history
             c.panel.add("离线自检 · 预录样本与模拟模型。", "hint")
@@ -304,13 +306,14 @@ def test():
 
             def switch_to_qwen():
                 dlg = c.modal
-                dlg.engine.setCurrentIndex(3)
+                dlg.models.setCurrentIndex(dlg.models.findText(native_protocol.ENGINES[3].name))
                 dlg.source.setCurrentIndex(1)
+                dlg.transmit.setChecked(True)
                 assert dlg.mode.currentIndex() == 0
                 dlg.ok.click()
 
             QTimer.singleShot(120, switch_to_qwen)
-            w.native.click()
+            w.live.click()
             other = c.native.call
             assert other and other is not call and other.engine.region and not other.s.options.operate
             peer = peers.get(timeout=4)
