@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from nowtime.application.actions.execution import ActionFence
 from nowtime.application.api import SessionCommands
-from nowtime.application.conversation import turns
+from nowtime.application.conversation import awareness, turns
 from nowtime.application.conversation.listening import VoiceTurns
 from nowtime.application.modes.standard import LiveLink
 from nowtime.application.session import Options, Session, command
@@ -109,25 +109,33 @@ class TaskScopeTests(TestCase):
         return host
 
     def test_joint_prompt_only_shows_complete_relation_objects(self):
-        """所有示例本身都能通过同一解析器，不能示范将动作放在最外层。"""
-        from nowtime.application.conversation import awareness
-
-        for mode, autonomous in (("chat", False), ("act", False), ("act", True)):
+        """各权限和暂停状态用同一解析器核对完整示例，只有可操作的更新能出现动作。"""
+        kinds = {"new", "end", "pause", "progress", "ignore", "aside", "clarify", "update", "readonly"}
+        decoder = json.JSONDecoder()
+        for mode, autonomous in (("chat", False), ("act", False), ("act", True), ("paused", False)):
             with self.subTest(mode=mode, autonomous=autonomous):
-                f = replace(frame(3), autonomous=autonomous)
+                paused = mode == "paused"
                 task = awareness.TaskContext("只读" if mode == "chat" else "自主操作" if autonomous else "逐步确认", "哪个？")
-                prompt = awareness.messages(f, (), "最下面一项", [], [], mode, True, task=task)[0]["content"]
-                samples = []
+                if paused:
+                    messages = awareness.paused_messages("先别动", [], task)
+                else:
+                    f = replace(frame(3), autonomous=autonomous)
+                    messages = awareness.messages(f, (), "最下面一项", [], [], mode, True, task=task)
+                prompt = messages[0]["content"]
+                seen, actions = set(), set()
                 while "{" in prompt:
-                    prompt = prompt[prompt.index("{"):]
-                    item, end = json.JSONDecoder().raw_decode(prompt)
+                    start = prompt.index("{")
+                    item, end = decoder.raw_decode(prompt, start)
                     prompt = prompt[end:]
                     self.assertEqual(set(item), {"relation", "next"})
-                    relation, step = turns._decision(item, paused=False)
+                    reply, step = turns._decision(item, paused=paused)
+                    seen.add(reply.kind)
+                    if paused:
+                        self.assertIsNone(step)
                     if step and step["type"] not in {"done", "clarify"}:
-                        self.assertEqual(relation.kind, "update")
-                        samples.append(step)
-                self.assertEqual(bool(samples), mode == "act")
+                        actions.add(reply.kind)
+                self.assertEqual(seen, kinds | {"resume"} if paused else kinds)
+                self.assertEqual(actions, {"update"} if mode == "act" else set())
 
     def test_local_relations_have_no_model_step_or_generated_progress(self):
         """本机判断进度、暂停和换目标，空下一步不能当作操作授权。"""
@@ -171,23 +179,37 @@ class TaskScopeTests(TestCase):
         with self.assertRaises(ValueError):
             turns._decision({"relation": "resume", "next": {"quote": "请继续"}}, paused=False)
 
-    def test_paused_examples_have_no_action_and_keep_the_literal_quote(self):
-        """暂停时也只示范一种外层结构，恢复单独校验引文。"""
-        from nowtime.application.conversation import awareness
-
-        task = awareness.TaskContext("自主操作", "哪一份？")
-        policy = awareness.paused_messages("先别动", [], task)[0]["content"]
-        kinds = set()
-        while "{" in policy:
-            policy = policy[policy.index("{"):]
-            item, end = json.JSONDecoder().raw_decode(policy)
-            policy = policy[end:]
-            self.assertEqual(set(item), {"relation", "next"})
-            reply, step = turns._decision(item, paused=True)
-            self.assertIsNone(step)
-            kinds.add(reply.kind)
-        self.assertEqual(kinds, {"new", "end", "pause", "progress", "ignore", "aside",
-                                 "clarify", "update", "readonly", "resume"})
+    def test_followup_separates_user_constraints_from_suggestions_and_receipts(self):
+        """插问或追问不能改写原目标。相同原话重复出现时按轮次保留。"""
+        original = "调整海报的标注，封面上的图层保持原样。"
+        pending = "要用哪套配色？"
+        latest = "不是第一套，改用旁边那套，描边也要"
+        dialogue = [
+            {"role": "user", "content": original},
+            {"role": "user", "content": "保留左栏，先试第一套"},
+            {"role": "assistant", "content": pending + " 已执行：打开调色板"},
+            {"role": "user", "content": "另一套对比度如何？"},
+            {"role": "assistant", "content": "封面也可以重配。"},
+            {"role": "user", "content": latest},
+        ]
+        task = awareness.TaskContext("逐步确认", pending)
+        active = awareness.messages(frame(1), (), latest, dialogue, [], "act", False, task=task)
+        paused = awareness.paused_messages(latest, dialogue, task)
+        for messages in (active, paused):
+            facts = json.loads(messages[1]["content"].splitlines()[0])
+            self.assertEqual(facts["初始目标与限制（用户原话）"], original)
+            self.assertEqual(facts["待答问题"], pending)
+            self.assertEqual(facts["本轮用户原话"], latest)
+            self.assertEqual(facts["近期对话（按时间顺序）"], [
+                dialogue[1], {"role": "assistant", "content": "已执行：打开调色板"}, *dialogue[3:5]])
+            self.assertEqual(messages[1]["content"].count(original), 1)
+        self.assertEqual(dialogue[2]["content"], pending + " 已执行：打开调色板")
+        repeated = json.loads(awareness.context(original, [dialogue[0], dialogue[0]], [], task=task))
+        self.assertEqual(repeated["初始目标与限制（用户原话）"], original)
+        self.assertEqual(repeated["本轮用户原话"], original)
+        for history in ([dialogue[0]], [dialogue[4], dialogue[0]]):
+            first = json.loads(awareness.context(original, history, [], task=task))
+            self.assertNotIn("初始目标与限制（用户原话）", first)
 
     def test_joint_reply_never_guesses_permission_from_a_naked_step(self):
         """首轮在线失败形态和混合输出均不得绕过授权校验。"""
@@ -546,6 +568,8 @@ class TaskScopeTests(TestCase):
         c.answer({"relation": "new", "next": None}).assert_called_once()
         self.assertIsNone(c.session)
         self.assertTrue(original.closed.is_set())
+        self.assertFalse(original.dialogue)
+        self.assertEqual(self.read.call_count, 3)
         self.assertIn("重新选择范围", c.panel.add.call_args.args[0])
         self.assertFalse(c.tasks)
         c.execute.assert_not_called()
@@ -553,7 +577,7 @@ class TaskScopeTests(TestCase):
     def test_new_goal_and_malformed_routes_cannot_use_original_source(self):
         """已授权现场可读，换目标和不合法回复不能执行、转移范围或批准动作。"""
         action = {"type": "click", "id": 1}
-        for reply in ({"relation": "new", "next": None}, {"relation": "end", "next": None}, action,
+        for reply in ({"relation": "end", "next": None}, action,
                       {"relation": "update"}, {"relation": "update", "next": action, "window": 999},
                       {"relation": "resume", "next": {"quote": []}}, {"relation": "aside", "next": ""},
                       {"relation": "update", "next": [action]}, {"relation": "readonly", "next": action},
@@ -775,7 +799,6 @@ class TaskScopeTests(TestCase):
 
     def test_ordinary_chat_and_alerts_keep_their_own_reply_formats(self):
         """任务追问协议不能干扰持续共享、工具通道或提醒。"""
-        from nowtime.application.conversation import awareness
         for mode in ("act", "chat", "alert"):
             with self.subTest(mode=mode):
                 previous, current = replace(frame(1), text="上一版"), frame(2)
