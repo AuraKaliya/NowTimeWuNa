@@ -242,15 +242,13 @@ def check_goal(app, save):
             save(p, "等待补充")
             assert read.call_count == 1
             p.go.click()
-            c.answer({"type": "update"})
-            c.answer({"type": "clarify", "text": "本期还是同期？"})
+            c.update({"type": "clarify", "text": "本期还是同期？"})
             p.entry.setPlainText("未发送的备注")
             p.mic.setChecked(True)
             c.want_audio = c.listening = True
             c.speak("本期，同期也核对一下")
             assert p.entry.toPlainText() == "未发送的备注" and c.busy and read.call_count == 2
-            c.answer({"type": "update"})
-            c.answer({"type": "done", "text": "已核对第一季度。"})
+            c.update({"type": "done", "text": "已核对第一季度。"})
             assert p.entry.toPlainText() == "未发送的备注"
             assert read.call_count == 3 and c.session is None
             assert not p.target.isVisible() and not p.live.isChecked() and not p.go.text()

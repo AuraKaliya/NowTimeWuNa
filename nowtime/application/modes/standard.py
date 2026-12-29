@@ -6,7 +6,7 @@ from time import monotonic
 
 from nowtime.application.ports.runtime import mailbox, QTimer
 
-from nowtime.application.conversation import turns
+from nowtime.application.conversation import awareness, turns
 from nowtime.application.conversation.listening import ListeningPreview
 from nowtime.application.actions.worklist import advance
 from nowtime.application.actions import daily
@@ -45,7 +45,7 @@ class LiveLink:
             c.label_target()
             w.scope.hide()
             w.reject.setToolTip("拒绝并结束任务")
-            tip = f"{options.mode}。直接说或发送补充，同一目标自动接续。等待时不读屏，任务结束后停止共享。"
+            tip = f"{options.mode}。等待时不读屏。说完或发送后会读取所选范围，同一目标自动接续。任务结束后停止共享。"
         elif options.source is None:
             tip = "语音在本机识别，不读取屏幕。可直接说话或打字，按 Esc 结束。"
         elif options.operate:
@@ -273,27 +273,41 @@ class LiveLink:
             s.remember("assistant", text)
         c.refresh()
 
-    def followup(self, messages):
-        """等用户给出定稿后先判断任务关系，只有同目标续作才等待原观察实际退出。"""
+    def followup(self):
+        """正常补充直接进入一次现场决策。明确暂停和旧采集未退出时单独处理。"""
         c, session = self.owner, self.current
-        provider = session.options.provider or c.cfg.provider
         retired = session.observer
-        paused = session.goal.paused
+        if session.goal.paused:
+            permission = "只读" if session.turn_read_only else session.options.mode
+            task = awareness.TaskContext(permission, session.goal.question)
+            messages = awareness.paused_messages(c.question, session.dialogue, task)
+            provider = session.options.provider or c.cfg.provider
 
-        def check(stop, post):
-            """工作线程只提交受当前代次约束的语义，不重启采集。"""
-            if session.closed.is_set() or stop.is_set():
-                return
-            result = turns.followup(provider, messages, stop)
-            if not result or stop.is_set() or session.closed.is_set():
-                return
-            if (retired and result.continues and (not paused or result.kind == "resume")
-                    and not retired.wait_closed(1.5)):
-                raise ValueError("上一轮观察尚未退出，已停止本次共享。")
-            if not stop.is_set() and not session.closed.is_set():
-                post("followup", result)
+            def check(stop, post):
+                """暂停时仅判断是否恢复，不接收任何画面或动作。"""
+                if stop.is_set() or session.closed.is_set():
+                    return
+                result = turns.paused_input(provider, messages, stop)
+                if result and result.kind == "resume" and retired and not retired.wait_closed(1.5):
+                    raise ValueError("上一轮观察尚未退出，已停止本次共享。")
+                if result and not stop.is_set() and not session.closed.is_set():
+                    post("followup", result)
 
-        c.work(check)
+            c.work(check)
+        elif session.observer_ready:
+            session.prepare_observation(c.question)
+            c.analyze()
+        else:
+            def wait(stop, post):
+                """让界面继续接收改口，等旧观察实际退出后再在主线程启动新观察。"""
+                if stop.is_set() or session.closed.is_set():
+                    return
+                if not retired.wait_closed(1.5):
+                    raise ValueError("上一轮观察尚未退出，已停止本次共享。")
+                if not stop.is_set() and not session.closed.is_set():
+                    post("observer_ready", retired)
+
+            c.work(wait)
 
     def request(self):
         c = self.owner
@@ -302,7 +316,11 @@ class LiveLink:
             return
         s = self.current
         provider = s.options.provider or c.cfg.provider
-        mode = "act" if s.options.operate and not (s.goal and s.goal.read_only) else "chat"
+        mode = "chat" if s.turn_read_only else "act"
+        task = None
+        if s.goal:
+            task = awareness.TaskContext("只读" if mode == "chat" else s.options.mode,
+                                         s.goal.question if s.goal.deciding else None)
         goal, steps, dialogue = c.question, c.steps.copy(), s.dialogue.copy()
         since = s.after
         fence = c.action_fence
@@ -351,6 +369,6 @@ class LiveLink:
                         return
                 post("status", "正在看…" if mode == "chat" else "正在分析窗口…")
                 turns.live(provider, frame, history, goal, dialogue, steps, mode, stop, post,
-                           task=s.options.once)
+                           task=task)
 
         c.work(ask)

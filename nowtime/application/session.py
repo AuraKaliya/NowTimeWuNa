@@ -164,8 +164,18 @@ class TaskGrant:
 
     @property
     def active(self):
-        """只有正式提交到本轮退出之间可以读取现场。"""
+        """已接纳为原目标，可以按原权限提出操作。"""
         return self.phase == "执行中"
+
+    @property
+    def deciding(self):
+        """正式补充允许读取原来源，尚未取得执行权。"""
+        return self.phase == "核对补充"
+
+    @property
+    def observing(self):
+        """首轮执行与定稿后的联合决策共用一次观察路径。"""
+        return self.active or self.deciding
 
     @property
     def waiting(self):
@@ -268,7 +278,7 @@ class Session:
 
     def _wait_for_user(self, phase):
         """撤销在途提议和观察，保留目标以及核对过的回执。"""
-        if not self.goal or not self.goal.active:
+        if not self.goal or not self.goal.observing:
             return
         self.goal.phase = phase
         self.after = monotonic()
@@ -394,14 +404,35 @@ class Session:
         self.remember("user", text)
 
     def followup(self, text):
-        """在当前等待状态登记定稿，生成与这一轮绑定的纯文字快照。"""
-        from nowtime.application.conversation import awareness
+        """定稿后仅打开原范围的读权限。明确暂停期间仍只处理文字。"""
         if not self.goal or not self.goal.waiting:
             raise watch.DesktopError("没有正在等待补充的目标。")
         self._record_input(text)
-        return awareness.followup(text, self.dialogue, pending=self.goal.question,
-                                  paused=self.goal.paused, read_only=self.goal.read_only,
-                                  mode=self.options.mode)
+        if not self.goal.paused:
+            self.goal.phase = "核对补充"
+            self.after = monotonic()
+
+    @property
+    def turn_read_only(self):
+        """临时插问可以限制本轮取帧和规划，不能替原任务永久改写权限。"""
+        from nowtime.application.actions.evidence import advice_only
+
+        if not self.options.operate:
+            return True
+        if not self.goal:
+            return False
+        return self.goal.read_only or (self.goal.deciding and advice_only(self.dialogue[-1]["content"]))
+
+    def prepare_observation(self, text):
+        """原观察须已退出，且输入未被下一句替换，才可开启本轮观察。"""
+        if (self.closed.is_set() or not self.goal or not self.dialogue
+                or self.dialogue[-1] != {"role": "user", "content": text}):
+            raise watch.DesktopError("这次输入已失效。")
+        if not self.observer_ready:
+            raise watch.DesktopError("上轮观察尚未退出，未重新读取。")
+        self._retired = None
+        if self.options.autonomous and not self.turn_read_only:
+            self._watch_task()
 
     def begin(self, text):
         """首次任务和持续共享的正式入口。等待中的单目标只能由已核对的补充唤醒。"""
@@ -417,13 +448,20 @@ class Session:
             self.goal.phase = "已暂停"
 
     def apply_followup(self, text, reply):
-        """核对当前定稿和等待原因。只有继续原任务才可重新取得观察权。"""
+        """核对当前定稿和等待原因。同一目标才能进入原权限下的执行检查。"""
         from nowtime.application.actions.evidence import advice_only
 
         goal = self.goal
-        if (self.closed.is_set() or not goal or not goal.waiting or not self.dialogue
+        if (self.closed.is_set() or not goal or not (goal.deciding or goal.paused) or not self.dialogue
                 or self.dialogue[-1] != {"role": "user", "content": text}):
             raise watch.DesktopError("这次补充已失效。")
+        if goal.deciding:
+            if not reply.continues:
+                self._wait_for_user("等待补充" if goal.question else "等待改口")
+            elif reply.kind == "resume" or not reply.outcome:
+                raise watch.DesktopError("未收到同一轮的下一步。")
+        elif reply.outcome:
+            raise watch.DesktopError("暂停期间不能提出操作。")
         if reply.kind == "ignore":
             self.dialogue.pop()
             return ""
@@ -458,13 +496,9 @@ class Session:
         """通过原授权和新现场检查后才可以执行，累计步骤和待核验结果跨轮保留。"""
         if self.goal:
             from nowtime.application.actions.evidence import advice_only
-            # 即使本次收窄为只读，也不能和刚停下的自主观察重叠采集。
-            if not self.observer_ready:
-                raise watch.DesktopError("上轮观察尚未退出，未重新读取。")
-            self._retired = None
             self.goal.read_only |= not self.options.operate or advice_only(text)
-            if self.options.autonomous and not self.goal.read_only:
-                self._watch_task()
+            if not self.goal.deciding:
+                self.prepare_observation(text)
             self.goal.phase = "执行中"
             self.goal.question = ""
         self.silence()
@@ -475,6 +509,10 @@ class Session:
         self.interrupted = False
 
     def pause(self, completed, uncertain=False, candidate=None, partial=""):
+        """取消联合决策时只保留已提交的原话，禁止把未接纳计划记成实际操作。"""
+        if self.goal and self.goal.deciding:
+            self._wait_for_user("等待补充" if self.goal.question else "等待改口")
+            return
         if self.goal and not self.goal.active:
             return
         self._wait_for_user("等待改口")
@@ -537,6 +575,14 @@ class Session:
         reason = getattr(self.feed, "wait_reason", "")
         return reason if isinstance(reason, str) else ""
 
+    def _matches_frame(self, src, frame):
+        """首次采集与持续观察按同一来源核对，纯画面显示器没有可操作快照。"""
+        if not src.vision and (frame.image or frame.detail or getattr(frame.snapshot, "image", None)):
+            return False
+        if src.monitor and not src.interactive:
+            return frame.snapshot is None and (not src.title or src.title == frame.title)
+        return self.observes(frame.snapshot)
+
     def frame_for_turn(self, stop, since, fence=None):
         """待上一操作实际退出，再获取晚于改口和执行栅栏的同源画面。"""
         deadline = monotonic() + 3.5
@@ -549,9 +595,10 @@ class Session:
                     continue
                 # Also handle release just before the replacement worker entered this loop.
                 since = max(since, fence.finished_at)
-            if self.goal and not self.goal.active:
+            if self.goal and not self.goal.observing:
                 raise watch.DesktopError("等待用户提交或继续本次任务。")
-            if self.goal and not self.feed:
+            feed = self.feed
+            if self.goal and not feed:
                 from nowtime.application.ports.observation import observe
                 # Windows 单调时钟可能在上轮退出与立即补充之间没有跳变。
                 # 在采集之前等到新时刻，仍然拒绝返回过期或同一时刻的画面。
@@ -562,27 +609,27 @@ class Session:
                     stop.wait(0.005)
                     continue
                 src = self.source
-                if src.monitor and self.goal.read_only:
+                if src.monitor and self.turn_read_only:
                     src = replace(src, interactive=False)
                 frame = observe(src, stop)
                 if self.closed.is_set() or stop.is_set():
                     return None
-                if src.monitor and not src.interactive:
-                    valid = frame.snapshot is None and (not src.title or src.title == frame.title)
-                else:
-                    valid = self.observes(frame.snapshot)
-                if not self.goal.active or not valid or frame.created <= since:
+                if not self.goal.observing or not self._matches_frame(src, frame) or frame.created <= since:
                     raise watch.DesktopError("当前窗口身份或画面已变化，请重新选择。")
                 self.latest_version += 1
                 return replace(frame, version=self.latest_version, changed=True), ()
             # 清标志在取帧之前，避免新画面恰在取帧与等待之间到达而丢失唤醒。
             self._arrival.clear()
-            frame = self.feed.latest(max_age=1.5)
+            frame = feed.latest(max_age=1.5)
             # A matching timestamp can be a pre-action frame on the same Windows clock tick.
             if frame is not None and frame.created > since:
-                history = tuple(f for f in self.feed.history()
-                                if f.version < frame.version and f.continuity == frame.continuity)
-                if not (stop.is_set() or self.closed.is_set()):
+                if stop.is_set() or self.closed.is_set() or feed is not self.feed:
+                    return None
+                if not self._matches_frame(self.source, frame):
+                    raise watch.DesktopError("当前窗口身份或画面已变化，请重新选择。")
+                history = tuple(f for f in feed.history() if f.version < frame.version
+                                and f.continuity == frame.continuity and f.protection == frame.protection)
+                if feed is self.feed and not (stop.is_set() or self.closed.is_set()):
                     if self.options.autonomous and frame.snapshot:
                         snap = self.collaboration.scoped(frame.snapshot)
                         frame = replace(frame, snapshot=snap, autonomous=True, collaboration=self.collaboration.encode(snap))
@@ -593,9 +640,9 @@ class Session:
                 deadline = now + 3.5
             elif now > deadline and not self.source.monitor:
                 raise ValueError("等待最新画面超时。")
-            if since != requested and hasattr(self.feed, "refresh"):
+            if since != requested and hasattr(feed, "refresh"):
                 requested = since
-                self.feed.refresh()
+                feed.refresh()
             self._arrival.wait(0.025)
         return None
 

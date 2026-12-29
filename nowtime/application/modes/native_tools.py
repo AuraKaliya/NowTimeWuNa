@@ -119,15 +119,18 @@ class Gate:
         if self.steps >= 12:
             raise desktop.DesktopError("已到本轮十二步上限。")
 
-    def observe(self, *, preview=False):
+    def observe(self, *, preview=False, wait=False):
+        """读取同一条观察流。允许等帧时仅暂缺新画面可以延后，权限变化立即拒绝。"""
         self.check()
+        self.ticket = self.snapshot = None
         frame = self.session.feed.latest(max_age=1.4)
-        if not frame or not frame.snapshot or frame.created <= self.session.after:
+        if not frame or frame.created <= self.session.after:
+            if wait:
+                return None
             raise desktop.DesktopError("还在等待新的窗口画面。")
         snap = frame.snapshot
         if not self.session.owns(snap):
             raise desktop.DesktopError("窗口发生变化，已停止操作。")
-        self.ticket = self.snapshot = None
         self.observed_text = self.final_text
         result = {"frame": frame.version, "window": json.loads(snap.text)}
         if self.session.options.autonomous:

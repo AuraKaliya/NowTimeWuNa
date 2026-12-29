@@ -2,7 +2,7 @@
 
 开发期间按需测试，先选择直接涉及的类别、场景或方法，再根据公共契约和相邻调用方的影响扩大范围。正式验收另以冻结的安装原件执行。
 
-实时协作的单入口与授权期限由[目标生命周期](session/test_task_scope.py)、[设置授权](session/test_visual_picker.py)和[面板预览](session/flows/panel_preview.py)覆盖。运行 `Test.ps1 -Feature Panel,Realtime,Native` 验证离线范围。检查多轮追问后语音和文字能否自然接续、追加同类对象是否保留旧限制、明确暂停和独立目标是否阻止读屏。核对输入框旧文字、迟到判断、过期审批及结束后的共享释放。用 [语音取消](voice/test_voice_cancel.py) 区分重复定稿和重新开口。离屏面板只使用合成窗口、合成语音事件和本机模拟回复。
+实时协作的单入口与授权期限由[目标生命周期](session/test_task_scope.py)、[设置授权](session/test_visual_picker.py)和[面板预览](session/flows/panel_preview.py)覆盖。运行 `Test.ps1 -Feature Panel,Realtime,Native` 验证离线范围。核对语音定稿和文字提交后，同一目标补充在一次请求内完成取帧后的归属判断与首步规划。插问和独立目标也可能附带原授权现场，但不能提交操作。明确暂停时只核对文字，恢复前不读屏。核对输入框旧文字、迟到判断、过期审批及结束后的共享释放。用 [语音取消](voice/test_voice_cancel.py) 区分重复定稿和重新开口。离屏面板只使用合成窗口、合成语音事件和本机模拟回复。
 
 从项目根目录运行。默认使用 `build/venv`，可用 `-Python` 指向另一套符合项目要求的解释器。正式候选请在对应的隔离副本运行，并额外验证实际交付入口。执行本页的工程检查不产生正式发布结论。
 
@@ -21,6 +21,8 @@
 
 - [临时定位](duplex/test_listening.py)和[新帧唤醒](realtime/test_realtime.py)核对信号合并、无画面排队、过期撤销和同帧更新。未定稿时不提交任何界面操作。使用公开录音的复测入口见[语音技能](../.agents/skills/nowtime-voice/SKILL.md)。
 - [任务簿](actions/test_task_memory.py)覆盖保存字段、未决回执、重新授权、同名窗口替换和断流。[离屏面板](session/flows/panel_preview.py)以合成数据验证审阅、写入、重开、接续和删除。使用 [日常任务](actions/test_daily.py) 核对授权变化时的实际提交次数和回执归属。
+
+用[模型上下文](realtime/test_awareness.py)、[工具请求](providers/test_deep_model.py)和[实时票据](native/test_native_tools.py)复测持续共享。验证最新有效帧无需重复采集、缺帧或遮罩变化后不拼入旧现场、只读请求不带自主操作说明、定稿前在途预读不能转成操作票据。用离线 HTTP 传输检查接收方、图文数量与分片回复。真实服务时延和识别效果单独验证。
 
 ## 分层按需测试
 

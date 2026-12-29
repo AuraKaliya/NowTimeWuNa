@@ -290,7 +290,7 @@ class Companion(QObject):
             self.label_target()
             if self.session.goal.paused:
                 w.entry.setPlaceholderText("已暂停，可补充要求或说何时继续…")
-            elif waiting or self.session.goal.active:
+            elif waiting or self.session.goal.observing:
                 w.entry.setPlaceholderText("可直接说或打字补充、改口 · Esc 结束")
             else:
                 w.entry.setPlaceholderText("描述本次目标，发送后才读取窗口…")

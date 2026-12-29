@@ -92,6 +92,16 @@ class AwarenessTests(unittest.TestCase):
         self.assertNotIn("编译失败", self.stream.call_args.args[1][0]["content"])
         self.assertEqual(self.events[-1], ("finish", "编译失败。"))
 
+    def test_history_cannot_cross_a_gap_or_privacy_change(self):
+        """即使调用方手上还留有同一窗口的旧数据，也不能拼进新观察段。"""
+        old = replace(frame(6, "旧保护范围"), screen_mask=b"prior")
+        gap = replace(frame(7, "缺帧之前"), continuity=2)
+        self.call("chat", question="页面有什么变化？", history=(old, gap, self.before), reply=["已更新。"])
+        self.stream.assert_called_once()
+        self.assertNotIn("旧保护范围", self.payload())
+        self.assertNotIn("缺帧之前", self.payload())
+        self.assertIn("编译中", self.payload())
+
     def test_read_only_chat_never_dispatches_action(self):
         self.call("chat", question="这是什么？", reply=['{"type":"click","id":1}'])
         self.assertTrue(all(kind in ("chunk", "finish") for kind, _ in self.events))

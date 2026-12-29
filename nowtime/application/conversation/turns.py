@@ -72,13 +72,34 @@ def chat(provider, messages, stop, post):
         post("finish", whole.strip())
 
 
-def parse_action(answer):
+def _unique(pairs):
+    """拒绝同一份协议中重复的归属、动作或参数。"""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("响应字段重复，已停止本轮。")
+    return result
+
+
+def _object(answer):
+    """解析完整响应。流式片段不能绑定提议或改变授权。"""
     if answer.strip().startswith("\x60\x60\x60"):
         answer = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", answer.strip(), flags=re.I)
     try:
-        action = json.loads(answer)
-    except ValueError:
+        action = json.loads(answer, object_pairs_hook=_unique)
+    except (ValueError, RecursionError):
         action = None
+    if not isinstance(action, dict):
+        raise ValueError("模型未返回有效的决策对象。")
+    return action
+
+
+def parse_action(answer):
+    """普通操作只接受一个动作对象。"""
+    return _action(_object(answer))
+
+
+def _action(action):
+    """单步和联合决策共用结果与追问的校验。"""
     if not isinstance(action, dict) or not isinstance(action.get("type"), str):
         raise ValueError("模型没有给出单步动作，请换个说法重试。")
     if action["type"] in ("done", "clarify"):
@@ -93,19 +114,40 @@ def parse_action(answer):
 
 @dataclass(frozen=True)
 class Followup:
-    """一次补充的语义结果。不能携带动作、授权或替代用户输入。"""
+    """主线程一次接收关系及已校验的下一步，避免两条通知之间被插话拆开。"""
 
     kind: str
     text: str = ""
+    outcome: tuple | None = None
 
     @property
     def continues(self):
-        """只有这些判断可能需要新现场，实际能否恢复仍由会话核对。"""
+        """只有同目标补充或明确恢复才可回到原任务。"""
         return self.kind in {"update", "readonly", "resume"}
 
 
-def followup(provider, messages, stop):
-    """对已提交的补充只做文字判断，严格拒绝夹带动作或不完整的回答。"""
+def _decision(data, *, paused):
+    """解析互斥的返回形态。只有非暂停状态的同目标更新能附带一个步骤。"""
+    kind = data.get("relation")
+    if not isinstance(kind, str):
+        raise ValueError("缺少本次输入与原目标的关系。")
+    if kind in {"update", "readonly"}:
+        if paused and set(data) == {"relation"}:
+            return Followup(kind), None
+        if not paused and set(data) == {"relation", "next"}:
+            return Followup(kind), _action(data["next"])
+    elif kind in {"pause", "end", "new", "progress", "ignore"} and set(data) == {"relation"}:
+        return Followup(kind), None
+    elif kind in {"clarify", "aside"} or paused and kind == "resume":
+        key = "quote" if kind == "resume" else "text"
+        text = data.get(key)
+        if set(data) == {"relation", key} and isinstance(text, str) and 0 < len(text.strip()) <= 600:
+            return Followup(kind, text.strip()), None
+    raise ValueError("无法核对本次补充与下一步，未执行操作。")
+
+
+def _decision_object(provider, messages, stop):
+    """一次请求完整收齐单步或补充决策。"""
     if stop.is_set():
         return None
     answer = ""
@@ -113,61 +155,68 @@ def followup(provider, messages, stop):
         if stop.is_set():
             return None
         answer += chunk
-        if len(answer) > 1500:
-            raise ValueError("补充判断过长，已停止。")
-    if stop.is_set():
-        return None
-    data = parse_action(answer)
-    kind = data["type"]
-    if kind in {"update", "readonly", "pause", "end", "new", "progress", "ignore"} and set(data) == {"type"}:
-        return Followup(kind)
-    if kind in {"clarify", "aside", "resume"}:
-        key = "quote" if kind == "resume" else "text"
-        text = data.get(key)
-        if set(data) == {"type", key} and isinstance(text, str) and 0 < len(text.strip()) <= 600:
-            return Followup(kind, text.strip())
-    raise ValueError("无法核对这次补充，未读取新画面。")
+        if len(answer) > 3000:
+            raise ValueError("动作提议过长，已停止。")
+    return None if stop.is_set() else _object(answer)
+
+
+def paused_input(provider, messages, stop):
+    """明确暂停后只接纳文字，用户恢复前不能提交或取得现场。"""
+    data = _decision_object(provider, messages, stop)
+    if data is not None:
+        return _decision(data, paused=True)[0]
 
 
 def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, repair=True,
-              frame=None, question="", task=False, read_only=False):
-    answer = ""
-    for s in providers.stream(provider, messages, stop):
-        if stop.is_set():
+              frame=None, question="", task=None, read_only=False):
+    """验证单步之后才一次交给控制器，补充决策不进入参数重试。"""
+    combined = task is not None and task.pending is not None
+    data = _decision_object(provider, messages, stop)
+    if data is None:
+        return
+    if combined:
+        decision, action = _decision(data, paused=False)
+        if action is None:
+            post("followup", decision)
             return
-        answer += s
-        if len(answer) > 3000:
-            raise ValueError("动作提议过长，已停止。")
-    if stop.is_set():
-        return
-    action = parse_action(answer)
-    if action["type"] == "clarify":
-        if not task or len(action["text"]) > 600:
-            raise ValueError("本次请求无法接纳该追问。")
-        post("clarify", action["text"].strip())
-        return
-    if read_only and action["type"] != "done":
-        raise desktop.DesktopError("只读任务不能执行操作。")
-    if autonomous and action == {"type": "check_activity"}:
-        post("check_activity", None)
-        return
-    if action["type"] == "done":
-        post("result", model_answer(action["text"].strip()[:600], frame, steps, question))
-        return
-    if advice_only(question):
-        raise desktop.DesktopError("本轮仅作说明，未执行操作。")
+        read_only |= decision.kind == "readonly"
+    else:
+        action = _action(data)
     try:
-        item = proposal(snap, action, autonomous=autonomous)
+        outcome = _step(action, snap, steps, frame, question, autonomous=autonomous, task=task, read_only=read_only)
     except desktop.ActionParameterError as exc:
-        if not repair or not autonomous or stop.is_set():
+        # 联合决策不能拆出第二次动作请求，也不能复用尚未经主线程核对的归属。
+        if combined or not repair or not autonomous or stop.is_set():
             raise
         correction = {"role": "user", "content": f"上一步未发出。请只纠正动作字段。{exc}"}
         return _proposal(provider, [*messages, correction], snap, steps, stop, post,
                          autonomous=True, repair=False, frame=frame, question=question, task=task)
+    if stop.is_set():
+        return
+    if combined:
+        post("followup", Followup(decision.kind, outcome=outcome))
+    else:
+        post(*outcome)
+
+
+def _step(action, snap, steps, frame, question, *, autonomous, task, read_only):
+    """一次只产生一种结果。提议只能使用本次请求绑定的快照。"""
+    if action["type"] == "clarify":
+        if not task or len(action["text"]) > 600:
+            raise ValueError("本次请求无法接纳该追问。")
+        return "clarify", action["text"].strip()
+    if read_only and action["type"] != "done":
+        raise desktop.DesktopError("只读任务不能执行操作。")
+    if autonomous and action == {"type": "check_activity"}:
+        return "check_activity", None
+    if action["type"] == "done":
+        return "result", model_answer(action["text"].strip()[:600], frame, steps, question)
+    if advice_only(question):
+        raise desktop.DesktopError("本轮仅作说明，未执行操作。")
+    item = proposal(snap, action, autonomous=autonomous)
     if steps and item.summary == steps[-1] and item.action["type"] in {"type", "click", "drag", "move", "copy", "open"}:
         raise ValueError("刚执行过相同动作，已停止重复操作。请检查窗口。")
-    if not stop.is_set():
-        post("proposal", item)
+    return "proposal", item
 
 
 def live(
@@ -180,12 +229,13 @@ def live(
     mode: str,
     stop: threading.Event,
     post: Callable,
-    *, task=False,
+    *, task: awareness.TaskContext | None = None,
 ):
     """Process an immutable, already-authorized frame. Never capture or execute input here."""
     if stop.is_set():
         return
-    messages = awareness.messages(frame, history, question, dialogue, steps, mode, provider.vision, task=task)
+    messages = awareness.messages(frame, history, question, dialogue, steps, mode, provider.vision,
+                                  task=task)
     if stop.is_set():
         return
     if mode == "chat" and not task:

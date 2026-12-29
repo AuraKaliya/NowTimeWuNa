@@ -82,6 +82,18 @@ class DecisionTests(unittest.TestCase):
     def body(self):
         return json.loads(self.requests[-1].content)
 
+    def test_only_authorized_autonomy_has_one_background_instruction(self):
+        """实时对话、逐步确认及本轮只读均不应附带自主执行协议。"""
+        for autonomous, operate, text, expected in (
+            (True, True, "帮我调整显示", 1), (False, True, "打开换行", 0),
+            (True, False, "这是什么", 0), (True, True, "只讲解如何调整设置", 0),
+        ):
+            with self.subTest(autonomous=autonomous, operate=operate, text=text):
+                payload = model._payload(replace(self.snap, autonomous=autonomous), (), text, [], [], operate)
+                self.assertEqual(payload["messages"][0]["content"].count("本轮在后台自主操作"), expected)
+        payload = model._payload(None, (), "继续聊", [], [], False)
+        self.assertNotIn("本轮在后台自主操作", payload["messages"][0]["content"])
+
     def test_local_vision_ends_with_user_question_and_never_gets_tools(self):
         pic = frame(10, "无关文字", image=jpeg("white"))
         q = "请只回答两个数字。"

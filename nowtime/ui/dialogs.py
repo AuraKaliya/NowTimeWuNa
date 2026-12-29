@@ -616,7 +616,7 @@ class LivePicker(Dialog):
         self.show_monitors = self.provider is None or self.provider.vision
         self.scope()
         self.once = Switch("任务结束后停止共享")
-        self.once.setToolTip("只授权当前目标。提交后才读取，等待补充时暂停读屏。")
+        self.once.setToolTip("等待补充时不读屏。每次定稿或发送后，所选范围的现场会随输入发给模型，插问也可能发送。")
         self.once.toggled.connect(self.duration_changed)
         self.transmit = Switch("持续发送麦克风声音和所选画面")
         self.transmit.toggled.connect(self.update_info)
@@ -807,7 +807,7 @@ class LivePicker(Dialog):
         self.voice.setText("开启麦克风 · 可随时改口" if limited else "开启麦克风 · 说话时预定位，随时改口")
         if limited:
             self.ok.setText("准备任务")
-            self.rule.setText(self.permission() + " 提交后才读屏，等你补充时暂停。")
+            self.rule.setText(self.permission() + " 等待时不读屏，提交后读取所选范围。")
         shared = ["问题"]
         if mic:
             shared.append("语音转写（含暂定内容）" if self.early.isChecked() else "语音定稿")
@@ -829,6 +829,8 @@ class LivePicker(Dialog):
             note = "本机 Qwen3-VL 回答问题，操作由本机核对。不会切换到在线服务。"
         else:
             note = f"接收方　{provider.name}  ·  {provider.base_url}\n按需发送{'、'.join(shared)}。"
+            if limited:
+                note += "定稿或发送后，插问也可能带上当前画面。" if self.images.isChecked() else "提交后，插问也可能带上当前控件文字。"
             if self.alerts.isChecked():
                 note += "变化时发送提醒条件并自动分析，可能产生持续费用。"
             if self.canvas.isChecked():

@@ -142,6 +142,8 @@ class NativeHub:
         self.abort(manual=True)
         call.suspended = False
         call.gate.arm(text)
+        if call.gate.armed:
+            call.s.feed.refresh()
         self.c.activity = ""
         self.c.panel.add(text, "user")
         call.wire.command("text", text)
@@ -171,6 +173,9 @@ class NativeHub:
                         if call.gate.final_text != final:
                             self.abort()
                         return
+                    # 定稿前请求的预读若还在等帧，必须在本轮文字生效之前结束。
+                    if call.request and call.request[1] == native_tools.READ:
+                        self._answer(call, {"提示": "指令已定稿，请按最新要求重新读取窗口。"})
                     call.gate.confirm(final)
                     # 定稿以前的窗口读数不能转成操作凭据。
                     if call.gate.armed:
@@ -264,12 +269,12 @@ class NativeHub:
         try:
             call.s.after = max(call.s.after, c.action_fence.finished_at)
             if name == native_tools.READ and not args:
-                call.gate.check()
-                call.s.after = monotonic()
+                # 定稿和动作结束已经划定采样边界。工具到达时可能已有有效帧。
+                result = call.gate.observe(preview=c.near, wait=True)
+                if result is not None:
+                    answer(result)
+                    return
                 call.s.feed.refresh()
-                call.gate.ticket = call.gate.snapshot = None
-                # Don't make the model guess when a command arrives before the
-                # first post-interruption frame or the end of the new utterance.
                 call.request = (ident, name)
                 call.limit = monotonic() + 6
                 call.cancel = Event()

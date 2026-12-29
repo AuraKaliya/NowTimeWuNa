@@ -66,7 +66,6 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
             frame, history, question, dialogue, steps, "act" if operate else "chat", provider.vision,
             tool=operate,
         )
-    messages[0]["content"] += awareness.BACKGROUND
     messages[0]["content"] += "\n用文字回复，首句直接给出结论、观察或关键问题。"
     messages[0]["content"] += "不要用寒暄或填充句开头，不复述用户的问题。"
     body = {

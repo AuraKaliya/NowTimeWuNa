@@ -4,6 +4,8 @@ from tests.support.session_frames import SRC, frame
 import unittest
 from dataclasses import replace
 from time import monotonic
+from threading import Event
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 
@@ -22,6 +24,76 @@ class NativeToolTests(unittest.TestCase):
         self.gate = native_tools.Gate(self.session)
         self.feed.latest.return_value = frame(1)
         self.addCleanup(self.session.close)
+
+    def hub(self):
+        """保留实时工具分派与票据，替换设备和网络。"""
+        from nowtime.application.actions.execution import ActionFence
+        from nowtime.application.modes.native import NativeHub
+
+        owner = Mock(session=self.session, action_fence=ActionFence(), working=False, pending=None, near=False)
+        hub = NativeHub.__new__(NativeHub)
+        hub.c = owner
+        hub.call = SimpleNamespace(s=self.session, gate=self.gate, active=True, epoch=1, suspended=False,
+                                   request=None, rows={}, seen=[], wire=Mock(), cancel=Event(), closed=Event(),
+                                   began=monotonic(), working_after=None)
+        return hub
+
+    def test_read_reuses_post_final_frame_on_the_existing_connection(self):
+        """定稿之后采到的帧在读工具到达时已可用，无须再等下一帧。"""
+        hub = self.hub()
+        call = hub.call
+        self.gate.arm()
+        hub._caption(call, "heard_end", "点击当前复选框")
+        self.feed.refresh.reset_mock()
+        self.feed.latest.return_value = replace(frame(2), created=self.session.after + 0.01)
+        hub._tool(call, 1, "read", native_tools.READ, {})
+        call.wire.command.assert_called_once()
+        kind, ident, name, data = call.wire.command.call_args.args
+        self.assertEqual((kind, ident, name, data["frame"]), ("result", "read", native_tools.READ, 2))
+        self.assertEqual(data["ticket"], self.gate.ticket)
+        self.assertIsNotNone(self.gate.ticket)
+        self.assertIsNone(call.request)
+        self.feed.refresh.assert_not_called()
+        hub._tool(call, 1, "read", native_tools.READ, {})
+        call.wire.command.assert_called_once()
+
+    def test_native_read_waits_for_a_frame_after_the_last_action(self):
+        """已过定稿但早于执行退出的帧仍不可签发票据。"""
+        hub = self.hub()
+        call = hub.call
+        self.gate.arm("核对刚刚调整的设置")
+        hub.c.action_fence.finished_at = self.feed.latest.return_value.created
+        hub._tool(call, 1, "after", native_tools.READ, {})
+        self.assertEqual(call.request, ("after", native_tools.READ))
+        self.feed.refresh.assert_called_once()
+        call.wire.command.assert_not_called()
+        fresh = replace(frame(2), created=hub.c.action_fence.finished_at + 0.01)
+        self.feed.latest.return_value = fresh
+        hub.tick(fresh, "逐步确认", monotonic())
+        self.assertEqual(call.wire.command.call_args.args[-1]["frame"], 2)
+        self.assertIsNone(call.request)
+        self.assertIsNotNone(self.gate.ticket)
+
+    def test_preview_cannot_become_an_action_read_after_final(self):
+        """定稿前的在途预读不得因下一帧恰好到达就获得执行凭证。"""
+        hub = self.hub()
+        call = hub.call
+        self.gate.arm()
+        hub.c.near = True
+        self.feed.latest.return_value = None
+        hub._tool(call, 1, "preview", native_tools.READ, {})
+        self.assertIsNotNone(call.request)
+        hub.c.near = False
+        hub._caption(call, "heard_end", "勾选当前项目")
+        self.assertIsNone(call.request)
+        self.assertNotIn("ticket", call.wire.command.call_args.args[-1])
+        self.assertIsNone(self.gate.ticket)
+        hub._tool(call, 1, "current", native_tools.READ, {})
+        self.assertEqual(call.request, ("current", native_tools.READ))
+        hub.abort()
+        self.assertIsNone(call.request)
+        self.assertFalse(self.gate.armed)
+        self.assertNotIn("ticket", call.wire.command.call_args.args[-1])
 
     def test_readonly_has_no_tools(self):
         self.assertFalse(native_tools.tools(False))
@@ -72,18 +144,15 @@ class NativeToolTests(unittest.TestCase):
         self.assertIn("ticket", self.gate.observe())
 
     def test_final_replaces_provisional_words_and_requires_new_observation(self):
-        from nowtime.application.modes.native import NativeHub
-
-        owner = Mock(session=self.session)
-        hub = Mock(c=owner)
-        call = Mock(gate=self.gate, s=self.session, rows={}, suspended=False)
+        hub = self.hub()
+        call = hub.call
         self.gate.arm()
         self.assertNotIn("ticket", self.gate.observe())
-        NativeHub._caption(hub, call, "heard_end", "看一下就好")
+        hub._caption(call, "heard_end", "看一下就好")
         self.assertEqual(self.gate.final_text, "看一下就好")
         self.assertEqual(self.session.last_user, "看一下就好")
         before = self.session.after
-        NativeHub._caption(hub, call, "heard_end", "看一下就好")
+        hub._caption(call, "heard_end", "看一下就好")
         self.assertEqual(self.session.after, before)
         self.feed.refresh.assert_called_once()
         with self.assertRaises(desktop.DesktopError):

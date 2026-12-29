@@ -173,7 +173,7 @@ def cancel(self):
     self.activity = ""
     self.pending = None
     if (self.session and getattr(self.session.options, "once", False) is True
-            and self.session.goal.active):
+            and self.session.goal.observing):
         # 暂停、澄清已在撤销前转入等待。其它退出必须同时释放范围和语音。
         self.link.end()
         self.panel.mic.setChecked(False)
@@ -199,10 +199,10 @@ def start(self, text):
     if self.session:
         try:
             if self.session.options.once and self.session.goal.waiting:
-                messages = self.session.followup(text)
-                self.activity = "正在理解补充…"
+                self.session.followup(text)
+                self.activity = "已暂停 · 正在理解补充" if self.session.goal.paused else "正在核对补充…"
                 self.refresh()
-                self.link.followup(messages)
+                self.link.followup()
                 return
             self.session.begin(text)
         except (DesktopError, OSError, RuntimeError, ValueError) as exc:
@@ -245,7 +245,7 @@ def _mark(self, active, location, frame):
 def _followup(self, reply):
     """只在主线程应用最新定稿的归属。任何分支都不能代替操作批准。"""
     session = self.session
-    if (not session or not session.goal or not session.goal.waiting or not self.busy
+    if (not session or not session.goal or not (session.goal.deciding or session.goal.paused) or not self.busy
             or not isinstance(reply, turns.Followup)):
         return
     goal = session.goal
@@ -261,7 +261,11 @@ def _followup(self, reply):
         self.panel.add(str(exc) if isinstance(exc, DesktopError) else "无法恢复本次观察。", "alert")
         return
     if goal.active:
-        self.analyze()
+        if reply.outcome:
+            self.on_message(self.generation, *reply.outcome)
+        else:
+            # 明确暂停后的恢复只核对了文字，须重新观察。
+            self.analyze()
         return
     self.cancel()
     if note:
@@ -273,12 +277,23 @@ def on_message(self, token, kind, value):
     """按代次核对工作结果并决定是否继续。"""
     if self.closing or token != self.generation or self.stop.is_set():
         return
+    if kind == "observer_ready":
+        session = self.session
+        if (session and session.goal and session.goal.deciding and self.busy
+                and value is session.observer):
+            try:
+                session.prepare_observation(self.question)
+                self.analyze()
+            except (DesktopError, OSError, RuntimeError, ValueError) as exc:
+                self.disarm()
+                self.panel.add(str(exc) if isinstance(exc, DesktopError) else "无法开始本次观察。", "alert")
+        return
     if kind == "followup":
         _followup(self, value)
         return
     if (kind != "error" and self.session and getattr(self.session.options, "once", False) is True
-            and self.session.goal.waiting):
-        # 文字判断不接纳任何窗口提议、动作回执或完成声明。
+            and not self.session.goal.active):
+        # 未接纳为同目标时禁止直接交付窗口提议、回执或完成声明。
         return
     outcome = None
     remember_outcome = False
