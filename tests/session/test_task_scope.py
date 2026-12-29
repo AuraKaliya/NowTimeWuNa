@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from nowtime.application.actions.execution import ActionFence
 from nowtime.application.api import SessionCommands
 from nowtime.application.conversation import turns
+from nowtime.application.conversation.listening import VoiceTurns
 from nowtime.application.modes.standard import LiveLink
 from nowtime.application.session import Options, Session, command
 from nowtime.core.observation import DesktopError
@@ -25,6 +26,7 @@ class Host:
     pending = Companion.pending
     generation = Companion.generation
     target = Companion.target
+    on_audio = Companion.on_audio
     direct = Companion.direct
     hold = Companion.hold
     start = Companion.start
@@ -41,7 +43,13 @@ class Host:
 
     def __init__(self, options, factory=None):
         self.deep = self.reply = self.modal = None
-        self.closing = self.near = self.busy = self.working = self.want_audio = False
+        self.voice_turns = VoiceTurns()
+        self.mic_epoch = 0
+        self.audio = Mock()
+        self.audio.emit.side_effect = lambda *args: Companion.checked_audio(self, *args)
+        self.listening = options.mic
+        self.closing = self.near = self.busy = self.working = False
+        self.want_audio = options.mic
         self.native = Mock(call=None)
         self.panel = Mock()
         self.execute, self.restore_windows, self.dock = Mock(), Mock(), Mock()
@@ -76,6 +84,11 @@ class Host:
                 post("error", str(exc))
         return request
 
+    def speak(self, text):
+        """走实际起声、暂定与定稿入口，不打开设备。"""
+        for kind, value in (("onset", True), ("partial", text[:2]), ("final", text)):
+            Companion.receive_audio(self, kind, value)
+
     def launch(self, fn):
         fn()
 
@@ -92,7 +105,7 @@ class TaskScopeTests(TestCase):
         return host
 
     def test_clarify_twice_and_release_the_original_target(self):
-        """每次补充都需新的确认和新观察，原话和追问保留到目标结束。"""
+        """每次补充先在纯文字上下文中接续，再取新帧。原话和追问保留到目标结束。"""
         c = self.host(mic=True)
         original = c.session
         self.assertEqual(c.commands.snapshot().observation, "等待任务")
@@ -108,9 +121,12 @@ class TaskScopeTests(TestCase):
                 original.frame_for_turn(Event(), 0)
             self.assertEqual(self.read.call_count, index)
             self.assertIsNone(c.commands.submit(original.session_id, supplement))
-            self.assertIsNone(c.commands.submit(original.session_id, supplement, continue_turn=c.generation-1))
+            self.assertIsNone(c.commands.submit(original.session_id, supplement, expected_turn=c.generation-1))
             self.assertFalse(c.tasks)
             c.submit(supplement)
+            decision = c.answer({"type": "update"})
+            self.assertEqual(self.read.call_count, index)
+            self.assertEqual(json.loads(decision.call_args.args[1][1]["content"])["待答问题"], question)
         request = c.answer({"type": "done", "text": "合计 217 元"})
         body = request.call_args.args[1][1]["content"]
         self.assertIn("请查一下总额", body)
@@ -140,25 +156,172 @@ class TaskScopeTests(TestCase):
         c.on_message(old, "proposal", previous)
         self.assertIsNone(c.pending)
         self.assertTrue(c.busy)
+        c.answer({"type": "readonly"})
+        self.assertTrue(c.session.goal.read_only)
         c.answer({"type": "done", "text": "按宽度换行。"})
         self.assertIsNone(c.session)
         c.execute.assert_not_called()
 
-    def test_voice_correction_pauses_without_auto_resuming(self):
-        """后续语音走草稿，确认前不能触发下一次采集。"""
+    def test_spoken_expansion_needs_no_click_and_does_not_consume_typing(self):
+        """改口、回答与追加同类对象直接进入原目标，未发送的打字保持原样。"""
+        c = self.host(operate=True, mic=True)
+        c.speak("核对雾松的尺寸，保留注释")
+        c.answer({"type": "clarify", "text": "选哪一层？"})
+        c.panel.entry.toPlainText.return_value = "还没写完的备注"
+        c.panel.entry.reset_mock()
+        c.session.goal.attempts = 2
+        c.speak("第二层，第三层也一起核对")
+        self.assertTrue(c.busy)
+        self.assertEqual(self.read.call_count, 1)
+        check = c.answer({"type": "update"})
+        self.assertEqual(check.call_args.args[0], self.selected)
+        body = check.call_args.args[1][1]["content"]
+        self.assertIn("选哪一层", body)
+        self.assertIn("保留注释", body)
+        self.assertNotIn("当前帧 #", body)
+        self.assertNotIn("还没写完", body)
+        self.assertEqual(self.read.call_count, 1)
+        self.assertTrue(c.session.goal.active)
+        self.assertEqual(c.session.goal.attempts, 2)
+        c.panel.entry.clear.assert_not_called()
+        c.panel.entry.setPlainText.assert_not_called()
+        check = c.answer({"type": "done", "text": "两层尺寸相同。"})
+        self.assertIn("第三层也一起核对", check.call_args.args[1][1]["content"])
+        self.assertEqual(self.read.call_count, 2)
+        self.assertIsNone(c.session)
+
+    def test_voice_correction_retires_inflight_request(self):
+        """起声阻止旧观察，定稿直接驱动重新判断和取帧。"""
         c = self.host(operate=True, mic=True)
         c.direct("调整当前文档")
-        c.direct("先看第二章")
-        c.panel.offer_update.assert_called_once_with("先看第二章")
-        request = c.answer({"type": "done", "text": "过期"})
-        request.assert_not_called()
+        c.speak("改为第二章")
+        c.answer({"type": "done", "text": "过期"}).assert_not_called()
         self.read.assert_not_called()
-        c.submit("先看第二章")
+        c.answer({"type": "update"})
+        self.read.assert_not_called()
         c.answer({"type": "clarify", "text": "要读标题吗？"})
         self.assertTrue(c.session.goal.waiting)
         c.direct("结束任务")
         self.assertIsNone(c.session)
         self.assertEqual(self.read.call_count, 1)
+
+    def test_explicit_pause_survives_answers_and_needs_a_real_resume(self):
+        """已答复问题也不能解除暂停。恢复必须能在本轮原话中找到依据。"""
+        c = self.host(operate=True, mic=True)
+        c.submit("把片段裁到十五秒")
+        c.answer({"type": "clarify", "text": "保留哪一段？"})
+        c.speak("先别动")
+        self.assertTrue(c.session.goal.paused)
+        c.speak("保留最后一段")
+        check = c.answer({"type": "update"})
+        facts = json.loads(check.call_args.args[1][1]["content"])
+        self.assertTrue(facts["用户明确暂停"])
+        self.assertEqual(facts["待答问题"], "保留哪一段？")
+        self.assertTrue(c.session.goal.paused)
+        self.assertFalse(c.session.goal.question)
+        c.speak("再把旁白保留")
+        c.answer({"type": "resume", "quote": "现在恢复"})
+        self.assertTrue(c.session.goal.paused)
+        self.assertFalse(c.tasks)
+        self.assertEqual(self.read.call_count, 1)
+        c.speak("可以按刚才说的做了")
+        c.answer({"type": "resume", "quote": "可以按刚才说的做了"})
+        self.assertTrue(c.session.goal.active)
+        request = c.answer({"type": "clarify", "text": "片尾字幕保留吗？"})
+        self.assertEqual(self.read.call_count, 2)
+        context = request.call_args.args[1][1]["content"]
+        self.assertIn("保留最后一段", context)
+        self.assertIn("再把旁白保留", context)
+
+    def test_aside_and_conflict_do_not_reactivate_or_rewrite_permission(self):
+        """等待对象时插问进度、询问影响和处理冲突不取帧，也不永久收窄主目标。"""
+        c = self.host(operate=True, mic=True)
+        c.submit("整理周报，别动归档页")
+        c.answer({"type": "clarify", "text": "要整理哪些页？"})
+        for utterance, reply in [
+            ("进展怎么样了", {"type": "progress"}),
+            ("这会改变颜色吗？", {"type": "aside", "text": "样式暂时无法核实。"}),
+            ("唔", {"type": "ignore"}),
+        ]:
+            c.speak(utterance)
+            c.answer(reply)
+            self.assertFalse(c.session.goal.read_only)
+            self.assertEqual(c.session.goal.question, "要整理哪些页？")
+            self.assertFalse(c.tasks)
+        c.speak("归档页也整理")
+        c.answer({"type": "clarify", "text": "原来要求保留归档页，现在也要改吗？"})
+        self.assertEqual(self.read.call_count, 1)
+        self.assertFalse(c.session.goal.active)
+        c.speak("不动归档，只整理当月的")
+        check = c.answer({"type": "update"})
+        self.assertIn("原来要求保留归档页", check.call_args.args[1][1]["content"])
+        c.answer({"type": "click", "id": 1})
+        self.assertIsNotNone(c.pending)
+        self.assertEqual(self.read.call_count, 2)
+        c.execute.assert_not_called()
+
+    def test_spoken_change_cannot_approve_old_or_new_step(self):
+        """声音立即拦下旧候选。新候选仍按原设置独立批准。"""
+        c = self.host(operate=True, mic=True)
+        c.submit("调整当前样式")
+        c.answer({"type": "click", "id": 1})
+        old = c.pending.action_id
+        c.on_audio("onset", True)
+        self.assertIsNone(c.pending)
+        self.assertFalse(c.commands.approve(old))
+        c.on_audio("final", "把相邻的样式一起调整")
+        c.answer({"type": "update"})
+        c.answer({"type": "click", "id": 1})
+        self.assertIsNotNone(c.pending)
+        self.assertNotEqual(c.pending.action_id, old)
+        self.assertFalse(c.commands.approve(old))
+        c.execute.assert_not_called()
+        self.assertTrue(c.commands.approve(c.pending.action_id))
+        c.execute.assert_called_once()
+
+    def test_late_decision_cannot_replace_more_recent_correction_or_pause(self):
+        """上一句的回复晚到，不能唤醒旧目标或覆盖最新要求。"""
+        c = self.host(mic=True)
+        c.submit("核对包装上的编号")
+        c.answer({"type": "clarify", "text": "哪一组？"})
+        c.speak("蓝色组，保留前缀")
+        old = c.generation
+        c.speak("换成绿色组")
+        c.on_message(old, "followup", turns.Followup("update"))
+        c.answer({"type": "update"}).assert_not_called()
+        self.assertEqual(self.read.call_count, 1)
+        request = c.answer({"type": "update"})
+        body = request.call_args.args[1][1]["content"]
+        self.assertIn("保留前缀", body)
+        self.assertIn("换成绿色组", body)
+        c.on_message(old, "followup", turns.Followup("new"))
+        self.assertTrue(c.session.goal.active)
+        c.speak("停一下，后缀也保留，先别动")
+        c.answer({"type": "done", "text": "过时"}).assert_not_called()
+        c.answer({"type": "pause"})
+        self.assertTrue(c.session.goal.paused)
+        self.assertFalse(c.tasks)
+        self.assertEqual(self.read.call_count, 1)
+
+    def test_new_goal_and_malformed_routes_cannot_use_original_source(self):
+        """换目标无需固定前缀，文本判断也不能夹带动作、转移范围或替用户批准。"""
+        for reply in ({"type": "new"}, {"type": "end"}, {"type": "click", "id": 1},
+                      {"type": "update", "action": "save"}, {"type": "update", "window": 999},
+                      {"type": "resume", "quote": []}, {"type": "aside", "text": ""}):
+            with self.subTest(reply=reply):
+                self.read.reset_mock()
+                c = self.host(operate=True, mic=True)
+                c.submit("校对文档")
+                c.answer({"type": "clarify", "text": "哪一段？"})
+                original = c.session
+                c.speak("算了，查一下明天的日程")
+                c.answer(reply)
+                self.assertIsNone(c.session)
+                self.assertTrue(original.closed.is_set())
+                self.assertFalse(original.dialogue)
+                self.assertFalse(c.tasks)
+                self.assertEqual(self.read.call_count, 1)
+                c.execute.assert_not_called()
 
     def test_read_only_cannot_approve_or_reuse_malformed_clarification(self):
         for payload in ({"type": "click", "id": 1}, {"type": "clarify", "text": "?", "action": {}},
@@ -220,12 +383,49 @@ class TaskScopeTests(TestCase):
         self.assertTrue(c.session.goal.waiting)
         self.assertEqual(len(feeds), 1)
         feeds[0].wait_closed.return_value = True
-        c.submit("前两列")
+        c.answer({"type": "update"})
+        feeds[0].wait_closed.assert_any_call(1.5)
         feeds[1].start.assert_called_once()
         c.link.deliver(c.session, "task_feed_error", (feeds[0], "过时故障"))
         self.assertIs(c.session.feed, feeds[1])
+        # 多轮约束不能被仅解析末句的本机捷径跳过。
+        with patch("nowtime.application.actions.daily.first_step", return_value=False) as shortcut:
+            request = c.answer({"type": "clarify", "text": "是否保留公式？"})
+        shortcut.assert_not_called()
+        body = request.call_args.args[1][1]["content"]
+        self.assertIn("帮我调整这份表", body)
+        self.assertIn("前两列", body)
         c.disarm()
         feeds[1].close.assert_called_once()
+
+    def test_no_new_capture_if_old_observer_has_not_exited(self):
+        """改成只读也要等旧观察退出，不能重叠读屏或复用旧帧。"""
+        feed = Mock()
+        feed.wait_closed.return_value = False
+        host = Host(Options(SRC, once=True, operate=True, autonomous=True), lambda *_: feed)
+        self.addCleanup(host.link.end)
+        host.submit("把新列补齐")
+        host.on_message(host.generation, "clarify", "哪一列？")
+        host.submit("只讲一下右边那列")
+        host.answer({"type": "done", "text": "过时"}).assert_not_called()
+        host.answer({"type": "readonly"})
+        self.assertIsNone(host.session)
+        feed.wait_closed.assert_any_call(1.5)
+        self.read.assert_not_called()
+        self.assertFalse(host.tasks)
+
+    def test_followup_rechecks_source_before_disclosing_the_new_frame(self):
+        """同一窗口句柄被替换时，只准发出补充文字，不能外发替换后的窗口内容。"""
+        c = self.host(mic=True)
+        c.submit("核对两个样品")
+        c.answer({"type": "clarify", "text": "哪些样品？"})
+        self.read.side_effect = lambda *_: replace(frame(2), snapshot=replace(frame(2).snapshot, pid=74))
+        c.speak("最左边和中间的")
+        c.answer({"type": "update"}).assert_called_once()
+        c.answer({"type": "done", "text": "不应触发"}).assert_not_called()
+        self.assertIsNone(c.session)
+        self.assertEqual(self.read.call_count, 2)
+        c.execute.assert_not_called()
 
     def test_input_constraints_survive_many_clarifications(self):
         c = self.host()
@@ -233,7 +433,8 @@ class TaskScopeTests(TestCase):
         for i in range(8):
             c.answer({"type": "clarify", "text": "需要补充范围"})
             c.submit(f"第 {i} 项")
-        self.assertEqual(len(c.session.dialogue), 16)
+            c.answer({"type": "update"})
+        self.assertEqual(len(c.session.dialogue), 17)
         request = c.answer({"type": "done", "text": "已核对。"})
         context = request.call_args.args[1][1]["content"]
         self.assertIn("保留所有原件", context)
@@ -245,6 +446,7 @@ class TaskScopeTests(TestCase):
         c.submit("只讲解如何调整设置")
         c.answer({"type": "clarify", "text": "哪一项？"})
         c.submit("自动换行")
+        c.answer({"type": "update"})
         request = c.answer({"type": "click", "id": 1})
         self.assertIn("只读", request.call_args.args[1][0]["content"])
         self.assertIsNone(c.session)
@@ -257,6 +459,8 @@ class TaskScopeTests(TestCase):
         for _ in range(6):
             c.answer({"type": "clarify", "text": "请补充"})
             c.submit("列" * 3900)
+            if c.session:
+                c.answer({"type": "update"})
         self.assertIsNone(c.session)
         self.assertFalse(c.tasks)
         self.assertEqual(self.read.call_count, 6)
@@ -272,7 +476,7 @@ class TaskScopeTests(TestCase):
         self.assertEqual(command("取消任务", task=True), "end")
         c.direct("取消")
         self.assertIsNone(c.session)
-        self.assertIsNone(c.commands.submit(previous.session_id, "继续", continue_turn=previous.turn_id))
+        self.assertIsNone(c.commands.submit(previous.session_id, "继续", expected_turn=previous.turn_id))
         c.answer({"type": "done", "text": "迟到"}).assert_not_called()
         self.read.assert_not_called()
 

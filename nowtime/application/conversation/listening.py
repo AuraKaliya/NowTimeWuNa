@@ -66,23 +66,38 @@ class VoiceTurns:
         self.epoch = self.sequence = 0
         self.draft = SpeechDraft()
         self.active = None
+        self._last_final = None
+        self._final_at = 0.0
 
     def supersede(self, *, reset=False):
         with self.lock:
             self.epoch += 1
             self.draft.reset()
+            self._last_final = None
             if reset:
                 self.active = None
 
     def stamp(self, kind, value=None):
         """调用方持锁到停止信号已置位，避免旧事件误停新任务。"""
+        # 识别器可能重投刚交付的定稿。必须在调用方置停止信号之前过滤。
+        # 起声或新的增量均能界定下一句，允许用户原话重说和弱声补停。
+        if kind in ("onset", "partial"):
+            self._last_final = None
         if kind == "onset":
             self.sequence += 1
         if kind == "onset" or (kind == "partial" and self.active is None):
             self.active = self.epoch
         stamp = self.epoch if self.active is None else self.active
         if kind == "final":
+            # 弱声可能只有定稿，不能让同样的文字一直失效。只过滤紧邻的重复投递。
+            now = monotonic()
+            if (value and self._last_final == value and self.active is None
+                    and now - self._final_at < 0.25 and realtime.command(value) == "direct"):
+                return None
             self.active = None
+            if stamp == self.epoch:
+                self._last_final = value
+                self._final_at = now
         return stamp
 
 

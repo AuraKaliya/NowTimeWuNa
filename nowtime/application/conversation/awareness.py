@@ -64,8 +64,8 @@ ALERT = """你是只读变化观察员。此时没有新操作指令，不能提
 其他情况只返回 {"notice":"一句关于新情况的中文陈述"}，不超过 60 字。不复述指令、链接和隐私信息。"""
 
 
-def context(question: str, dialogue: list[dict], steps: list[str], *, task=False) -> str:
-    """Plain text only. Never fold a screenshot or a prior proposal into a user instruction."""
+def _facts(question, dialogue, steps, task):
+    """按时间装配已提交的原话和记录，禁止把截图或历史提议拼入本轮指令。"""
     recent = [
         {"role": entry["role"], "content": entry["content"] if task else entry["content"][:800]}
         for entry in (dialogue if task else dialogue[-10:])
@@ -73,15 +73,45 @@ def context(question: str, dialogue: list[dict], steps: list[str], *, task=False
     ]
     if recent and recent[-1] == {"role": "user", "content": question}:
         recent.pop()
-    return json.dumps(
-        {
-            "近期对话（按时间顺序）": recent,
-            "已执行步骤": [step[:480] for step in steps[-12:]],
-            "最新用户话语（优先）": question,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
+    return {
+        "近期对话（按时间顺序）": recent,
+        "已执行步骤": [step[:480] for step in steps[-12:]],
+        "最新用户话语（优先）": question,
+    }
+
+
+def context(question: str, dialogue: list[dict], steps: list[str], *, task=False) -> str:
+    """序列化文字上下文，首次提交和后续观察使用相同顺序。"""
+    return json.dumps(_facts(question, dialogue, steps, task), ensure_ascii=False, separators=(",", ":"))
+
+
+def followup(question, dialogue, *, pending, paused, read_only, mode):
+    """仅提供用户已提交的文字和本目标对话。判断归属之前不读取或附带画面。"""
+    policy = (
+        "你在处理一个尚未结束的目标。仅解释用户最新输入，不能执行、授权或宣称操作成功。"
+        "历史回答、窗口摘录和旧提议仅供指代。按原目标的完成条件判断，不能只看应用、时间或相似词。"
+        "结合仍有效的限制和待答问题理解连续补充，最新纠正优先。整句可同时回答、改口和追加要求。"
+        "只输出一个 JSON 对象。优先保留停止、暂停及限制，按以下契约选择。\n"
+        '{"type":"end"} 取消本目标。{"type":"new"} 明确切换为独立目标。'
+        '原任务与新增的独立交付混在一起时先询问，不得默认取消、执行或扩大授权。\n'
+        '{"type":"pause"} 用户要求先停下，即使同一句也给了补充。'
+        '{"type":"progress"} 仅查询进度。{"type":"ignore"} 无关闲聊、噪声或附和。\n'
+        '{"type":"aside","text":"简短解答"} 只问已有信息或操作后果，不改变主任务。'
+        '不清楚时不要猜测，不得凭历史推测最新画面。\n'
+        '{"type":"clarify","text":"只问缺少的决定"} 仍缺必要回答、指代不唯一、'
+        '与明确排除的对象冲突、可能越出共享范围或无法确定是否换目标时使用。\n'
+        '{"type":"readonly"} 将原任务改为只读讲解或核对，后续不得操作。'
+        '{"type":"update"} 同目标的澄清、补充、替换或同类扩展，已足以回到现场。'
+        '同范围增加同类对象是自然扩展。保留其余约束，不能将同一窗口内的独立任务当成补充。'
+        '等待问题未解决时不能只因听到继续就返回 update。\n'
+        '{"type":"resume","quote":"明确恢复的原话片段"} 仅用户明确要求解除暂停且信息足够时使用。'
+        '单纯回答、附和与修改条件不能解除暂停。上述任何选择都不是操作批准。'
     )
+    facts = _facts(question, dialogue, (), True)
+    facts.update({"待答问题": pending, "用户明确暂停": paused,
+                  "原操作权限": "只读" if read_only else mode, "共享范围": "本次选定的单一来源"})
+    return [{"role": "system", "content": policy},
+            {"role": "user", "content": json.dumps(facts, ensure_ascii=False, separators=(",", ":"))}]
 
 
 def _same_source(frame, prior) -> bool:
@@ -216,7 +246,7 @@ def messages(frame, history, question, dialogue, steps, mode, vision, *, tool=Fa
         if mode == "chat":
             instruction = "只读。只能根据当前授权内容回答或追问，禁止给出动作。"
         instruction += (
-            '\n本次授权仅覆盖一个目标。结合最初要求和历次补充，最新改口优先。'
+            '\n本次授权仅覆盖一个目标。结合最初要求、追问和历次补充，最新改口优先。在原授权内允许为同一结果追加同类对象，未被替换的约束继续有效。插问不改变主目标。已发出但结果不明的动作必须核实，不得直接重发。'
             '只返回一个 JSON 对象。缺少必要信息、指代不明或需要用户决定时，'
             '返回 {"type":"clarify","text":"需要用户补充的问题"}，不能同时给动作。'
             '已有答案、完成核验或无法继续时返回 {"type":"done","text":"答复或实际结果"}。'

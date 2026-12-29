@@ -766,15 +766,6 @@ class Panel(QWidget):
         self.live_action.setEnabled(self.live.isEnabled())
         self.live_action.setText("结束协作" if self.live.isChecked() else "实时协作")
 
-    def offer_update(self, text):
-        """语音补充先作为待确认草稿，不能覆盖正在输入的文字。"""
-        if not self.entry.toPlainText().strip():
-            self.entry.setPlainText(text)
-            self.entry.setFocus()
-            self.add("请核对补充内容，点「继续任务」后再读取窗口。", "hint")
-        else:
-            self.add("已保留输入框中的内容，未提交语音补充。", "hint")
-
     def mic_state(self, on):
         """用于常规切换，也支持在会话切换时静默同步图标。"""
         if self.mic.property("recording") == on:
@@ -826,20 +817,17 @@ class Panel(QWidget):
         self.proposal.clear()
         self.composer.show()
 
-    def busy(self, stop, *, continuing=False):
-        """显示下一次发送的授权含义，继续与开始新任务分开。"""
-        more = bool(continuing and not stop)
+    def busy(self, stop):
+        """语音直接提交定稿，文字输入统一使用发送按钮。"""
         role = "stop" if stop else "send"
-        if self.go.objectName() == role and self.go.property("ready") and bool(self.go.text()) == more:
+        if self.go.objectName() == role and self.go.property("ready"):
             return
         self.revise.setVisible(stop and bool(self.entry.toPlainText().strip()))
         self._update_tools()
         self.go.setProperty("ready", True)
         self.go.setObjectName(role)
-        self.go.setText("继续任务" if more else "")
-        self.go.setFixedWidth(92 if more else 38)
-        self.go.setIcon(QIcon() if more else icon(role, "#FFFFFF"))
-        self.go.setToolTip("继续本次任务并重新读取所选范围" if more else "停止" if stop else "发送")
+        self.go.setIcon(icon(role, "#FFFFFF"))
+        self.go.setToolTip("停止" if stop else "发送")
         self.go.setAccessibleName(self.go.toolTip())
         self.go.style().unpolish(self.go)
         self.go.style().polish(self.go)

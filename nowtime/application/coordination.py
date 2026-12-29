@@ -79,7 +79,7 @@ def _skill_request(owner, text):
     return handle(owner, text)
 
 
-def direct(self, text, *, continuing=False):
+def direct(self, text):
     """处理暂停、改口与正式指令。"""
     limited = self.session and getattr(self.session.options, "once", False) is True
     intent = realtime.command(text, task=limited)
@@ -101,16 +101,19 @@ def direct(self, text, *, continuing=False):
         if self.deep and self.deep.analysis:
             self.deep.analysis.cancel()
         self.hold()
-        self.panel.add("已暂停，可以继续说。", "hint")
+        if limited and self.session.goal.waiting:
+            self.session.suspend()
+            self.refresh()
+            self.panel.add("已暂停。可以补充要求，明确说可以继续后再操作。", "hint")
+        else:
+            self.panel.add("已暂停，可以继续说。", "hint")
     elif limited:
-        # 语音定稿可以立即打断，只有用户明确选择继续才把后续内容交给原任务。
-        if self.session.goal.active:
+        # 起声可能已经暂停了执行，弱声定稿或文字提交仍需拦住任何在途判断。
+        if self.session.goal.active or self.busy:
             self.hold()
         if text.strip().startswith(("新任务：", "新任务:")) and self.session.goal.waiting:
             self.disarm()
             self.panel.add("新目标请在实时协作中重新选择范围。", "hint")
-        elif self.session.goal.waiting and not continuing:
-            self.panel.offer_update(text)
         else:
             self.start(text)
     elif not self.native.call and _reference_request(self, text):
@@ -195,6 +198,12 @@ def start(self, text):
     self.text = ""
     if self.session:
         try:
+            if self.session.options.once and self.session.goal.waiting:
+                messages = self.session.followup(text)
+                self.activity = "正在理解补充…"
+                self.refresh()
+                self.link.followup(messages)
+                return
             self.session.begin(text)
         except (DesktopError, OSError, RuntimeError, ValueError) as exc:
             self.disarm()
@@ -233,9 +242,43 @@ def _mark(self, active, location, frame):
     schedule(3500, expire)
 
 
+def _followup(self, reply):
+    """只在主线程应用最新定稿的归属。任何分支都不能代替操作批准。"""
+    session = self.session
+    if (not session or not session.goal or not session.goal.waiting or not self.busy
+            or not isinstance(reply, turns.Followup)):
+        return
+    goal = session.goal
+    if reply.kind in {"new", "end"}:
+        self.disarm()
+        if reply.kind == "new":
+            self.panel.add("这是另一个目标，请在实时协作中重新选择范围。", "hint")
+        return
+    try:
+        note = session.apply_followup(self.question, reply)
+    except (DesktopError, OSError, RuntimeError, ValueError) as exc:
+        self.disarm()
+        self.panel.add(str(exc) if isinstance(exc, DesktopError) else "无法恢复本次观察。", "alert")
+        return
+    if goal.active:
+        self.analyze()
+        return
+    self.cancel()
+    if note:
+        session.remember("assistant", note)
+        self.panel.add(note)
+
+
 def on_message(self, token, kind, value):
     """按代次核对工作结果并决定是否继续。"""
     if self.closing or token != self.generation or self.stop.is_set():
+        return
+    if kind == "followup":
+        _followup(self, value)
+        return
+    if (kind != "error" and self.session and getattr(self.session.options, "once", False) is True
+            and self.session.goal.waiting):
+        # 文字判断不接纳任何窗口提议、动作回执或完成声明。
         return
     outcome = None
     remember_outcome = False

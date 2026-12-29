@@ -88,6 +88,28 @@ class VoiceCancellation(TestCase):
         Companion.checked_audio(c, *c.audio.emit.call_args.args)
         c.on_audio.assert_called_once_with("final", "暂停")
 
+    def test_duplicate_final_without_new_input_cannot_stop_the_new_turn(self):
+        """同次定稿重投不再打断。新起声仍允许用户原样重复。"""
+        c = owner()
+        Companion.receive_audio(c, "onset", True)
+        Companion.receive_audio(c, "final", "改成第三张")
+        c.stop = Event()
+        c.audio.emit.reset_mock()
+        Companion.receive_audio(c, "final", "改成第三张")
+        self.assertFalse(c.stop.is_set())
+        c.audio.emit.assert_not_called()
+        Companion.receive_audio(c, "onset", True)
+        Companion.receive_audio(c, "final", "改成第三张")
+        self.assertTrue(c.stop.is_set())
+        self.assertEqual(c.audio.emit.call_args.args[1:], ("final", "改成第三张"))
+
+    def test_repeated_weak_final_or_emergency_stop_can_still_interrupt(self):
+        """弱声未触发起声时仍可重说。停止消息总是优先。"""
+        turns = VoiceTurns()
+        with patch("nowtime.application.conversation.listening.monotonic", side_effect=[1, 2, 3, 3.01]):
+            for value in ("继续", "继续", "暂停", "暂停"):
+                self.assertEqual(turns.stamp("final", value), turns.epoch)
+
     def test_onset_cancellation_keeps_that_utterances_final(self):
         c = owner()
         Companion.receive_audio(c, "onset", True)

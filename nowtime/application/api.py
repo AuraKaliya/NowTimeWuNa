@@ -82,20 +82,16 @@ class SessionCommands(SessionView):
         self.owner.link.begin(options)
         return self.owner.session.session_id if self.owner.session else None
 
-    def submit(self, session_id, text, *, continue_turn=None):
-        """拒绝过期会话输入，接受本次正式文本。"""
-        if self.owner.closing or session_id != self.snapshot().session_id or not text:
+    def submit(self, session_id, text, *, expected_turn=None):
+        """正式文字和语音都绑定当前会话与轮次。迟到输入不能接到新的问题上。"""
+        state = self.snapshot()
+        if self.owner.closing or session_id != state.session_id or not text:
             return None
         session = self.owner.session
-        if session and getattr(session.options, "once", False) is True and session.goal.waiting:
-            # 补充只能指向界面实际展示的那轮，迟到的发送按钮不能延长授权。
-            if continue_turn != self.generation:
-                return None
-            self.owner.direct(text, continuing=True)
-        elif continue_turn is not None:
+        limited = session and getattr(session.options, "once", False) is True
+        if (expected_turn is not None or limited and session.goal.waiting) and expected_turn != state.turn_id:
             return None
-        else:
-            self.owner.direct(text)
+        self.owner.direct(text)
         return self.generation
 
     def decide(self, action_id, accepted):

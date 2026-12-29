@@ -100,9 +100,9 @@ def check_panel(app, panel, save):
     assert not p.live_action.isEnabled()
     p.live.setEnabled(True)
     p.sync_menu()
-    p.busy(False, continuing=True)
+    p.busy(False)
     flush(app)
-    assert p.go.text() == "继续任务"
+    assert p.go.accessibleName() == "发送" and not p.go.text()
     inside(p.go, p.composer)
     p.busy(False)
     p.welcome.rename("自定义的很长很长的角色名称" * 3)
@@ -205,7 +205,7 @@ def check_panel(app, panel, save):
 
 
 def check_goal(app, save):
-    """真实面板发送、改口和确认补充，模型只返回合成问题或结果。"""
+    """真实面板与合成收音事件共用补充流程，观察和问答不访问用户数据。"""
     from tests.session.test_task_scope import Host, Options, SRC
     from tests.support.session_frames import frame
     from nowtime.ui.controller import Companion
@@ -233,7 +233,7 @@ def check_goal(app, save):
             p.go.click()
             c.answer({"type": "clarify", "text": "要核对哪个工作表？"})
             flush(app)
-            assert p.go.text() == "继续任务" and p.target.isVisible()
+            assert p.go.accessibleName() == "发送" and not p.go.text() and p.target.isVisible()
             assert p.live.isChecked() and c.session.goal.waiting
             p.entry.setPlainText("第二张表，只看第一季度")
             flush(app)
@@ -242,16 +242,25 @@ def check_goal(app, save):
             save(p, "等待补充")
             assert read.call_count == 1
             p.go.click()
+            c.answer({"type": "update"})
+            c.answer({"type": "clarify", "text": "本期还是同期？"})
+            p.entry.setPlainText("未发送的备注")
+            p.mic.setChecked(True)
+            c.want_audio = c.listening = True
+            c.speak("本期，同期也核对一下")
+            assert p.entry.toPlainText() == "未发送的备注" and c.busy and read.call_count == 2
+            c.answer({"type": "update"})
             c.answer({"type": "done", "text": "已核对第一季度。"})
-            assert read.call_count == 2 and c.session is None
+            assert p.entry.toPlainText() == "未发送的备注"
+            assert read.call_count == 3 and c.session is None
             assert not p.target.isVisible() and not p.live.isChecked() and not p.go.text()
             c.link.begin(opts)
             p.entry.setPlainText("先看第一列")
             p.go.click()
             p.entry.setPlainText("改成第三列")
-            assert c.session.goal.waiting and p.go.text() == "继续任务"
+            assert c.session.goal.waiting and p.go.accessibleName() == "发送"
             p.target.click()
-            assert c.session is None and read.call_count == 2
+            assert c.session is None and read.call_count == 3
     finally:
         c.link.end()
         p.hide()

@@ -3,6 +3,7 @@
 import json
 import re
 import threading
+from dataclasses import dataclass
 from collections.abc import Callable
 
 from nowtime.application.ports.registry import resolve as service
@@ -88,6 +89,44 @@ def parse_action(answer):
         ):
             raise ValueError("没有可核实的结果。")
     return action
+
+
+@dataclass(frozen=True)
+class Followup:
+    """一次补充的语义结果。不能携带动作、授权或替代用户输入。"""
+
+    kind: str
+    text: str = ""
+
+    @property
+    def continues(self):
+        """只有这些判断可能需要新现场，实际能否恢复仍由会话核对。"""
+        return self.kind in {"update", "readonly", "resume"}
+
+
+def followup(provider, messages, stop):
+    """对已提交的补充只做文字判断，严格拒绝夹带动作或不完整的回答。"""
+    if stop.is_set():
+        return None
+    answer = ""
+    for chunk in providers.stream(provider, messages, stop):
+        if stop.is_set():
+            return None
+        answer += chunk
+        if len(answer) > 1500:
+            raise ValueError("补充判断过长，已停止。")
+    if stop.is_set():
+        return None
+    data = parse_action(answer)
+    kind = data["type"]
+    if kind in {"update", "readonly", "pause", "end", "new", "progress", "ignore"} and set(data) == {"type"}:
+        return Followup(kind)
+    if kind in {"clarify", "aside", "resume"}:
+        key = "quote" if kind == "resume" else "text"
+        text = data.get(key)
+        if set(data) == {"type", key} and isinstance(text, str) and 0 < len(text.strip()) <= 600:
+            return Followup(kind, text.strip())
+    raise ValueError("无法核对这次补充，未读取新画面。")
 
 
 def _proposal(provider, messages, snap, steps, stop, post, *, autonomous=False, repair=True,

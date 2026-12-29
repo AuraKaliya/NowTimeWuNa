@@ -2,7 +2,7 @@
 
 开发期间按需测试，先选择直接涉及的类别、场景或方法，再根据公共契约和相邻调用方的影响扩大范围。正式验收另以冻结的安装原件执行。
 
-实时协作的单入口与授权期限由[目标生命周期](session/test_task_scope.py)、[设置授权](session/test_visual_picker.py)和[面板预览](session/flows/panel_preview.py)覆盖。运行 `Test.ps1 -Feature Panel,Realtime,Native` 验证离线范围。检查多轮追问及改口后是否暂停读屏、旧提议是否失效、任务完成后是否释放共享。离屏面板只使用合成窗口和本机模拟回复。
+实时协作的单入口与授权期限由[目标生命周期](session/test_task_scope.py)、[设置授权](session/test_visual_picker.py)和[面板预览](session/flows/panel_preview.py)覆盖。运行 `Test.ps1 -Feature Panel,Realtime,Native` 验证离线范围。检查多轮追问后语音和文字能否自然接续、追加同类对象是否保留旧限制、明确暂停和独立目标是否阻止读屏。核对输入框旧文字、迟到判断、过期审批及结束后的共享释放。用 [语音取消](voice/test_voice_cancel.py) 区分重复定稿和重新开口。离屏面板只使用合成窗口、合成语音事件和本机模拟回复。
 
 从项目根目录运行。默认使用 `build/venv`，可用 `-Python` 指向另一套符合项目要求的解释器。正式候选请在对应的隔离副本运行，并额外验证实际交付入口。执行本页的工程检查不产生正式发布结论。
 

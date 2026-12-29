@@ -160,6 +160,7 @@ class TaskGrant:
     phase: str = "等待任务"
     attempts: int = 0
     read_only: bool = False
+    question: str = field(default="", repr=False)
 
     @property
     def active(self):
@@ -168,8 +169,13 @@ class TaskGrant:
 
     @property
     def waiting(self):
-        """澄清和改口都需要用户明确继续。"""
-        return self.phase == "等待补充"
+        """等待期间可接纳正式输入，不能获取新画面。"""
+        return self.phase in {"等待补充", "等待改口", "已暂停"}
+
+    @property
+    def paused(self):
+        """明确要求停下时，补齐信息也不能解除暂停。"""
+        return self.phase == "已暂停"
 
 
 class Session:
@@ -245,9 +251,6 @@ class Session:
 
     def _watch_task(self):
         """自主操作需要监测接管。仅在用户提交后启动，等待澄清期间不取帧。"""
-        if not self.observer_ready:
-            raise watch.DesktopError("上轮观察正在退出，请稍后再继续。")
-        self._retired = None
 
         def receive(kind, value):
             # 队列中可能仍有上一轮的失败通知，交付时再次核对采集实例。
@@ -263,11 +266,11 @@ class Session:
         self.stale = False
         self.start(notify_frames=self._notify_frames)
 
-    def _wait_for_user(self):
+    def _wait_for_user(self, phase):
         """撤销在途提议和观察，保留目标以及核对过的回执。"""
         if not self.goal or not self.goal.active:
             return
-        self.goal.phase = "等待补充"
+        self.goal.phase = phase
         self.after = monotonic()
         self.deferred = None
         if self.feed:
@@ -282,7 +285,8 @@ class Session:
         if not self.goal or not self.goal.active or not self.last_user:
             raise watch.DesktopError("没有可继续的目标。")
         self.complete(question, steps)
-        self._wait_for_user()
+        self.goal.question = question
+        self._wait_for_user("等待补充")
 
     def receive(self, kind, value):
         """采样线程只唤醒等待者，最多挂一个空通知，图像由接收方按当前授权重取。"""
@@ -307,6 +311,7 @@ class Session:
         self.closed.set()
         if self.goal:
             self.goal.phase = "已结束"
+            self.goal.question = ""
         self._arrival.set()
         self.lesson = None
         self.skill_history.clear()
@@ -380,19 +385,88 @@ class Session:
         self.after = monotonic()
         self.feed.refresh()
 
+    def _record_input(self, text):
+        """收到正式输入即保存原话。连续补充可以打断推理，不能抹掉上一句的限制。"""
+        if self.closed.is_set() or not text.strip() or len(text) > 4000:
+            raise watch.DesktopError("当前任务不能接收这次输入。")
+        if len(self.dialogue) >= 64 or sum(len(m["content"]) for m in self.dialogue) + len(text) > 24000:
+            raise watch.DesktopError("任务上下文已满，请重新选择范围并说明目标和限制。")
+        self.remember("user", text)
+
+    def followup(self, text):
+        """在当前等待状态登记定稿，生成与这一轮绑定的纯文字快照。"""
+        from nowtime.application.conversation import awareness
+        if not self.goal or not self.goal.waiting:
+            raise watch.DesktopError("没有正在等待补充的目标。")
+        self._record_input(text)
+        return awareness.followup(text, self.dialogue, pending=self.goal.question,
+                                  paused=self.goal.paused, read_only=self.goal.read_only,
+                                  mode=self.options.mode)
+
     def begin(self, text):
-        """一个目标可多轮澄清。不能并发提交或在结束后续用。"""
+        """首次任务和持续共享的正式入口。等待中的单目标只能由已核对的补充唤醒。"""
         if self.goal:
-            if self.goal.active or not text.strip() or self.closed.is_set():
-                raise watch.DesktopError("本次目标尚未暂停或授权已结束。")
+            if self.goal.phase != "等待任务":
+                raise watch.DesktopError("本次目标已开始或授权已结束。")
+            self._record_input(text)
+        self._activate(text)
+
+    def suspend(self):
+        """明确暂停独立于待答问题，技术性打断不能解除它。"""
+        if self.goal and self.goal.waiting:
+            self.goal.phase = "已暂停"
+
+    def apply_followup(self, text, reply):
+        """核对当前定稿和等待原因。只有继续原任务才可重新取得观察权。"""
+        from nowtime.application.actions.evidence import advice_only
+
+        goal = self.goal
+        if (self.closed.is_set() or not goal or not goal.waiting or not self.dialogue
+                or self.dialogue[-1] != {"role": "user", "content": text}):
+            raise watch.DesktopError("这次补充已失效。")
+        if reply.kind == "ignore":
+            self.dialogue.pop()
+            return ""
+        if reply.kind == "progress":
+            note = self.collaboration.local("查看任务进度") if self.options.autonomous else (
+                f"本次已发起 {goal.attempts} 步操作。" if goal.attempts else "本次还没有发起操作。")
+            return note + (" 仍需确认：" + goal.question if goal.question else "")
+        if reply.kind == "aside":
+            return reply.text
+        if reply.kind == "clarify":
+            goal.question = reply.text
+            if not goal.paused:
+                goal.phase = "等待补充"
+            return reply.text
+        if reply.kind == "pause":
+            self.suspend()
+            return "已暂停并记下补充。明确说可以继续后再操作。"
+        if not reply.continues:
+            raise watch.DesktopError("无法核对本次补充。")
+        # 改口可收窄原授权。仅仅回答追问不能解除暂停，更不能批准旧动作。
+        if reply.kind == "resume" and (not goal.paused or not reply.text or reply.text not in text):
+            return "没有核对到明确的恢复要求，仍在等待。"
+        goal.read_only |= reply.kind == "readonly"
+        if goal.paused and reply.kind != "resume":
+            goal.read_only |= advice_only(text)
+            goal.question = ""
+            return "已记下，仍处于暂停状态。"
+        self._activate(text)
+        return ""
+
+    def _activate(self, text):
+        """通过原授权和新现场检查后才可以执行，累计步骤和待核验结果跨轮保留。"""
+        if self.goal:
             from nowtime.application.actions.evidence import advice_only
-            if len(self.dialogue) >= 64 or sum(len(m["content"]) for m in self.dialogue) + len(text) > 24000:
-                raise watch.DesktopError("任务上下文已满，请重新选择范围并说明目标和限制。")
-            # 只读要求不能因为补充一个对象名就消失。
+            # 即使本次收窄为只读，也不能和刚停下的自主观察重叠采集。
+            if not self.observer_ready:
+                raise watch.DesktopError("上轮观察尚未退出，未重新读取。")
+            self._retired = None
             self.goal.read_only |= not self.options.operate or advice_only(text)
             if self.options.autonomous and not self.goal.read_only:
                 self._watch_task()
             self.goal.phase = "执行中"
+            self.goal.question = ""
         self.silence()
         self.review = None
         self.visual_previous, self.visual_verified = self.visual_verified, None
@@ -401,14 +475,17 @@ class Session:
         self.interrupted = False
 
     def pause(self, completed, uncertain=False, candidate=None, partial=""):
-        self._wait_for_user()
+        if self.goal and not self.goal.active:
+            return
+        self._wait_for_user("等待改口")
         self.silence()
         if uncertain:
             self.skill_history.clear()
             self.candidate = None
         self.collaboration.checkpoint("已中断，撤销旧计划，先核对已发出动作")
         if self.last_user and not self.interrupted:
-            self.remember("user", self.last_user)
+            if not self.goal:
+                self.remember("user", self.last_user)
             note = "上一轮已被用户中断。撤销尚未执行的计划，按最新要求调整。"
             if candidate:
                 action = candidate.action
@@ -429,7 +506,8 @@ class Session:
     def complete(self, result, steps=()):
         self.collaboration.checkpoint("本轮结束，完成情况以步骤回读为准")
         if self.last_user:
-            self.remember("user", self.last_user)
+            if not self.goal:
+                self.remember("user", self.last_user)
             done = (" 已执行：" + " / ".join(steps[-4:])[-350:]) if steps else ""
             self.remember("assistant", result + done)
         self.last_user = ""

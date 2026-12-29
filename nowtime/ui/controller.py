@@ -274,7 +274,7 @@ class Companion(QObject):
         self.pet.ear = self.listening
         self.pet.working = view.executing
         waiting = bool(self.target and self.session.goal.waiting)
-        w.busy(bool(self.busy or teaching), continuing=waiting)
+        w.busy(bool(self.busy or teaching))
         w.live.setEnabled(bool(self.session) or not self.busy)
         w.sync_menu()
         self.tray_live.setEnabled(w.live.isEnabled())
@@ -288,7 +288,12 @@ class Companion(QObject):
         w.target.setVisible(bool(self.target and not self.pending))
         if self.target:
             self.label_target()
-            w.entry.setPlaceholderText("补充或改口，回车继续当前任务 · Esc 结束" if waiting else "描述本次目标，发送后才读取窗口…")
+            if self.session.goal.paused:
+                w.entry.setPlaceholderText("已暂停，可补充要求或说何时继续…")
+            elif waiting or self.session.goal.active:
+                w.entry.setPlaceholderText("可直接说或打字补充、改口 · Esc 结束")
+            else:
+                w.entry.setPlaceholderText("描述本次目标，发送后才读取窗口…")
         elif native:
             w.mic.setToolTip("关闭麦克风并结束音画共享")
             w.entry.setPlaceholderText("随时说话，或输入修改后的要求…")
@@ -460,7 +465,10 @@ class Companion(QObject):
                 self.not_before = monotonic() + 1.0
                 w.partial.hide()
                 if words:
-                    self.direct(words)
+                    if self.session and getattr(self.session.options, "once", False) is True:
+                        self.commands.submit(self.session.session_id, words, expected_turn=self.generation)
+                    else:
+                        self.direct(words)
         self.refresh()
 
     def _await_continuation(self):
@@ -476,9 +484,9 @@ class Companion(QObject):
                 self.panel.add("没听清后半句，请再说一次。", "hint")
         QTimer.singleShot(1650, expire)
 
-    def direct(self, text, *, continuing=False):
+    def direct(self, text):
         """处理暂停、改口与正式指令。"""
-        return coordination.direct(self, text, continuing=continuing)
+        return coordination.direct(self, text)
 
     def supersede_voice(self):
         self.link.preview()
@@ -557,13 +565,9 @@ class Companion(QObject):
             self.panel.add("一次最多发送 4000 个字符。", "alert")
             return
         state = self.commands.snapshot()
-        continuing = state.turn_id if self.target and self.session.goal.waiting else None
-        if continuing is not None and realtime.command(text) == "direct" and not self.session.observer_ready:
-            self.panel.add("上轮观察正在退出，已保留输入。请稍后继续。", "hint")
-            return
         self.supersede_voice()
         self.panel.entry.clear()
-        self.commands.submit(state.session_id, text, continue_turn=continuing)
+        self.commands.submit(state.session_id, text, expected_turn=state.turn_id)
 
     def launch(self, func):
         self.threads = [t for t in self.threads if t.is_alive()]

@@ -45,7 +45,7 @@ class LiveLink:
             c.label_target()
             w.scope.hide()
             w.reject.setToolTip("拒绝并结束任务")
-            tip = f"{options.mode}。提交后开始观察，等待补充时暂停，任务结束后停止共享。"
+            tip = f"{options.mode}。直接说或发送补充，同一目标自动接续。等待时不读屏，任务结束后停止共享。"
         elif options.source is None:
             tip = "语音在本机识别，不读取屏幕。可直接说话或打字，按 Esc 结束。"
         elif options.operate:
@@ -273,6 +273,28 @@ class LiveLink:
             s.remember("assistant", text)
         c.refresh()
 
+    def followup(self, messages):
+        """等用户给出定稿后先判断任务关系，只有同目标续作才等待原观察实际退出。"""
+        c, session = self.owner, self.current
+        provider = session.options.provider or c.cfg.provider
+        retired = session.observer
+        paused = session.goal.paused
+
+        def check(stop, post):
+            """工作线程只提交受当前代次约束的语义，不重启采集。"""
+            if session.closed.is_set() or stop.is_set():
+                return
+            result = turns.followup(provider, messages, stop)
+            if not result or stop.is_set() or session.closed.is_set():
+                return
+            if (retired and result.continues and (not paused or result.kind == "resume")
+                    and not retired.wait_closed(1.5)):
+                raise ValueError("上一轮观察尚未退出，已停止本次共享。")
+            if not stop.is_set() and not session.closed.is_set():
+                post("followup", result)
+
+        c.work(check)
+
     def request(self):
         c = self.owner
         if c.deep:
@@ -300,7 +322,8 @@ class LiveLink:
                     from nowtime.application.actions.evidence import model_answer
                     post("result", model_answer("", frame, steps, goal))
                     return
-                if frame.autonomous and not steps:
+                # 本机起步只看当前一句。追加对象或改口必须连同原目标和限制一起规划。
+                if frame.autonomous and not steps and not (s.options.once and len(dialogue) > 1):
                     from nowtime.application.actions.evidence import model_answer
 
                     def explain():
