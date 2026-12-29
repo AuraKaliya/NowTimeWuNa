@@ -40,8 +40,3 @@ def observe(target, stop):
 def list_sources():
     """枚举可选来源，不启动采集。"""
     return resolve("observation").list_windows()
-
-
-def open_browser(channel):
-    """创建独立协作来源，是否就绪由请求句柄报告。"""
-    return resolve("browser")(channel).start()

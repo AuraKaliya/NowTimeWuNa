@@ -101,7 +101,7 @@ def _binding(hwnd, expected, *, details=False):
 def identify(snapshot):
     """只核实已授权窗口的软件来源。专用窗口不能因插件缺失而改用通用示范。"""
     from nowtime.core.observation import Software
-    from nowtime.adapters.apps.browser.controls import is_browser
+    from nowtime.adapters.windows.foreground import is_browser
     from nowtime.adapters.apps.explorer.controls import explorer
 
     data = _binding(snapshot.hwnd, snapshot.pid, details=True)

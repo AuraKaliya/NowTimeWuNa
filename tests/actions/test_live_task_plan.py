@@ -36,7 +36,7 @@ class TaskPlanTests(TestCase):
         """按实际库版本逐项分发，不允许重复、空项或夹带未知命令。"""
         tasks = live.plan(["all"])
         self.assertEqual(tasks, benchmark.library()["tasks"])
-        self.assertEqual(len(tasks), 27)
+        self.assertEqual(len(tasks), 23)
         for ids in (["WIN-01", "WIN-01"], ["all", "WIN-01"], ["FILE-04"], []):
             with self.assertRaises(ValueError):
                 live.plan(ids)

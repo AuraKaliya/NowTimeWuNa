@@ -65,7 +65,7 @@ class TaskMemoryTests(TestCase):
         self.assertEqual(s.collaboration.book.constraints, list(limits))
         self.assertEqual(s.collaboration.book.outcomes(), {})
         self.assertEqual(s.collaboration.book.steps, {})
-        self.assertFalse(s.last_user or s.dialogue or s.navigation.enabled)
+        self.assertFalse(s.last_user or s.dialogue)
         self.assertIn("核实附件", s.collaboration.local("查看任务进度"))
         self.assertIn("历史线索", s.collaboration.encode(view.snapshot))
         s.notify.assert_not_called()

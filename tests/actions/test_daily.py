@@ -69,9 +69,18 @@ class DailyTests(TestCase):
         self.assertEqual(self.model.call_count, 3)
         self.assertTrue(self.fence.released.is_set())
 
+    def test_keyboard_uses_selected_provider(self):
+        """本次键盘会话不回落到偏好中的默认连接。"""
+        self.session.options = replace(self.options, provider=self.provider)
+        owner = NS(session=self.session, cfg=NS(provider=object()), deep=None, action_fence=self.fence,
+                   question=self.words, steps=[], work=lambda f: f(self.stop, self.post))
+        standard.LiveLink.request(NS(owner=owner, current=self.session))
+        self.post.assert_called_with("result", "已核实目标状态。AX-439")
+        self.assertIs(self.model.call_args.args[0], self.provider)
+
     def test_duplex(self):
-        """双工文字模式只用本房间指定的服务，不用普通聊天配置。"""
-        self.session.options = replace(self.options, deep=True, provider=self.provider, mic=True)
+        """语音会话绑定所选服务。"""
+        self.session.options = replace(self.options, provider=self.provider, mic=True)
         room = NS(s=self.session, c=NS(action_fence=self.fence, launch=lambda f: f()),
                   signal=Mock(), closed=Event(), sent=0)
         job = duplex.Decision(self.words)
@@ -83,8 +92,8 @@ class DailyTests(TestCase):
         """对订单或报告，缺少源读数的候选写入不能先出现在菜单中。"""
         words = "在报告里筛选失败项，查甲组和乙组的两个错误编号，然后在写字板记录。"
         grant = daily.Grant(self.session, self.frame, words, self.stop)
-        choices = [NS(app="网页"), NS(app="写字板"), NS(app="文件")]
-        states = {"网页": {}, "写字板": {}, "文件": {}}
+        choices = [NS(app="窗口"), NS(app="写字板"), NS(app="文件")]
+        states = {"窗口": {}, "写字板": {}, "文件": {}}
         self.assertEqual(grant.planning_choices(states, choices, []), choices[:1])
         with patch.object(grant, "_ready", return_value=None):
             self.assertEqual(grant.planning_choices(states, choices, []), choices)
@@ -166,14 +175,14 @@ class DailyTests(TestCase):
         states = {"窗口": {"控件": [{"名称": "松岭项目 · 正式版", "角色": "文本"}]}}
         grant.authorize(choice, "", states, [])
         self.assertIsNone(daily.attachment("查索引项目下松岭项目正式版，然后把该附件移动到归档",
-                          {"网页": {"可见内容": ["索引项目", "非松岭项目 · 正式版", "附件 错误.txt"]}}))
+                          {"窗口": {"控件": [{"角色": "文本", "名称": v} for v in ("索引项目", "非松岭项目 · 正式版", "附件 错误.txt")]}}))
 
     def test_history_budget(self):
         """满页阅读到第十六步仍可核对编号，本机证据未截断或修改。"""
         from nowtime.application.actions.workflow import model_context
 
-        views = [{"可见内容": ["正文" * 1400, f"错误编号 ER-12{i:02}"]} for i in range(16)]
-        rows = [{"标识": f"link-{i}", "应用": "网页", "操作": f"打开详情{i}", "值": "", "回读": view}
+        views = [{"控件": [{"角色": "文本", "名称": v} for v in ("正文" * 1400, f"错误编号 ER-12{i:02}")]} for i in range(16)]
+        rows = [{"标识": f"link-{i}", "应用": "窗口", "操作": f"打开详情{i}", "值": "", "回读": view}
                 for i, view in enumerate(views)]
         original = {"用户原话": "查找项目编号", "最新内容": views[-1], "已生效历史": rows}
         copied = model_context(original)
@@ -188,7 +197,7 @@ class DailyTests(TestCase):
     def test_scope(self):
         """共享权限不能由文字覆盖；仅本机、跟随、只读、整屏和原生均无新增权限。"""
         for changes in (dict(autonomous=False), dict(source=replace(self.source, follow=True)),
-                        dict(deep=True, mic=True, provider=None), dict(deep=True, mic=True, provider=LOCAL_VISION),
+                        dict(local_only=True, mic=True, provider=None), dict(mic=True, provider=LOCAL_VISION),
                         dict(source=Source(monitor=7, interactive=True)), dict(native=True, mic=True)):
             self.assertRaises(ValueError, replace, self.options, **changes)
         for provider in (None, LOCAL_VISION):

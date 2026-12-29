@@ -35,7 +35,6 @@ def sources(windows):
           patch.object(dialogs.win32gui, "GetWindowRect", lambda h: (h, -h, 600, 500)),
           patch.object(dialogs.win32gui, "GetWindow", lambda h, _: int(h > 100)),
           patch.object(dialogs.desktop, "foreground_root", lambda h: 2 if h == 3 else h),
-          patch.object(dialogs.web_session, "find", lambda h: h == 4),
           patch.object(dialogs.watch, "list_monitors", return_value=[(21, "显示器 1"), (22, "显示器 2")])):
         yield
 
@@ -126,12 +125,12 @@ def check_panel(app, panel, save):
     owner = SimpleNamespace(panel=p, pending=None, listening=True)
     session = SimpleNamespace(source=True, latest_version=55, alerts=False, sent=0, collaboration=facts,
                               options=SimpleNamespace(autonomous=True))
-    room = SimpleNamespace(c=owner, s=session, local=None, preview=None, analysis=None, audio_failed=False,
+    room = SimpleNamespace(c=owner, s=session, local=None, preview=None, analysis=None, audio_off=False,
                            started=0, voice_start=1, first_token=1.4, reused=0, draft=SimpleNamespace(joins=0))
     DeepRoom.tick(room, 95, sample)
     assert "暂停" in p.scope_text.text() and "采样" not in p.scope_text.text()
     assert all(t in p.scope_text.toolTip() for t in ("采样 55", "编辑模式", "首字 400 ms"))
-    room.audio_failed = True
+    room.audio_off = True
     DeepRoom.tick(room, 96, sample)
     assert "文字输入" in p.scope_text.toolTip()
     assert p.task_button.isVisible()
@@ -140,13 +139,11 @@ def check_panel(app, panel, save):
     p.task_menu.aboutToShow.emit()
     p.task_menu.actions()[0].trigger()
     assert requests == [(facts, "查看任务进度")]
-    p.task_state(True, False)
+    p.task_state(True)
     assert {a.text() for a in p.task_menu.actions() if a.isVisible()} == {"结束示范", "放弃示范"}
-    p.task_state(False, True)
-    assert p.task_actions["切换本次提前滚动"].text() == "关闭本次提前滚动"
-    p.task_state(False, False, local=False)
+    p.task_state(False, local=False)
     assert not p.task_actions["我来教你"].isVisible()
-    p.task_state(False, False)
+    p.task_state(False)
     inside(p.task_button, p.progress_bar)
     inside(p.pointer_button, p.progress_bar)
     save(p, "协作")
@@ -156,7 +153,7 @@ def check_panel(app, panel, save):
     assert "1/2" in p.scope_text.text() and "让出目标" in p.scope_text.toolTip()
     assert "已上传 3 帧" in p.scope_text.toolTip()
     p.wait_for_frame()
-    p.scope_status("本机转写")
+    p.scope_status("语音输入")
     assert "恢复" in p.scope_text.text() and not p.overlay.isVisible()
     p.wait_for_frame("隐私保护中，等待安全画面")
     assert "隐私" in p.scope_text.text() and p._frame is None and not p.scope_title.toolTip()
@@ -260,7 +257,7 @@ def check_checkpoints(app, panel, save):
 def check_dialogs(app, panel, save):
     """覆盖主弹窗、权限切换、折叠与授权信息的固定位置，不连接任何服务。"""
     cfg = Settings()
-    for cls, name in ((dialogs.Preferences, "偏好"), (dialogs.DeepPicker, "语音"),
+    for cls, name in ((dialogs.Preferences, "偏好"),
                       (dialogs.LivePicker, "共享"), (dialogs.NativePicker, "通话"), (dialogs.PickWindow, "单次")):
         d = cls(panel, cfg.provider if cls is dialogs.PickWindow else cfg)
         d.show()
@@ -277,17 +274,22 @@ def check_dialogs(app, panel, save):
         else:
             flush(app)
             inside(d.preset, d.surface)
-            assert d.preset.width() >= 150 and d.preset.count() == 4
+            assert d.preset.width() >= 150 and d.preset.count() == 3
             option = QStyleOptionComboBox()
             d.preset.initStyleOption(option)
             assert option.currentText == d.preset.currentText(), (option.currentText, d.preset.width())
             assert d.source.currentData() is None
-            if cls is dialogs.DeepPicker:
-                save(d, name)
+            if cls is dialogs.LivePicker:
+                save(d, "协作设置")
                 assert d.models.isVisible() and not d.advanced.body.isVisible()
-                assert not hasattr(d, "voices") and not hasattr(d, "spoken_reply")
+                d.voice.setChecked(True)
+                assert d.ok.isEnabled() and not d.mode.isVisible()
                 d.advanced.toggle.click()
                 assert d.early.isVisible()
+                d.early.setChecked(True)
+                save(d, "仅麦克风")
+                d.voice.setChecked(False)
+                assert not d.early.isChecked()
             d.source.setCurrentIndex(1)
             if cls is not dialogs.PickWindow:
                 assert d.mode.currentIndex() == 0
@@ -297,12 +299,9 @@ def check_dialogs(app, panel, save):
                 d.follow.setChecked(True)
                 d.peers[0].setCurrentIndex(1)
                 assert d.selected_source(False).peers
-                d.browser.toggle.click()
-                assert all(b.isVisible() for b in d.web_buttons)
                 d.source.setCurrentIndex(2)
                 assert d.mode.currentIndex() == 0 and not d.follow.isChecked()
                 assert not d.selected_source(False).peers
-                d.browser.toggle.click()
             if cls in (dialogs.PickWindow, dialogs.NativePicker):
                 save(d, name)
             flush(app)
@@ -431,7 +430,8 @@ def check_choices(app, panel, save):
     # 普通下拉也须限制宽高。保留麦克风模式和单次操作原有的选择语义。
     single = [(1, long_title)]
     with sources(single):
-        d = dialogs.DeepPicker(panel, Settings())
+        d = dialogs.LivePicker(panel, Settings())
+        d.voice.setChecked(True)
         d.show()
         d.models.addItems([long_title] * 24)
         flush(app)
@@ -594,9 +594,8 @@ def main():
                 offset = QPoint(5 if name == "首页" else 470, (overview.height() - widget.height()) // 2)
                 widget.render(overview, offset)
 
-    with (patch.object(dialogs.browser_controls, "is_browser", return_value=False),
-          patch.object(dialogs.gpu_ocr, "available", return_value=False),
-          patch.object(dialogs, "check_credentials", side_effect=AssertionError("不访问服务"))):
+    with (patch.object(dialogs.desktop, "is_browser", return_value=False),
+          patch.object(dialogs.gpu_ocr, "available", return_value=False)):
         panel = Panel(Settings(pointer_mode="preview"))
         check_panel(app, panel, save)
         check_checkpoints(app, panel, save)

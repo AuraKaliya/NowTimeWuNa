@@ -253,7 +253,6 @@ class DailyVisual(TestCase):
         self.store = self.enterContext(patch.object(surface.Experience, "for_window")).return_value
         self.store.paths.return_value = [("view", "top", "crop", "left")]
         self.enterContext(patch.object(exploration.foreground, "_target", return_value=(8, "样本")))
-        self.enterContext(patch.object(exploration.session, "find", return_value=None))
         self.enterContext(patch.object(exploration.explorer, "explorer", return_value=False))
         self.enterContext(patch.object(exploration.win32gui, "GetClassName", return_value="Draw"))
         self.suggestion = self.enterContext(patch.object(surface.VisualSurface, "proposal", return_value=None))

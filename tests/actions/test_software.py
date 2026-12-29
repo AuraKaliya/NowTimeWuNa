@@ -77,7 +77,7 @@ class Discovery(TestCase):
             self.assertIsNone(experience.identify(snap))
         for name, allowed in (("画纸", True), ("Blender", False)):
             with patch.object(experience, "_binding", return_value=((33, name), (2, 1), "b"*64)), \
-                 patch("nowtime.adapters.apps.browser.controls.is_browser", return_value=False), \
+                 patch("nowtime.adapters.windows.foreground.is_browser", return_value=False), \
                  patch("nowtime.adapters.apps.explorer.controls.explorer", return_value=False):
                 self.assertEqual(experience.identify(snap).generic, allowed)
 

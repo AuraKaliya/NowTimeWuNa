@@ -155,7 +155,7 @@ def execute(c, automatic):
             task.validate(session, item)
 
     def confirmed(stop, post):
-        """仅执行已批准的实例，先等嵌套执行实际退出再交付结果。"""
+        """仅执行已批准的实例，处理器退出后交付实际结果。"""
         context = ExecutionContext(item.action_id, stop, post, collaboration=facts,
                                    validate=revalidate if facts else None)
         try:
@@ -177,7 +177,6 @@ def execute(c, automatic):
             if facts and isinstance(exc, Takeover):
                 facts.yield_window(item, exc.windows)
         finally:
-            context.drain()
             if facts:
                 facts.finished(result)
             fence.finish(result)

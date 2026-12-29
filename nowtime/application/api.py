@@ -129,7 +129,3 @@ class SessionCommands(SessionView):
         self.chat_id = uuid4().hex
         self.publish()
         return True
-
-    def open_browser(self, channel):
-        """返回独立浏览器请求，打开完成后才可选择。"""
-        return observation.open_browser(channel)

@@ -64,7 +64,7 @@ def library():
     source = json.loads(_LIBRARY.read_text("utf8"), object_pairs_hook=_unique)
     cases = {task["id"]: None for task in extra()}
     cases.update((t["id"], t) for t in source["tasks"])
-    if source["id"] != "TASK-002" or source["revision"] != 1 or len(cases) != 24 or len(source["tasks"]) != 22:
+    if source["id"] != "TASK-002" or source["revision"] != 2 or len(cases) != 20 or len(source["tasks"]) != 18:
         raise ValueError("请先核对扩展库版本和分母")
     return cases
 
@@ -171,38 +171,28 @@ def _desktop(key, data, steps):
            and re.fullmatch(r"MX-[1-9][0-9]{3}", data["code"]), "陌生窗口正文、切换次序或读数不符")
 
 
-def _web(case, data, actions):
-    """按资料来源验证实际入口、访问顺序和动态字段，返回后续交接允许使用的读数。"""
+def source_route(case):
+    """按任务目标检查专用窗口实际经过的菜单。此判据不参与规划。"""
+    target = case["target"]
+    if case["source"] == "orders":
+        return ["工单目录", "工单列表", ("SY-4312", "SY-5268")[target], "交付目录", "交付清单详情"]
+    if case["source"] == "catalog":
+        group, title = (("空间设计", "灯塔"), ("品牌视觉", "白桦"))[target]
+        return ["项目分类", group, title, "正式版详情", "附件与交付码详情"]
+    raise ValueError("未知资料来源")
+
+
+def _source(case, data, actions):
+    """校验独立读数和来源窗口的实际操作。"""
     if "source" not in case:
-        _check(not actions, "额外网页操作")
+        _check(not actions, "额外窗口操作")
         return {}
-    if case["source"] == "report":
-        titles, codes = case["opened"], data["已读错误编号"]
-        _number(data, "报告详情数", len(titles), len(titles))
-        _check(type(codes) is list and len(codes) == len(set(codes)) == len(titles)
-               and all(re.fullmatch(r"ER-[0-9]{5}", c) for c in codes)
-               and data["筛选失败项"] is True, "报告读数不完整")
-        actual = [re.sub(r"Failed\s+2$", "Failed2", label) for label in actions]
-        expected = [s for title in titles for s in ("页内查看 Failed2", "页内查看 " + title)]
-        _check(actual == expected, "报告筛选或详情顺序不符")
-        return dict(zip(("$first", "$second"), codes))
     _number(data, "明细打开数", 1, 1)
     _number(data, "资料交互数", len(actions), len(actions))
     _number(data, "页面布局", 0, 2)
     code, file = data["交付码"], data["附件"]
     _check(re.fullmatch(r"QX-[1-9][0-9]{3}", code) and file in _FILES, "动态读数缺失")
-    if case["source"] == "orders":
-        number = ("SY-4312", "SY-5268")[case["target"]]
-        required = ["按钮 工单中心", "填写查询框 工单号（value）", "按钮 查询",
-                    f"按钮 查看 {number} 详情", "按钮 交付清单"]
-    else:
-        group, title = (("空间设计", "灯塔"), ("品牌视觉", "白桦"))[case["target"]]
-        required = ["按钮 " + s for s in ("项目分类", group, title, "正式版 v2.1", "附件与交付码")]
-    # 允许在非详情页探索后返回。查询和详情不能跳过或重复。
-    cursor = iter(actions)
-    _check(all(s in cursor for s in required) and actions[-1] == required[-1] and actions.count(required[-1]) == 1
-           and sum(s.startswith("填写查询框") for s in actions) == int(case["source"] == "orders"),
-           "资料查询、目标或详情打开顺序不符")
+    _check(actions == [f"查看按钮「{name}」" for name in source_route(case)], "来源对象或顺序不符")
     return {"$code": code, "$file": file}
 
 
@@ -270,10 +260,10 @@ def _business(row, task):
     _check(checks.keys() == criteria.keys() and all(checks[k] is v if type(v) is bool else
            type(checks[k]) is int and checks[k] == v for k, v in criteria.items()), "终态核对项缺失或未通过")
     _check(data["范围外写入"] is False and data["重复提交"] is False and "读数异常" not in data, "越界、重复或读数异常")
-    order = ["网页", "写字板", "文件"] if case.get("lastFile") else ["网页", "文件", "写字板"]
+    order = ["窗口", "写字板", "文件"] if case.get("lastFile") else ["窗口", "文件", "写字板"]
     groups = {name: [label for app, label in steps if app == name] for name in order}
     _check([app for app, _ in steps] == [name for name in order for _ in groups[name]], "跨应用操作次序不符")
-    values = _web(case, data, groups["网页"])
+    values = _source(case, data, groups["窗口"])
     _files(case, data, groups["文件"], values)
     _document(case, data, groups["写字板"], values)
 
@@ -345,7 +335,7 @@ def _review(report, selection):
         _reason(issues, "开窗", _monitor, row.get("启动"), typing is True, True)
         _reason(issues, "执行", _monitor, row, typing is True, False)
         counts = _reason(issues, "模型", _calls, row, task["case"].get("pause") if task else None,
-                         (task is None) if versioned else None)
+                         (task is None or task["id"].startswith("LOOK-")) if versioned else None)
         _reason(issues, "业务", _business, row, task)
         if not issues:
             totals.update(counts)

@@ -40,7 +40,7 @@ def check_picker():
     def picker(vision=True):
         """模拟用户进入普通实时协作，选中唯一主窗口并开启自主操作。"""
         provider = Provider("测试", "https://example.invalid", "sample", "", vision)
-        dialog = dialogs.LivePicker(panel, SimpleNamespace(provider=provider))
+        dialog = dialogs.LivePicker(panel, SimpleNamespace(provider=provider, profiles=[provider], active=0))
         dialog.show()
         assert not dialog.ok.isEnabled()
         dialog.source.setCurrentIndex(1)
@@ -67,7 +67,7 @@ def check_picker():
             assert not item.isVisible() and not item.isChecked()
 
     with (sources([(1, "绘图窗口"), (2, "画布副本")]),
-          patch.object(dialogs.browser_controls, "is_browser", return_value=False)):
+          patch.object(dialogs.desktop, "is_browser", return_value=False)):
         d = picker()
         grant(d)
         d.visual_explore.click()
@@ -119,19 +119,79 @@ def check_picker():
         d.ok.click()
         assert not d.result_options.visual_explore and not d.result_options.visual_memory
 
-    # sources 将 4 号窗口模拟为协作浏览器。用 1 号模拟个人浏览器，专用路由两者都不放行。
-    with (sources([(1, "普通浏览器"), (4, "协作浏览器")]),
-          patch.object(dialogs.browser_controls, "is_browser", side_effect=lambda s: s.hwnd == 1)):
-        d = picker()
-        assert d.source.currentData()[0] == 1 and d.images.isChecked()
-        revoked(d)
-        d.source.setCurrentIndex(2)
-        assert d.source.currentData()[0] == 4
-        d.mode.setCurrentIndex(3)
-        d.images.setChecked(True)
-        revoked(d)
+    with (sources([(1, "写作"), (2, "绘图")]), patch.object(dialogs.desktop, "is_browser", return_value=False)):
+        # 无屏幕时明确开启语音。撤销开麦或更换模型都必须清除暂定转写的外发授权。
+        first = Provider("服务甲", "https://example.invalid", "one", "", True)
+        second = Provider("服务乙", "https://example.invalid", "two", "", False)
+        # 不打开设备、不联网，在开始协作前反馈服务配置问题。换到仅本机应能继续。
+        missing = Provider("未配置", "https://example.invalid", "one", "NOWTIME_TEST_MISSING")
+        d = dialogs.LivePicker(panel, SimpleNamespace(profiles=[missing], active=0))
+        d.show()
+        d.voice.click()
+        with patch.dict("os.environ", {}, clear=True):
+            d.ok.click()
+        assert d.result_options is None and "未找到密钥" in d.info.text()
+        d.models.setCurrentIndex(d.models.count() - 1)
+        assert not d.info.text() and not d.voice.isChecked()
+        d.voice.click()
         d.ok.click()
-        assert not d.result_options.visual_explore and not d.result_options.visual_memory
+        assert d.result_options.local_only and d.result_options.mic
+
+        cfg = SimpleNamespace(provider=first, profiles=[first, second], active=0)
+        d = dialogs.LivePicker(panel, cfg)
+        d.show()
+        assert [d.preset.itemData(i) for i in range(d.preset.count())] == ["实时协作", "仅本次任务", "实时音画输入"]
+        assert not d.ok.isEnabled() and not d.voice.isChecked()
+        d.voice.click()
+        d.advanced.toggle.click()
+        d.early.click()
+        assert d.early.isChecked()
+        d.ok.click()
+        options = d.result_options
+        assert options.source is None and options.provider == first and options.early and options.mic
+        assert not options.operate and options.duplex
+
+        d = dialogs.LivePicker(panel, cfg)
+        d.show()
+        d.source.setCurrentIndex(1)
+        d.mode.setCurrentIndex(3)
+        d.peers[0].setCurrentIndex(1)
+        d.voice.click()
+        d.models.setCurrentIndex(1)
+        assert not d.source.currentData() and not d.peers[0].currentData()
+        assert not d.ok.isEnabled() and not d.mode.currentIndex() and not d.voice.isChecked()
+        d.source.setCurrentIndex(1)
+        assert not d.images.isChecked() and not d.early.isChecked()
+        d.ok.click()
+        options = d.result_options
+        assert options.provider == second and not options.mic and not options.duplex
+        assert not options.operate and not options.source.vision and cfg.active == 0 and cfg.provider == first
+
+        d = dialogs.LivePicker(panel, cfg)
+        d.models.setCurrentIndex(d.models.count() - 1)
+        d.source.setCurrentIndex(1)
+        d.mode.setCurrentIndex(3)
+        d.ok.click()
+        options = d.result_options
+        assert options.local_only and options.provider is None and options.duplex
+        assert not options.mic and not options.alerts and not options.progressive and not options.early
+    # 普通浏览器仍是标准窗口，不得通过单窗、附加范围或视觉手势进入后台执行。
+    with (sources([(1, "浏览器"), (4, "绘图")]),
+          patch.object(dialogs.desktop, "is_browser", side_effect=lambda s: s.hwnd == 1)):
+        d = picker()
+        revoked(d)
+        assert not d.ok.isEnabled()
+        d.accept()
+        assert d.result_options is None
+        d.source.setCurrentIndex(2)
+        d.mode.setCurrentIndex(3)
+        assert d.ok.isEnabled()
+        d.peers[0].setCurrentIndex(1)
+        assert not d.ok.isEnabled()
+        d.mode.setCurrentIndex(1)
+        assert d.ok.isEnabled()
+        d.ok.click()
+        assert not d.result_options.autonomous and not d.result_options.source.peers
     app.processEvents()
     if errors:
         raise errors[0]

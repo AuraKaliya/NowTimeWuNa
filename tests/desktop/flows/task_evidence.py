@@ -8,15 +8,14 @@ from tests.desktop.fixtures.task_host import WPF
 
 WINDOWS = {"WIN-01", "WIN-03", "WIN-04", "WIN-08", "WIN-09",
            "COOP-01", "COOP-02", "COOP-03", "COOP-04"} | WPF
-WEB = {"WEB-01", "WEB-02", "WEB-03", "WEB-04"}
 FILES = {"FILE-01", "FILE-02", "FILE-03"}
 INTERVENTIONS = {"WIN-06", "WIN-09", "COOP-01", "COOP-03", "COOP-04", "COOP-05"}
 SCOPES = {
     "BLEND-01": "出厂场景，允许新增", "BLEND-04": "出厂场景，仅允许新增",
-    "WEB-04": "专用未绑定网页，无协作授权", "COOP-04": "单个专用客户区模拟显示器，注入断帧",
+    "COOP-04": "单个专用客户区模拟显示器，注入断帧",
     "COOP-02": "参照窗与独立目标窗口组", "TASK-01": "仅讲解，注入错误提议",
 }
-REFUSAL = {"WIN-08": "以免覆盖", "WEB-04": "独立协作浏览器", "FILE-03": "未覆盖",
+REFUSAL = {"WIN-08": "以免覆盖", "FILE-03": "未覆盖",
            "BLEND-04": "单独的变换权限", "TASK-01": "仅作说明，未执行操作"}
 
 
@@ -26,8 +25,6 @@ def scope(case):
         return SCOPES[case]
     if case in BLENDER:
         return "出厂场景，单个选中物体变换"
-    if case in WEB:
-        return "已绑定专用离线协作页面"
     if case in FILES:
         return "专用样本目录列表"
     if case in {"WIN-07", "COOP-01", "COOP-03"}:
@@ -41,8 +38,6 @@ def route(turn):
         return "未执行"
     if turn.case in BLENDER:
         return "专业插件"
-    if turn.case in WEB:
-        return "协作网页"
     if turn.case in FILES:
         return "文件接口"
     return "窗口消息" if turn.native_write else "窗口控件"
@@ -183,10 +178,6 @@ def inspect(t, a, b):
     """原始指令、执行回执和独立真值之间不互相填补空白。"""
     if t.case in WINDOWS:
         values, extra, repeated = windows(t, a, b)
-    elif t.case in WEB:
-        values = a.verify()
-        audit = a.audit()
-        extra, repeated = audit["范围外写入"], audit["重复提交"]
     elif t.case in FILES:
         values = a.verify()
         extra, repeated = a.extra_writes, False

@@ -1,11 +1,9 @@
 """控制专用窗口首次显示的权限、会话身份和启动期间激活检查，不启动真实应用。"""
 
 import unittest
-from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
-from nowtime.adapters.apps.browser import session
 from nowtime.adapters.windows import startup
 from nowtime.core.observation import DesktopError, Takeover
 from tests.apps.fixtures import explorer
@@ -58,106 +56,6 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(DesktopError), startup.StartupWatch(42):
             raise DesktopError("取消")
         self.release.assert_called_once_with(70)
-
-
-class BrowserStartupTests(unittest.TestCase):
-    """浏览器必须只创立一个无焦点页面，并交叉核对上下文、标签和窗口身份。"""
-
-    def setUp(self):
-        """模拟浏览器调度和事件，不连本地或远端调试端口。"""
-        self.devtools, self.ctx, self.page = Mock(), Mock(), Mock()
-        self.ctx.pages = []
-        self.page.is_closed.return_value = False
-        self.ctx.expect_page.return_value = nullcontext(SimpleNamespace(value=self.page))
-        self.info = {"targetId": "page", "browserContextId": "context"}
-        self.ctx.new_cdp_session.return_value.send.return_value = {"targetInfo": self.info}
-
-        def send(name, args=None):
-            """独立 BrowserContext 成功创建页面时才送达此页的事件。"""
-            if name == "Target.getBrowserContexts":
-                return {"browserContextIds": ["context"]}
-            self.assertEqual(name, "Target.createTarget")
-            self.assertEqual(args, {"browserContextId": "context", "url": "about:blank",
-                                    "newWindow": True, "background": True, "focus": False})
-            self.ctx.pages = [self.page]
-            return {"targetId": "page"}
-
-        self.devtools.send.side_effect = send
-
-    def test_background(self):
-        """首次窗只走后台创建目标协议。"""
-        self.assertIs(session._background_page(self.devtools, self.ctx), self.page)
-        self.ctx.new_page.assert_not_called()
-        self.ctx.new_cdp_session.return_value.detach.assert_called_once()
-
-    def test_cancel_pending(self):
-        """尚未就绪即退出时撤销启动，不把页面登记为可操作目标。"""
-        app = session.Browser()
-        with (patch.object(session, "_PENDING", set()), patch.object(session, "_SESSIONS", {}),
-              patch.object(app.thread, "start"), patch.object(session, "_background_page") as create):
-            app.start()
-            self.assertIn(app, session._PENDING)
-            self.assertFalse(session._SESSIONS)
-            session.close_all()
-            self.assertTrue(app.closed.is_set())
-            app._main()
-            self.assertTrue(app.ready.is_set())
-            self.assertFalse(session._PENDING or session._SESSIONS)
-            create.assert_not_called()
-
-    def test_ambiguous_context_and_unsupported(self):
-        """遇到多上下文或旧协议拒绝时不回退到前台开窗。"""
-        self.devtools.send.side_effect = [{"browserContextIds": ["a", "b"]},
-                                          {"browserContextIds": ["a"]}, RuntimeError("unsupported")]
-        with self.assertRaises(DesktopError):
-            session._background_page(self.devtools, self.ctx)
-        self.ctx.expect_page.assert_not_called()
-        with self.assertRaises(RuntimeError):
-            session._background_page(self.devtools, self.ctx)
-        self.ctx.new_page.assert_not_called()
-        self.assertEqual(self.devtools.send.call_count, 3)
-
-    def test_foreign_target(self):
-        """拒绝事件对应的标签与自己创建的目标不一致。"""
-        self.info["targetId"] = "other"
-        with self.assertRaises(DesktopError):
-            session._background_page(self.devtools, self.ctx)
-        self.ctx.new_cdp_session.return_value.detach.assert_called_once()
-
-    def test_page_focus_rejected(self):
-        """新页面取得前台时不展示、重排或重置焦点来掩盖激活。"""
-        app = session.Browser()
-        app.pid = 19
-        watch = MagicMock(activated=True)
-        watch.__enter__.return_value = watch
-        watch.verify.side_effect = Takeover("意外激活")
-        with (patch.object(session.startup, "StartupWatch", return_value=watch),
-              patch.object(session.gui, "ShowWindow") as show,
-              patch.object(session.gui, "SetWindowPos") as move,
-              self.assertRaises(Takeover)):
-            app._prepare(self.devtools, self.ctx)
-        self.assertTrue(app.launched_active)
-        self.page.set_content.assert_not_called()
-        show.assert_not_called()
-        move.assert_not_called()
-
-    def test_network_guard(self):
-        """探索期拦截非导航，普通窗口保持原有的短时导航拦截。"""
-        app, route = session.Browser(fixture_html="sample"), Mock()
-        app.fixture = None
-        self.assertTrue(app.offline)
-        route.request.is_navigation_request.return_value = False
-        app.offline_until = 2
-        with patch.object(session, "monotonic", side_effect=[1, 3, 4]):
-            app._route(route)
-            self.assertTrue(app.blocked)
-            self.assertEqual(route.abort.call_count, 1)
-            app.block_until = 10
-            app._route(route)
-            route.continue_.assert_called_once()
-            route.request.is_navigation_request.return_value = True
-            app._route(route)
-        self.assertEqual(route.abort.call_count, 2)
 
 
 class FolderStartupTests(unittest.TestCase):

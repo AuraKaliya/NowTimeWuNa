@@ -34,7 +34,7 @@ def resources(key):
         return list(_CASES[key][1])
     if key not in {t["id"] for t in cases()["TASK-001"]["tasks"]}:
         raise ValueError("没有登记对应的 L3 任务")
-    if key.startswith(("WEB-", "FILE-", "BLEND-")) or key == "COOP-05":
+    if key.startswith(("FILE-", "BLEND-")) or key == "COOP-05":
         return ["desktop", "apps"]
     if key.startswith(("WIN-", "COOP-")) or key == "TASK-01":
         return ["desktop"]
@@ -161,7 +161,7 @@ def _local(binding, idle):
     if _definition(live_tasks.benchmark.library()) != binding["definition"]:
         raise ValueError("本机任务在准备期间发生变化")
     software = live_tasks.versions()
-    for group, name in ((live_tasks.evidence.BLENDER, "Blender"), (live_tasks.evidence.WEB, "Chrome"),
+    for group, name in ((live_tasks.evidence.BLENDER, "Blender"),
                         (live_tasks.evidence.FILES, "Explorer")):
         if set(ids).intersection(group) and software[name] == "未找到":
             raise Unavailable(f"缺少 {name}")

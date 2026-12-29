@@ -1,14 +1,12 @@
-"""User takeover and stalled browser job regression checks."""
+"""确认用户切回目标时后台操作让出。"""
 
 from nowtime.adapters.windows import controls as uia
 import unittest
-from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.windows import input_focus as focus
-from nowtime.adapters.apps.browser import session as web
 
 
 class Routing(unittest.TestCase):
@@ -27,36 +25,3 @@ class Routing(unittest.TestCase):
                 read.return_value = focus.Routing(*state)
                 with self.assertRaises(d.DesktopError):
                     uia.guard(snap, None)
-
-    def test_running_request_expires_and_cannot_dispatch_late(self):
-        browser = web.Browser()
-        clock = [10]
-
-        def start(job):
-            self.assertTrue(job[-1].set_running_or_notify_cancel())
-            clock[0] += 6
-
-        with (
-            patch.object(web, "monotonic", side_effect=lambda: clock[0]),
-            patch.object(browser.requests, "put_nowait", side_effect=start) as submit,
-        ):
-            with self.assertRaisesRegex(d.DesktopError, "结果未确认"):
-                browser.invoke(None, None, None, None, Event())
-            pending = submit.call_args.args[0][-2]
-            self.assertTrue(pending.is_set())
-            with self.assertRaises(d.DesktopError):
-                browser.invoke(None, None, None, None, Event())
-            submit.assert_called_once()
-
-    def test_running_request_interrupted_before_expiry(self):
-        stop = Event()
-        browser = web.Browser()
-
-        def start(job):
-            self.assertTrue(job[-1].set_running_or_notify_cancel())
-            stop.set()
-
-        with patch.object(browser.requests, "put_nowait", side_effect=start):
-            with self.assertRaisesRegex(d.DesktopError, "结果未确认"):
-                browser.invoke(None, None, None, None, stop)
-        self.assertFalse(browser.stalled)

@@ -6,7 +6,6 @@ import json
 import re
 from time import monotonic
 
-from nowtime.adapters.apps.browser import controls as browser
 from nowtime.adapters.apps.explorer import controls as explorer
 from nowtime.adapters.windows import background, controls as uia, foreground as d, input_focus, window_tree
 from nowtime.core.observation import DesktopError, FrameMoved, Snapshot
@@ -24,7 +23,7 @@ _DANGER = re.compile(
     r"grant|sync|update|cancel|exit|shutdown|record|connect|write|create|add|overwrite|print)\b", re.I)
 _INDEX = re.compile(r"[\w ·-]{0,18}(?:目录|分类|栏目|列表|详情|概览|索引|导航|面板|选项卡|视图|资料库|"
                     r"上一页|下一页|返回|首页|catalog|categories|overview|details|list|home|back)", re.I)
-_BROWSING = re.compile(r"寻找|查找|查询|查阅|找到|逐层|浏览|探索|查看|检索|读取|访问|看看|打开|切换|展开|选中|点击")
+_BROWSING = re.compile(r"(?:^|[，。；,\s])(?:查|搜)(?=\S)|寻找|查找|查询|查阅|找到|逐层|浏览|探索|查看|检索|读取|访问|看看|打开|切换|展开|选中|点击")
 _EXPLAIN = re.compile(r"教我|演示步骤|说明如何|如何|怎么|怎样|能否|能不能|不要|禁止|不许|别动|请勿|不必|无需|不需要|仅讲解|只讲解|仅解释|只解释")
 _WRITE = re.compile(r"(?:请|帮我|再|然后|接着|并且|并|最后|随后|先)*(?:(取消勾选|勾选)[「“]?([\w ·-]{1,40})[」”]?"
                     r"|在[「“]?([\w ·-]{1,40}?)[」”]?(?:中|里)(?:输入|填写|写入)(?:「([^」]+)」|“([^”]+)”))")
@@ -232,11 +231,11 @@ class DesktopSurface:
         self.validate()
 
     def validate(self):
-        """校验进程出生时间、前台归属与物理宿主，拒绝绕过协作浏览器和文件接口。"""
+        """校验进程出生时间、前台归属与物理宿主，拒绝对浏览器和文件夹使用通用后台控制。"""
         pid, title = d._target(self.hwnd)
         if (pid != self.pid or not d.same_title(title, self.title)
                 or window_tree.process(pid) != self._owner or d.foreground_root(self.hwnd) != self._root
-                or browser.is_browser(self) or explorer.explorer(self)
+                or d.is_browser(self) or explorer.explorer(self)
                 or self._owner[1].casefold() in {"firefox", "iexplore", "chrome", "msedge", "explorer"}):
             raise DesktopError(_CHANGED)
         input_focus.require_background(self._root)

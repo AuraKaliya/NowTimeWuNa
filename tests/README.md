@@ -17,7 +17,7 @@
 
 ## 快速响应和任务检查点
 
-- [临时定位](duplex/test_listening.py)和[新帧唤醒](realtime/test_realtime.py)核对信号合并、无画面排队、过期撤销和同帧更新。[提前滚动](duplex/test_early_steps.py)只允许用户开启的协作页面一格滚动。使用公开录音的复测入口见[语音技能](../.agents/skills/nowtime-voice/SKILL.md)。
+- [临时定位](duplex/test_listening.py)和[新帧唤醒](realtime/test_realtime.py)核对信号合并、无画面排队、过期撤销和同帧更新。未定稿时不提交任何界面操作。使用公开录音的复测入口见[语音技能](../.agents/skills/nowtime-voice/SKILL.md)。
 - [任务簿](actions/test_task_memory.py)覆盖保存字段、未决回执、重新授权、同名窗口替换和断流。[离屏面板](session/flows/panel_preview.py)以合成数据验证审阅、写入、重开、接续和删除。使用 [日常任务](actions/test_daily.py) 核对授权变化时的实际提交次数和回执归属。
 
 ## 分层按需测试
@@ -32,7 +32,7 @@
 .\Test.ps1 -Feature CanvasDrag -Details
 .\Test.ps1 -Feature Interruption,VoiceCancel -Quick -PlanOnly
 .\Test.ps1 -Task PIX-04,RACE-04
-.\Test.ps1 -Feature WebTransfer -Repeat 3
+.\Test.ps1 -Feature Transfer -Repeat 3
 .\Test.ps1 -Case TASK-003 -Json
 .\Test.ps1 -Full -PlanOnly
 ```
@@ -48,7 +48,7 @@
 
 ### 功能与影响分析
 
-[功能索引](runner/功能索引.json)登记源码归属、技能、规则和集成测试模块或类、外部用例与任务。可用 `-List` 查看全部标识。明确功能会合并对应的关联检查。Git 改动还会查找[静态调用方](runner/impact.py)，包括函数内导入和夹具。案例有 `CanvasDrag`、`InputConflict`、`Interruption`、`VoiceCancel`、`WebTransfer` 和 `Blender`。支持 `-Feature InputConflict -Changed` 取并集。阶段收尾指定本次开发的起点，避免只检查最后一次提交之后的改动。
+[功能索引](runner/功能索引.json)登记源码归属、技能、规则和集成测试模块或类、外部用例与任务。可用 `-List` 查看全部标识。明确功能会合并对应的关联检查。Git 改动还会查找[静态调用方](runner/impact.py)，包括函数内导入和夹具。案例有 `CanvasDrag`、`InputConflict`、`Interruption`、`VoiceCancel`、`Transfer` 和 `Blender`。支持 `-Feature InputConflict -Changed` 取并集。阶段收尾指定本次开发的起点，避免只检查最后一次提交之后的改动。
 
 动态导入、外部软件和运行时协议无法完全靠静态分析确认。公共契约和未知路径保守扩大选测。扩大后的真实实验须重新指定明确的功能、任务或完整范围。新模块未登记时不得自动运行，改动既有模块仍须审查新增方法的外部依赖。测试入口、判据和用例修订变化也要复查选择规则。修改测试体系时以 `-Feature TestSystem` 复测，定期用 `-Full` 对照定向结果，检查是否漏测。
 
@@ -60,7 +60,7 @@
 .\Test.ps1 -Case BLENDER-001 -Level 3 -Apps -PlanOnly
 .\Test.ps1 -Case LIVE-001 -Level 3 -Online -Budget 1 -PlanOnly
 .\Test.ps1 -Task PIX-04,RACE-04 -Level 4 -Pair -Desktop -Apps -Online -Budget 12 -PlanOnly
-.\Test.ps1 -Task DISC-01,READ-02,FLOW-05 -Level 4 -PlanOnly
+.\Test.ps1 -Task DISC-01,LOOK-02,FLOW-07 -Level 4 -PlanOnly
 ```
 
 - `-Desktop` 可见专窗，`-Apps` 真实程序，`-Device` 对应设备，`-Online` 对应联网服务。L4 要求干净工作树。在线须另给正整数 `-Budget`，按请求次数在同次运行中共享，含补发和复核。该值是请求数上限，不能直接推算费用。权限只使已选项具备执行条件。
@@ -75,11 +75,9 @@
 
 ~~~powershell
 .\Test.ps1 -Feature Duplex,TaskMemory
-.\build\venv\Scripts\python.exe -B -X utf8 -m tests.apps.flows.web_early
 .\build\venv\Scripts\python.exe -B -X utf8 -m tests.apps.flows.blender_flow
 ~~~
 
-- 提前滚动使用独立无头 Chrome、本机离线页、合成语音和窗口路由。定稿前实际滚动一次，提交前改口保持原位，提交后停止不继续。分别读取实际偏移和剩余指令派发次数。
 - Blender 使用出厂场景及真实插件通道，替代无头窗口路由。主动示范后改尺寸重建，核对原网格、选区、数量和新尺寸。组合后一步复查上一步产物。再验证单网格、共享网格、固定数量阵列和取消选择。两个专项均不衡量真人语音延迟、真实指针干扰或多窗口前台切换。
 - [普通软件](actions/test_software.py)与[技能流程](actions/test_skills.py)通过合成窗口和受控写入覆盖无插件示范、保存重载、换布局与目标、部分覆盖、接管、受保护对象变化、回执丢失、单位检索、修订、回退和删除。模拟调用不代表实际软件已经兼容。
 - [界面预览](session/flows/panel_preview.py)以离屏 Qt 验证技能审阅、追加、历史版本和资料展示。旧版载入后必须重新预演，查看资料不会提交操作。
@@ -96,7 +94,7 @@
 
 [画布、输入接管与 Blender](actions/实际任务库与评测规范.md#画布与输入接管) 使用 TASK-003。运行 `RunActions.ps1 -Case TASK-003` 只做离线检查。[实测入口](session/flows/visual.py) 默认仅列出 15 条指令。按当次授权执行后通过[证据复核](session/flows/visual_review.py)核对单轮或双轮。
 
-[日常入口面板验收](session/flows/daily.py) 先运行 `python -m tests.session.flows.daily` 列出 24 项。含两项没有专用适配的多层 WPF 任务和 TASK-002 的 22 条原话。测试授权与桌面空闲要求见[实机规范](actions/实际任务库与评测规范.md#日常入口面板验收)。
+[日常入口面板验收](session/flows/daily.py) 先运行 `python -m tests.session.flows.daily` 列出 20 项。含两项没有专用适配的多层 WPF 任务和 TASK-002 的 18 条原话。测试授权与桌面空闲要求见[实机规范](actions/实际任务库与评测规范.md#日常入口面板验收)。
 
 ## 按业务找测试
 
@@ -107,7 +105,7 @@
 | RunRealtime | realtime，观察和普通会话 |
 | RunActions | actions，动作、取消与恢复 |
 | RunDesktop | desktop，窗口、显示与输入 |
-| RunApps | apps，资源管理器、文件和浏览器 |
+| RunApps | apps，资源管理器、文件和专业软件 |
 | RunVoice | voice，录放、设备、识别与音频 |
 | RunDuplex | duplex，持续输入、预定位和改口 |
 | RunProviders | providers，模型商与流式协议 |
@@ -119,7 +117,7 @@
 ### 遮挡与恢复
 
 - [合成窗口](desktop/test_privacy.py)对比公开术语和字段值。检查文字、摘要之外的控件、负坐标、原尺寸细节、拼接窗口和显示器的像素。定位不明或两次检测不一致时禁止输出不可靠图像。
-- [连续观察](desktop/test_watch.py)和[恢复调度](actions/test_monitor_recovery.py)分别核实同源重采、缓存撤回、迟到帧、超时、改口和终止。恢复只允许重新核对未提交的操作。[提前滚动](duplex/test_early_steps.py)核对定稿不再重放第一步。
+- [连续观察](desktop/test_watch.py)和[恢复调度](actions/test_monitor_recovery.py)分别核实同源重采、缓存撤回、迟到帧、超时、改口和终止。恢复只允许重新核对未提交的操作。
 - [原生工具](native/test_native_tools.py)和[发送循环](native/test_native_wire.py)核对断点前的票据和编码结果失效。[语音取消](voice/test_voice_cancel.py)核对设备错误先阻止排队语音，文字入口保留，旧流退出后才能重开。
 
 ### 桌面界面离屏检查
@@ -149,7 +147,7 @@
 - `Desktop / WATCH-001` 在空闲桌面操作专用窗口。`RealApps / FILE-001` 启动专用资源管理器和测试桌宠，使用合成画面与临时文件。
 - `Device / VISION-001` 先核对 GPU 算子，再验证识字结果和退出。`Online / LIVE-001` 仅在已有授权和服务配置时发送固定问候。上述用例均不由默认离线运行开启。
 - 退出码 0 表示当前规定范围通过，1 表示有实际失败，2 表示条件不足或中断，3 表示清单、加载、发现或结果异常。预览成功只说明计划可读。工程记录只保存身份、状态与必要原因，禁止把凭据或个人输入放进断言和跳过理由。
-- 兼容入口仍为根目录 `CheckDesktop.cmd`、`CheckDeepSeek.cmd`、`CheckNative.cmd`、`CheckRealApps.cmd` 与 `TestWindow.cmd`、`TestFamily.cmd`。两个练习窗口不计入测试结果。原命令的测试范围和历史记录见 [ACCEPTANCE.md](../ACCEPTANCE.md)。
+- 兼容入口仍为根目录 `CheckDesktop.cmd`、`CheckDeepSeek.cmd`、`CheckNative.cmd` 与 `TestWindow.cmd`、`TestFamily.cmd`。两个练习窗口不计入测试结果。原命令的测试范围和历史记录见 [ACCEPTANCE.md](../ACCEPTANCE.md)。
 
 ## 编写与审查
 

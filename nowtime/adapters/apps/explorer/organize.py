@@ -197,7 +197,7 @@ class FileSurface:
         return None
 
     def authorize(self, key, value, attachment=None):
-        """动态附件必须与网页已验证的唯一件名逐字相同。"""
+        """动态附件必须与来源窗口已验证的唯一文件名逐字相同。"""
         if value or key not in self.options:
             raise ValueError("不接受自定义路径。")
         index, _, name, _ = self.options[key]

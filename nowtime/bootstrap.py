@@ -70,7 +70,4 @@ def run():
     finally:
         server.close()
         companion.close()
-        from nowtime.adapters.apps.browser.session import close_all
-
-        close_all()
         lock.unlock()

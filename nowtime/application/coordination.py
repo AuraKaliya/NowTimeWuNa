@@ -58,16 +58,10 @@ def quick(self, facts, text):
     if text == "资料学习":
         self.open_references()
         return
-    if text not in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "切换本次提前滚动"):
+    if text not in ("查看任务进度", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库"):
         return
     if text == "专业技能库":
         self.open_skills()
-        return
-    if text == "切换本次提前滚动":
-        if self.near or self.busy or self.working or self.pending:
-            self.panel.add("请等当前语句和操作结束后切换。", "hint")
-            return
-        self.panel.add(self.session.navigation.toggle(self.session), "hint")
         return
     if answer := local_answer(self, text):
         self.panel.add(answer, "hint")
@@ -96,14 +90,6 @@ def direct(self, text):
             else:
                 self.panel.add("示范中，未提交指令。请先在任务菜单结束或放弃示范。", "hint")
             return
-    if self.session and getattr(self.session, "navigation", None) and self.session.navigation.attempt:
-        if intent == "direct":
-            text = self.session.navigation.finish(self, text)
-            if not text:
-                return
-            intent = realtime.command(text)
-        else:
-            self.session.navigation.reset()
     if self.deep and self.stop.is_set() and (self.busy or self.working or self.pending):
         # A weak final can cancel an action before a queued onset/partial
         # ever runs. Clear its UI even for an out-of-band command.
@@ -194,7 +180,7 @@ def start(self, text):
     self.text = ""
     if self.session:
         self.session.begin(text)
-        if not self.session.options.operate and not self.session.options.deep:
+        if not self.session.options.operate and not self.deep:
             self.reply = self.panel.add("…")
         self.analyze()
     else:

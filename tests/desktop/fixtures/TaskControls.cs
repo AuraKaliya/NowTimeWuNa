@@ -21,6 +21,7 @@ internal sealed class TaskControls : Window
     private double initialOffset;
     private int changes, writes, treeChanges;
     private CatalogPanel catalog;
+    private AtlasPanel atlas;
 
     // 固定每组的占位尺寸，树展开时不移动滑块和标签。
     private TaskControls(string id)
@@ -34,6 +35,12 @@ internal sealed class TaskControls : Window
         StackPanel panel = new StackPanel { Margin = new Thickness(14) };
         Content = panel;
 
+        if (id == "ORDERS" || id == "CATALOG")
+        {
+            atlas = new AtlasPanel(id == "ORDERS");
+            Activated += delegate { atlas.Activations++; };
+            panel.Children.Add(atlas);
+        }
         if (id == "EXPLORE")
         {
             Height = 360;
@@ -138,6 +145,8 @@ internal sealed class TaskControls : Window
     // 在界面线程模拟一次手动选择或读取实际控件状态。只输出 ASCII 字段、布尔值和数值。
     private string ReadState(string command)
     {
+        if (atlas != null && command == "read")
+            return atlas.Read();
         if (catalog != null && command == "read")
             return catalog.Read();
         if (command == "preview" && tabs != null)
@@ -184,7 +193,7 @@ internal sealed class TaskControls : Window
     [STAThread]
     private static int Main(string[] args)
     {
-        string[] cases = { "WIN-02", "WIN-05", "WIN-06", "WIN-07", "WIN-10", "TASK-01", "EXPLORE" };
+        string[] cases = { "WIN-02", "WIN-05", "WIN-06", "WIN-07", "WIN-10", "TASK-01", "EXPLORE", "ORDERS", "CATALOG" };
         if (args.Length != 1 || Array.IndexOf(cases, args[0]) < 0)
             return 2;
         return new Application().Run(new TaskControls(args[0]));

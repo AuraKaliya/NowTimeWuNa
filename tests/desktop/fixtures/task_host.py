@@ -36,7 +36,7 @@ def compile_host():
                     "/optimize+", f"/out:{exe}", f"/reference:{fx}/System.Xaml.dll",
                     *[f"/reference:{fx}/WPF/{dll}.dll" for dll in
                       ("WindowsBase", "PresentationCore", "PresentationFramework", "UIAutomationTypes")],
-                    str(src), str(src.with_name("CatalogPanel.cs"))],
+                    str(src), str(src.with_name("CatalogPanel.cs")), str(src.with_name("AtlasPanel.cs"))],
                    cwd=ROOT, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
     return exe
 
@@ -105,13 +105,13 @@ class Host:
 
     def __enter__(self):
         """验证管道交付的真实窗口身份。虚拟环境启动器可能额外创建 Python 子进程。"""
-        self.wpf = self.case in WPF or self.case == "EXPLORE"
+        self.wpf = self.case in WPF or self.case in ("EXPLORE", "ORDERS", "CATALOG")
         script = "canvas_window.py" if self.case in CANVAS else "task_window.py"
         args = [str(TMP / "TaskControls.exe"), self.case] if self.wpf else [
             sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name(script)),
             "--fixture", self.case]
         startup = None
-        if self.case == "EXPLORE" or self.case in CANVAS:
+        if self.case in ("EXPLORE", "ORDERS", "CATALOG") or self.case in CANVAS:
             startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW,
                                              wShowWindow=wc.SW_SHOWNOACTIVATE)
         self.proc = subprocess.Popen(args, cwd=ROOT, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW,

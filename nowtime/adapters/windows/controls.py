@@ -112,7 +112,7 @@ def safe(node):
         raise d.DesktopError("目标不可见或涉及敏感操作，请手动完成。")
 
 
-def find(root, api, s, control, stop, *, file_view=False, scope_error=None):
+def find(root, api, s, control, stop, *, file_view=False):
     """在选定子树内按 RuntimeId 重新定位控件。"""
     if not control.enabled or (control.blocked and not file_view) or not control.runtime_id:
         raise d.DesktopError(CHANGED)
@@ -136,13 +136,7 @@ def find(root, api, s, control, stop, *, file_view=False, scope_error=None):
     ):
         raise d.DesktopError(CHANGED)
     h = native(node)
-    try:
-        d._verify_focus_scope(api, s, node)
-    except d.DesktopError:
-        message = scope_error(s) if scope_error is not None else None
-        if message:
-            raise d.DesktopError(message) from None
-        raise
+    d._verify_focus_scope(api, s, node)
     if file_view:
         # 文件接口只核对对象，不向前台应用或输入队列发送鼠标消息。
         d._checkpoint(stop)

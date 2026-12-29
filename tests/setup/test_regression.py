@@ -32,8 +32,8 @@ class RegressionPlan(TestCase):
 
     def test_pilots(self):
         """跨功能并集和任务关联不能重复执行，也不能越过离线范围。"""
-        plan = self.plan("--feature", "WebTransfer,CanvasDrag,Interruption", "--task", "PIX-04")
-        self.assertTrue({"READ-02", "FLOW-05", "LOOK-04", "PIX-04", "RACE-04"} <= set(plan["tasks"]))
+        plan = self.plan("--feature", "Transfer,CanvasDrag,Interruption", "--task", "PIX-04")
+        self.assertTrue({"LOOK-02", "FLOW-07", "LOOK-04", "PIX-04", "RACE-04"} <= set(plan["tasks"]))
         methods = [m for b in plan["batches"] for m in b["ids"]]
         self.assertEqual(len(methods), len(set(methods)))
         self.assertTrue(any(m.startswith("tests.duplex.") for m in methods))
@@ -45,8 +45,8 @@ class RegressionPlan(TestCase):
         plan = self.plan("--full", "--max-level", "4")
         batches = plan["batches"]
         ids = {b["kind"]: b["ids"] for b in batches if b["level"] == 4}
-        self.assertEqual([len(ids["daily"]), len(ids["visual"])], [24, 15])
-        self.assertEqual(sum(len(b["ids"]) for b in batches if b["kind"] == "local"), 27)
+        self.assertEqual([len(ids["daily"]), len(ids["visual"])], [20, 15])
+        self.assertEqual(sum(len(b["ids"]) for b in batches if b["kind"] == "local"), 23)
         self.assertTrue(all(b["missing"] for b in batches if b["level"] > 2))
         self.assertTrue(any(m.endswith(".test_cross_volume") for m in plan["separate"]))
         represented = {k for b in batches if b["kind"] == "offline" for k in b["ids"]}
@@ -84,7 +84,7 @@ class RegressionPlan(TestCase):
 
     def test_changed_verifiers(self):
         """共享判据会改变实测结论，不能只复验计分器的单元测试。"""
-        for path, count in [("panel_rules", 15), ("panel_batch", 39), ("daily", 39)]:
+        for path, count in [("panel_rules", 15), ("panel_batch", 35), ("daily", 35)]:
             with patch.object(snapshot, "changes", return_value=("base", [f"tests/session/flows/{path}.py"])):
                 plan = self.plan("--changed", "--level", "4")
             keys = {key for b in plan["batches"] for key in b["ids"]}
@@ -101,7 +101,7 @@ class RegressionPlan(TestCase):
             path = f"tests/desktop/flows/{module}.py"
             with patch.object(snapshot, "changes", return_value=("base", [path])):
                 plan = self.plan("--changed", "--level", "3")
-            self.assertEqual(sum(len(g["ids"]) for g in plan["batches"] if g["kind"] == "local"), 27)
+            self.assertEqual(sum(len(g["ids"]) for g in plan["batches"] if g["kind"] == "local"), 23)
 
     def test_discovery_offline(self):
         """单独选择陌生窗口任务也能先检查动态探索、明确写入和答复判据。"""

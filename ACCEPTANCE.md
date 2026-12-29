@@ -1,5 +1,7 @@
 # NowTime 实时协作验收记录
 
+本文保存历史版本的实测结果。独立浏览器及其专用命令已退出当前版本，原场景和分母以提交 `09aa07e` 为准。当前用例与复测方式见[工程测试](tests/README.md)。
+
 2026 年 12 月 25 日 · Windows x64
 
 当前命令已按[测试工程目录](tests/README.md)更新。下文保留原验收范围和数据。`build/` 文件名仅供定位当时的本机产物，仓库不提供这些个人现场文件。正式复验须另核对实际交付物和当轮输入。
@@ -140,7 +142,6 @@ RTX 5070 Ti，显存 16,303 MiB。OCR 采用 PP-OCRv6 small 和 ONNX Runtime CUD
 .\CheckDeepSeek.cmd --ci
 .\CheckNative.cmd --ci
 .\CheckDesktop.cmd --ci
-.\CheckRealApps.cmd --ci
 ~~~
 
 ## 真实应用与语音改口
@@ -157,7 +158,7 @@ RTX 5070 Ti，显存 16,303 MiB。OCR 采用 PP-OCRv6 small 和 ONNX Runtime CUD
 | Edge · 实时协作，模拟决策（`build/verify-edge.log`） | 1,962 | 0 | 0 | 125 ms | 109 ms | 672 ms |
 | 历史对照 · Chrome · DeepSeek Flash 在线（`build/apps-flash-session.log`） | 3,173 | 0 | 0 | 141 ms | 94 ms | 672 ms |
 
-本轮[一键自检](CheckRealApps.cmd) 两组共采样 3,926 次，执行期间没有检测到外部输入。浏览器和资源管理器冷启动曾置前，执行期内没有观测到目标抢焦点。此前在线一轮有 313 个采样间隔检测到系统输入，第二个动作期间指针位置发生变化，六个动作前后的前台和键盘焦点保持一致。没有主动模拟用户打字。
+本轮一键自检 两组共采样 3,926 次，执行期间没有检测到外部输入。浏览器和资源管理器冷启动曾置前，执行期内没有观测到目标抢焦点。此前在线一轮有 313 个采样间隔检测到系统输入，第二个动作期间指针位置发生变化，六个动作前后的前台和键盘焦点保持一致。没有主动模拟用户打字。
 
 在线一轮通过产品的 Flash 连接池发出 9 次请求，模型提出 8 个经过白名单校验的控件动作，其中两个在待执行期间被语音中止，最后一次请求复核结果。程序根据当前真实控件编号和状态构造固定测试数据，预先规定允许执行的动作序列，候选不符合计划即失败。判定依据是控件状态。弱声测试用模拟等待，不计入模型请求。早期五次决策（`build/apps-online.log`） 使用脚本处理子进程步骤。另一次独立连接（`build/apps-flash-full.log`） 首次请求遇到连接错误，没有执行动作。
 
@@ -175,7 +176,7 @@ RTX 5070 Ti，显存 16,303 MiB。OCR 采用 PP-OCRv6 small 和 ONNX Runtime CUD
 
 ### 如何复测
 
-双击 [CheckRealApps.cmd](CheckRealApps.cmd)，或在项目根目录执行 `.\CheckRealApps.cmd --ci`。串行启动本机 Chrome 与 Edge，使用本地页面、临时文件夹、测试进程、模拟模型和真实语音解码器。测试期间请勿点击测试窗口。脚本会关闭测试窗口，核对并回收本次临时文件夹。缺少公开录音时，可运行 `build\venv\Scripts\python.exe -m tests.voice.fixtures.real_speech --prepare` 下载并校验固定的[普通话指令](https://huggingface.co/datasets/lugan/Syntts-Commands-Media-Dataset)和[中英样本](https://huggingface.co/csukuangfj/k2fsa-zipformer-chinese-english-mixed)。仅在需要实际计费决策时，使用 `build\venv\Scripts\python.exe -m tests.apps.flows.real_apps --mode deep --browser chrome --live`，上限 9 次请求，只发送预定指令和白名单控件状态。
+本节仅保留历史测量。当前跨应用与语音检查分别使用[通用窗口与文件任务](tests/actions/实际任务库与评测规范.md)和[录音回放](tests/README.md)。
 
 ## 多窗口和后台自主操作
 

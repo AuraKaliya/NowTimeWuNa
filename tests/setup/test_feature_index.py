@@ -39,8 +39,8 @@ class FeatureIndexTests(unittest.TestCase):
         self.assertIn("tests.desktop.test_canvas.DragReleaseTests.test_interrupted_segment", drag["methods"])
         audio = features.resolve(["Interruption", "VoiceCancel"], [])
         self.assertEqual({m.split(".")[1] for m in audio["methods"]}, {"duplex", "voice"})
-        report = features.resolve(["WebTransfer"], [])
-        self.assertTrue({"READ-02", "FLOW-05", "LOOK-04"} <= set(report["tasks"]))
+        report = features.resolve(["Transfer"], [])
+        self.assertTrue({"LOOK-02", "FLOW-07", "LOOK-04"} <= set(report["tasks"]))
         self.assertNotIn("BLENDER-001", report["cases"])
         overlap = features.resolve(["CanvasDrag", "InputConflict"], [])
         self.assertEqual(len(overlap["methods"]["tests.desktop.test_canvas.DragReleaseTests.test_interrupted_segment"]), 2)
@@ -63,8 +63,8 @@ class FeatureIndexTests(unittest.TestCase):
     def test_changed(self):
         """共享字段改动须附带来源与跨窗口任务，并给出传递导入依据。"""
         result = features.resolve([], ["nowtime/application/actions/daily_values.py"])
-        self.assertIn("WebTransfer", result["features"])
-        self.assertIn("FLOW-05", result["tasks"])
+        self.assertIn("Transfer", result["features"])
+        self.assertIn("FLOW-07", result["tasks"])
         self.assertFalse(result["broad"])
         self.assertTrue(any("→" in reason for reasons in result["methods"].values() for reason in reasons))
         self.assertNotIn("Blender", result["features"])

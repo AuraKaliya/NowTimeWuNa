@@ -1,11 +1,11 @@
 ---
 name: nowtime-deepseek
-description: 调整 NowTime 本机转写、DeepSeek 图文流、停顿预分析、工具反馈、预览撤销和输入时延时使用。
+description: 调整 NowTime 实时协作的本机识别、DeepSeek 图文流、停顿预分析、工具反馈、预览撤销和输入时延。
 ---
 
-# 本机转写与工具反馈
+# 实时协作的语音和工具反馈
 
-从 [输入状态](../../../nowtime/application/conversation/listening.py) 跟到 [DeepRoom](../../../nowtime/application/modes/duplex.py) 和 [工具调用](../../../nowtime/adapters/models/tool_calls.py)。`deep=True` 表示独立选择模型的本机转写会话。麦克风使用 DeepAudio，服务只收转写及获准的上下文。仅麦克风时不启动屏幕采样。没有配置服务时不发模型请求。不要恢复语音合成或语音服务回退。
+从 [实时协作设置](../../../nowtime/ui/dialogs.py) 跟到 [输入状态](../../../nowtime/application/conversation/listening.py)、[语音和工具](../../../nowtime/application/modes/duplex.py)及[模型请求](../../../nowtime/adapters/models/tool_calls.py)。本机识别是输入能力。按本轮选择绑定服务与授权，麦克风默认关闭。仅开麦时不采样屏幕，关麦结束会话。共享窗口时关麦保留范围和键盘。仅本机不发模型请求，不自动回退到线上。
 
 ## 停顿、预览与改口
 

@@ -15,7 +15,7 @@ def current(owner):
     if (not s or not s.options.autonomous or s.options.native or s.options.visual_explore
             or not s.source or s.source.follow or s.source.peers or s.source.monitor
             or s.stale or s.closed.is_set() or not owner.action_fence.released.is_set()):
-        raise DesktopError("请单独共享已授权的专业窗口，使用实时协作或本机转写的自主操作。")
+        raise DesktopError("请单独共享已授权的专业窗口，使用实时协作的自主操作。")
     frame = s.feed.latest(max_age=1.5)
     if (not frame or not frame.snapshot or not s.owns(frame.snapshot)
             or min(frame.created, frame.snapshot.created) <= max(s.after, owner.action_fence.finished_at)):
@@ -92,14 +92,13 @@ def start(owner, skill, original, question):
     if cap != original or skill.generic and snap.activity.blocks(snap.hwnd, original.since):
         raise DesktopError("预览后现场或输入状态已改变，请重新预演。")
     checklist = None
-    if skill.display or skill.generic:
+    if skill.generic:
         from dataclasses import replace
-        from nowtime.application.skills import controls, options
+        from nowtime.application.skills import controls
         frame = s.feed.latest(max_age=1.5)
         if not frame or not frame.snapshot or not s.owns(frame.snapshot) or frame.snapshot.created != snap.created:
             raise DesktopError("页面已变化，请重新审阅。")
-        goals = controls.goals if skill.generic else options.goals
-        checklist = goals(skill.steps, replace(frame, snapshot=snap, autonomous=True), cap)
+        checklist = controls.goals(skill.steps, replace(frame, snapshot=snap, autonomous=True), cap)
     owner.cancel()
     owner.stop = Event()
     owner.question = question

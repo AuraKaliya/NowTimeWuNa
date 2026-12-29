@@ -39,14 +39,14 @@ QPushButton:focus {border-color:#7283D9;}
 QPushButton#header {background:rgba(255,255,255,113); border:1px solid rgba(255,255,255,167); border-radius:17px; padding:0;}
 QPushButton#header:hover {background:rgba(255,255,255,225);}
 QPushButton#header:pressed {background:#D4DEFA;}
-QPushButton#act, QPushButton#deep, QPushButton#send {
+QPushButton#act, QPushButton#cooperate, QPushButton#send {
     background:qlineargradient(x1:0,y1:0,x2:1,y2:0.7,stop:0 #4774E8,stop:1 #6653CD);
     border:1px solid rgba(73,90,178,92); color:white; font-weight:600; padding:9px 18px; border-radius:13px;
 }
-QPushButton#act:hover, QPushButton#deep:hover, QPushButton#send:hover {background:#4257C8;}
-QPushButton#act:pressed, QPushButton#deep:pressed, QPushButton#send:pressed {background:#323F9D;}
-QPushButton#act:disabled, QPushButton#deep:disabled {background:#BCC6E0; border-color:transparent;}
-QPushButton#deep {border-radius:21px; padding:0 20px; font-size:15px;}
+QPushButton#act:hover, QPushButton#cooperate:hover, QPushButton#send:hover {background:#4257C8;}
+QPushButton#act:pressed, QPushButton#cooperate:pressed, QPushButton#send:pressed {background:#323F9D;}
+QPushButton#act:disabled, QPushButton#cooperate:disabled {background:#BCC6E0; border-color:transparent;}
+QPushButton#cooperate {border-radius:21px; padding:0 20px; font-size:15px;}
 QPushButton#stop,QPushButton#danger {background:#CC394D; color:white; padding:8px 12px; border-radius:13px;}
 QPushButton#stop:hover,QPushButton#danger:hover {background:#AE263F;}
 QPushButton#send, QPushButton#stop {padding:0; border-radius:19px;}
@@ -121,7 +121,6 @@ PATHS = {
     "window": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/>',
     "layers": '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/>',
     "popup": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h10M13 15h4"/>',
-    "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"/>',
     "message": '<path d="M8 19H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-5l-6 3Z"/><path d="M7 9h10M7 14h6"/>',
     "pointer": '<path d="M5 3l15 9-7 1 4 6-3 2-4-7-5 5Z"/>',
     "right": '<path d="M9 5l7 7-7 7"/>',
@@ -131,7 +130,6 @@ PATHS = {
     "share": '<rect x="2" y="4" rx="2" width="20" height="14"/><path d="M8 21h8M12 18v3M6 14l4-4-4-4m6 8h5"/>',
     "orbit": '<path d="M3 12q7-1 9-9 1 7 9 9-8 1-9 9-2-8-9-9Z"/><path d="M18 2v5m-2.5-2.5h5"/>',
     "mic": '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M9 21h6"/>',
-    "deep": '<path d="M3 12h2m3-5v10m4-14v18m4-14v10m3-5h2"/>',
     "native": '<rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-4v12l-6-4M6 11v2m3-5v8m3-6v4"/>',
     "live": '<path d="M3 10V6a3 3 0 0 1 3-3h4m4 0h4a3 3 0 0 1 3 3v4m0 4v4a3 3 0 0 1-3 3h-4m-4 0H6a3 3 0 0 1-3-3v-4M6 12h2l2-4 3 8 2-4h3"/>',
     "screen": '<rect x="2" y="4" rx="2" width="20" height="14"/><path d="M8 21h8M12 18v3M6 8h4M6 11h2"/>',

@@ -141,7 +141,7 @@ def review(owner, save):
     """暂停旧语音并在弹窗退出时撤销排队的临时输入。"""
     c, s = owner, owner.session
     if (c.closing or c.modal or c.native.call or c.busy or c.near or c.pending or c.working
-            or not c.action_fence.released.is_set() or s and (s.navigation.attempt or s.lesson)
+            or not c.action_fence.released.is_set() or s and s.lesson
             or save and (not s or not s.options.autonomous)):
         c.panel.add("请在任务空闲时审阅检查点，连续音画共享期间请先结束连接。", "hint")
         return

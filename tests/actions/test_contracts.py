@@ -1,10 +1,9 @@
 """离线验证动作、子请求和会话身份。"""
 
 import ast
-from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -81,25 +80,18 @@ class ActionTests(TestCase):
         self.assertEqual(context.accepted().effect, "未核实")
         self.assertEqual(context.accepted(verified=True).effect, "已满足")
 
-    def test_child_blocks_release(self):
-        """浏览器线程在取消之后仍持有动作，旧回调不可释放下一步。"""
-        context = ExecutionContext("one", Event(), None)
+    def test_only_current_action_can_release(self):
+        """叫停不能提前放行，前一步的迟到回执也不能释放下一步。"""
+        stop = Event()
+        context = ExecutionContext("one", stop, None)
         fence = ActionFence()
         fence.start("one")
-        future = Future()
-        future.set_running_or_notify_cancel()
-        context.follow(future)
-        self.assertFalse(future.cancel())
+        context.commit()
+        stop.set()
+        with self.assertRaises(DesktopError):
+            fence.start("two")
         result = context.failed(ValueError())
-        worker = Thread(target=lambda: (context.drain(), fence.finish(result)))
-        worker.start()
-        try:
-            self.assertFalse(fence.released.wait(0.03))
-            with self.assertRaises(DesktopError):
-                fence.start("two")
-        finally:
-            future.set_result(True)
-            worker.join(2)
+        self.assertTrue(fence.finish(result))
         self.assertTrue(fence.released.is_set())
         fence.start("two")
         self.assertFalse(fence.finish(result))

@@ -36,7 +36,6 @@ def check(layout, full):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     import live2d
     import pythoncom
-    import playwright
     import win32api
     import sounddevice
     import onnxruntime
@@ -64,7 +63,7 @@ def check(layout, full):
         raise RuntimeError("组件约定与实际不一致。")
     main = Path(layout["main"])
     modules = {module.__name__: str(Path(module.__file__).relative_to(main))
-               for module in (PySide6, live2d, pythoncom, win32api, sounddevice, onnxruntime, playwright)}
+               for module in (PySide6, live2d, pythoncom, win32api, sounddevice, onnxruntime)}
     report = dict(version=VERSION, build=layout["build"], commit=layout["commit"], components=components,
                   isolated=True, private_modules=modules, python=sys.version.split()[0],
                   interpreter=Path(sys.executable).name, qt=app.platformName(), assets=True,

@@ -9,7 +9,7 @@ from nowtime.application.conversation import local_intent
 
 
 class SpeechDraft:
-    """普通协作和本机转写共用的停顿衔接。只在界面线程更新，不能授权操作。"""
+    """本机语音输入的停顿衔接。只在界面线程更新，不能授权操作。"""
 
     def __init__(self):
         """衔接次数只用于当前会话的诊断。"""
@@ -66,25 +66,9 @@ class VoiceTurns:
         self.epoch = self.sequence = 0
         self.draft = SpeechDraft()
         self.active = None
-        self.raw = self.gate = None
-
-    def disarm(self):
-        """先停资源线程，Qt 事件只负责收尾。"""
-        if self.gate:
-            self.gate.stop.set()
-        self.gate = self.raw = None
-
-    def arm(self, words, job):
-        """拒绝定稿、改口已在排队或停顿拼接出的旧前缀。"""
-        with self.lock:
-            if not self.raw or self.raw != words or self.active != self.epoch:
-                return False
-            self.gate = job
-            return True
 
     def supersede(self, *, reset=False):
         with self.lock:
-            self.disarm()
             self.epoch += 1
             self.draft.reset()
             if reset:
@@ -92,11 +76,6 @@ class VoiceTurns:
 
     def stamp(self, kind, value=None):
         """调用方持锁到停止信号已置位，避免旧事件误停新任务。"""
-        if kind == "onset" or (self.gate and kind in ("partial", "final")
-                               and (not isinstance(value, str) or not self.gate.matches(value))):
-            self.disarm()
-        if kind in ("partial", "final"):
-            self.raw = value if kind == "partial" else None
         if kind == "onset":
             self.sequence += 1
         if kind == "onset" or (kind == "partial" and self.active is None):

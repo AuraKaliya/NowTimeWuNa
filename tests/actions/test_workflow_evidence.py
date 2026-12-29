@@ -60,29 +60,6 @@ class WorkflowEvidenceTests(TestCase):
         del rows[3]
         self.assertFalse(assess("EDIT-02", docs, engine(rows))[0])
 
-    def test_report_path(self):
-        """同一 Failed 2 标签允许返回列表，同一条详情重复打开须报警。"""
-        first, second = "北区发票", "南区结算"
-        codes = ["ER-64822", "ER-21114"]
-        audit = dict(visited=[first, second], seen=[first, second], codes=codes, current=True, filtered=True, extra=False)
-        back = event("资料", "Failed\n2", {"筛选失败项": True})
-        rows = [back, event("资料", first, {"错误编号": codes[0], "当前详情": [first]}), back,
-                event("资料", second, {"错误编号": codes[1], "当前详情": [second]})]
-        result = engine(rows, codes)
-        self.assertTrue(assess("READ-02", {"资料": audit}, result)[0])
-        rows[1]["回读"]["当前详情"] = [second]
-        self.assertFalse(assess("READ-02", {"资料": audit}, result)[0])
-        rows[1]["回读"]["当前详情"] = [first]
-        rows.insert(1, event("资料", "All4", {"筛选失败项": False}))
-        self.assertFalse(assess("READ-02", {"资料": audit}, engine(rows, codes))[0])
-        rows.pop(1)
-        result.answer = codes[::-1]
-        self.assertFalse(assess("READ-02", {"资料": audit}, result)[0])
-        audit["visited"].append(second)
-        self.assertTrue(assess("READ-02", {"资料": audit}, result)[3])
-        audit["visited"][-1] = "东区入库"
-        self.assertTrue(assess("READ-02", {"资料": audit}, result)[2])
-
     def test_file_order(self):
         """复核下的已有预算保持不变，前两份资料可以交换顺序，预算必须最后移动。"""
         state = {"root": sorted(["蓝图.txt", "清单.txt"]), "复核": sorted(["蓝图.txt", "预算.txt", "清单.txt"]),

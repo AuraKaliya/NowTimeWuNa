@@ -9,7 +9,6 @@ from unittest.mock import Mock, patch
 
 import win32con as wc
 
-from nowtime.adapters.apps.browser import controls as web
 from nowtime.adapters.windows import background as bg, controls as uia, input_focus
 from nowtime.application.actions.execution import ExecutionContext
 from nowtime.core import observation as obs
@@ -40,7 +39,7 @@ class BackgroundEvidence(TestCase):
         self.enterContext(patch.object(bg.d, "foreground_root", side_effect=lambda h: h))
         self.enterContext(patch.object(bg.d, "within", side_effect=lambda h, n: n == h))
         self.route_now = self.enterContext(patch.object(input_focus, "current", return_value=self.route))
-        self.enterContext(patch.object(web, "is_browser", return_value=False))
+        self.enterContext(patch("nowtime.adapters.windows.foreground.is_browser", return_value=False))
         self.enterContext(patch.object(bg.explorer_controls, "explorer", return_value=False))
         self.enterContext(patch.object(uia, "find", return_value=self.ui))
         self.enterContext(patch.object(uia, "recipient", return_value=11))
@@ -53,6 +52,17 @@ class BackgroundEvidence(TestCase):
         item = replace(self.item, **changes)
         self.ui.CurrentControlType = item.role
         return bg.execute(replace(self.snap, controls=(item,)), action, self.context)
+
+    def test_restricted_window_rejected_before_background_input(self):
+        """受限窗口既不能按编号执行，也不能通过坐标命中绕过。"""
+        with patch.object(bg.d, "is_browser", return_value=True):
+            for action in [dict(type="click", id=1), dict(type="click", x=300, y=300)]:
+                with self.assertRaisesRegex(obs.DesktopError, "逐步确认"):
+                    self.run_action(action)
+        self.guard.assert_not_called()
+        self.provider.Toggle.assert_not_called()
+        self.message.assert_not_called()
+        self.assertEqual(self.context.submission, "未发出")
 
     def test_coordinate_only_reports_controllable_failures(self):
         """空白、重叠、更换重新观察，保护字段一律停止。"""

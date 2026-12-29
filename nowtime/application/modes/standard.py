@@ -45,7 +45,7 @@ class LiveLink:
             c.label_target()
             tip = "提交后按需观察，每一步都要确认。任务结束或取消时停止共享。"
         elif options.source is None:
-            tip = "麦克风在本机转写，不读取屏幕。可直接说话或打字，按 Esc 结束。"
+            tip = "语音在本机识别，不读取屏幕。可直接说话或打字，按 Esc 结束。"
         elif options.operate:
             tip = "已开启连续导航。" if options.auto else "每步操作都会先征求确认。"
             tip += "说“停一下”或直接提出修改。"
@@ -73,12 +73,12 @@ class LiveLink:
             self.fail("无法开始观察，请重新选择共享范围。")
             return
         self.timer.start()
-        if options.deep:
+        if options.duplex:
             try:
                 c.deep = DeepRoom(c, s)
                 c.deep.begin()
             except Exception:
-                self.fail("本机转写初始化失败，请检查本地语音组件。")
+                self.fail("协作初始化失败，请检查所选服务和输入组件。")
                 return
         elif options.native:
             w.live.setChecked(False)
@@ -151,10 +151,6 @@ class LiveLink:
             return
         if self.listening_preview:
             self.listening_preview.tick(c, now)
-            if self.listening_preview.words:
-                s.navigation.listen(c, self.listening_preview.words, now)
-            else:
-                s.navigation.pending = None
         if s.stale:
             if c.deep:
                 c.deep.tick(now, None)
@@ -203,7 +199,6 @@ class LiveLink:
         if (
             c.busy
             or c.near
-            or s.navigation.attempt
             or c.modal
             or c.pending
             or (c.deep and (c.deep.preview or c.deep.draft.prefix))
@@ -216,7 +211,7 @@ class LiveLink:
         if not packet:
             return
         cancel, frame, previous = packet
-        provider = s.options.provider if c.deep else c.cfg.provider
+        provider = None if s.options.local_only else s.options.provider or c.cfg.provider
         if provider is None:
             s.stop_notice()
             return
@@ -248,9 +243,6 @@ class LiveLink:
         if kind == "error":
             self.fail(value)
             return
-        if kind == "navigation":
-            s.navigation.deliver(c, *value)
-            return
         if s.in_flight:
             latest = s.feed.latest(max_age=2.0)
             if not latest or latest.continuity != s.in_flight.continuity:
@@ -279,7 +271,7 @@ class LiveLink:
             c.deep.request()
             return
         s = self.current
-        provider = c.cfg.provider
+        provider = s.options.provider or c.cfg.provider
         mode = "act" if s.options.operate else "chat"
         goal, steps, dialogue = c.question, c.steps.copy(), s.dialogue.copy()
         since = s.after

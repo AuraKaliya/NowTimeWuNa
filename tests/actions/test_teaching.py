@@ -6,18 +6,18 @@ from unittest.mock import Mock
 
 from nowtime.application import coordination
 from nowtime.application.session import ActionFence, Session, Options
-from nowtime.application.skills import library, options, teaching
-from nowtime.core.observation import Capability, DesktopError
+from nowtime.application.skills import controls, library, teaching
+from nowtime.core.observation import DesktopError
+from tests.actions.test_software import canvas
 from tests.apps.test_modeling import scene
 from tests.support.session_frames import SRC, NODE
 
 
-def browser(*values):
-    f = scene()
+def window(*values):
+    """通用软件的具名复选框。使用可验证的软件身份和控件状态。"""
     nodes = tuple(replace(NODE, name=name, checked=value, box=(i*40+10,20,i*40+26,36), runtime_id=(i+10,))
                   for i, (name, value) in enumerate(zip(("显示网格","自动换行"), values)))
-    cap = Capability("协作浏览器","page",hash(values),"本机数据",("app_browser_checklist",), version=(1,0))
-    return replace(f, snapshot=replace(f.snapshot, capabilities=(cap,), controls=nodes))
+    return replace(canvas(controls=nodes), autonomous=True)
 
 
 class Teaching(TestCase):
@@ -76,16 +76,16 @@ class Teaching(TestCase):
         lesson.observe(scene(example=[2, sample[1]]).snapshot)
         self.assertEqual(lesson.draft().steps[0].action["size"], 2)
 
-    def test_browser_checked_goals_rebind_and_skip_satisfied(self):
-        before, middle, after = browser(False,True),browser(True,True),browser(True,False)
+    def test_window_checked_goals_rebind_and_skip_satisfied(self):
+        before, middle, after = window(False,True),window(True,True),window(True,False)
         lesson = teaching.Lesson(before.snapshot)
         lesson.observe(middle.snapshot)
         lesson.observe(after.snapshot)
         skill = library.decode(lesson.draft().export())
-        self.assertTrue(skill.display)
-        self.assertEqual([v.checked for v in skill.steps],[True,False])
-        self.assertNotIn("page",str(skill.export()))
-        todo = options.goals(skill.steps,before,skill.match(before.snapshot))
+        self.assertTrue(skill.generic)
+        self.assertEqual([v.value for v in skill.steps],[True,False])
+        self.assertNotIn("runtime_id", str(skill.export()))
+        todo = controls.goals(skill.steps,before,skill.match(before.snapshot))
         first = todo.choose(before)
         self.assertEqual(first.action,dict(type="set_checked",id=1,checked=True))
         todo.submitted(verified=True)
@@ -94,12 +94,12 @@ class Teaching(TestCase):
         todo.submitted(verified=True)
         todo.choose(replace(after,version=3))
         self.assertTrue(todo.complete)
-        other = options.goals(skill.steps,after,skill.match(after.snapshot))
+        other = controls.goals(skill.steps,after,skill.match(after.snapshot))
         self.assertIsNone(other.choose(after))
         self.assertTrue(other.complete)
 
     def test_menu_ownership_cancellation_and_no_unintended_execution(self):
-        self.feed.latest.return_value = browser(False,False)
+        self.feed.latest.return_value = window(False,False)
         coordination.quick(self.owner,Mock(),"我来教你")
         self.assertIsNone(self.s.lesson)
         self.menu("我来教你")
@@ -109,19 +109,19 @@ class Teaching(TestCase):
         self.menu("放弃示范")
         self.assertIsNone(self.s.lesson)
         self.menu("我来教你")
-        teaching.tick(self.owner,browser(True,True))
+        teaching.tick(self.owner,window(True,True))
         self.assertIsNone(self.s.lesson)
         self.owner.open_skills.assert_not_called()
 
     def test_unknown_replaced_renamed_or_disappearing(self):
-        for change in (browser(False),browser(True,True),browser(None,False)):
+        for change in (window(False),window(True,True),window(None,False)):
             with self.assertRaises(DesktopError):
-                teaching.Lesson(browser(False,False).snapshot).observe(change.snapshot)
-        lesson = teaching.Lesson(browser(True).snapshot)
-        changed = browser(False).snapshot
+                teaching.Lesson(window(False,False).snapshot).observe(change.snapshot)
+        lesson = teaching.Lesson(window(True).snapshot)
+        changed = window(False).snapshot
         with self.assertRaises(DesktopError):
             lesson.observe(replace(changed,controls=(replace(changed.controls[0],runtime_id=(42,)),)))
-        self.feed.latest.return_value = browser(False)
+        self.feed.latest.return_value = window(False)
         self.menu("我来教你")
         self.s.close()
         self.assertIsNone(self.s.lesson)

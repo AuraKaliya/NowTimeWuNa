@@ -200,7 +200,7 @@ class Visits:
             if not belongs(root, hwnd):
                 continue
             if event == FOCUS:
-                # CDP 等也可触发逻辑焦点事件，只有真实输入路由指向本窗口才算占用。
+                # 程序也可触发逻辑焦点事件，只有真实输入路由指向本窗口才算占用。
                 route = self._current()
                 if route.known and not any(belongs(root, h) for h, _ in route.owners()):
                     continue

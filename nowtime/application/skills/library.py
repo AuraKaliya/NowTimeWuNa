@@ -7,7 +7,6 @@ import unicodedata
 
 from nowtime.application import routines
 from nowtime.application.skills import controls, review
-from nowtime.application.skills.options import Display, restore as restore_display
 from nowtime.application.ports import settings
 from nowtime.core.observation import DesktopError
 
@@ -68,10 +67,6 @@ class Skill:
     def generic(self):
         return isinstance(self.steps[0], controls.Setting)
 
-    @property
-    def display(self):
-        return isinstance(self.steps[0], Display)
-
     def export(self):
         return dict(name=self.name, steps=[s.export() for s in self.steps],
                     origin=self.origin, revision=self.revision)
@@ -93,13 +88,6 @@ class Skill:
         if len(caps) != 1 or any(not step.matches(caps[0]) for step in self.steps):
             raise DesktopError("软件、插件版本、场景单位或能力不匹配，未运行技能。")
         cap = caps[0]
-        if self.display:
-            from nowtime.application.actions.worklist import Checkbox
-            if cap.paused or cap.yielded or not snap.activity or not snap.activity.known or snap.activity.occupied:
-                raise DesktopError("请核对独立页面的授权和后台状态。")
-            for step in self.steps:
-                Checkbox.locate(snap, step.label)
-            return cap
         if available and (cap.paused or cap.yielded or any(
                 step.command not in cap.available(snap.activity) for step in self.steps)):
             raise DesktopError("请先核对授权、后台状态与当前对象。")
@@ -153,7 +141,7 @@ def decode(entry):
     steps = []
     for raw in items:
         if isinstance(raw, dict):
-            current = (controls.restore(raw) if "kind" in raw else restore_display(raw),)
+            current = (controls.restore(raw),)
         else:
             current = routines.restore([raw])
         if not current or current[0].export() != raw:
@@ -166,7 +154,7 @@ def decode(entry):
             if (head.source != item.source if isinstance(head, controls.Setting)
                     else head.plugin() is not item.plugin()):
                 raise DesktopError("不能混用不同软件的步骤。")
-        if isinstance(item, (Display, controls.Setting)):
+        if isinstance(item, controls.Setting):
             if entry["origin"] == "操作" or any(x.label == item.label for x in steps):
                 raise DesktopError("示范中的目标有重复或来源不符。")
         steps.append(item)
@@ -216,7 +204,7 @@ def rank(item, text):
     if not text:
         return 1
     literal = similarity(text, item.name, item.description())
-    if literal >= 3 or item.generic or item.display:
+    if literal >= 3 or item.generic:
         return literal
     plugin = item.steps[0].plugin()
     evaluate = getattr(plugin, "relevance", None)

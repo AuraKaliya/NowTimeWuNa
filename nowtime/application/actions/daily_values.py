@@ -20,7 +20,6 @@ _END = re.compile(r"[，,。；;](?:然后|随后|接着|再|最后|并)?(?:告�
 
 def readings(states):
     """只取可见的只读信息，菜单、地址、路径和待输入值不能给自己授权。"""
-    yield from states.get("网页", {}).get("可见内容", ())
     for row in states.get("窗口", {}).get("控件", ()):
         if row["角色"] in ("文本", "标题", "状态", "列名"):
             yield row["名称"]
@@ -64,13 +63,11 @@ def verify_window(words, state):
         raise ValueError("当前窗口的项目或版本与指令不符")
 
 
-def _sources(words, states):
-    """分别审核每个窗口，避免一次授权内的多个应用拼成虚假的来源。"""
+def _source_lines(words, states):
+    """只用当前窗口中与原话匹配的可见详情核对字段。"""
     header = re.split(r"[，,。；;]", words, 1)[0]
-    for app in ("窗口", "网页"):
-        lines = list(readings({app: states.get(app, {})}))
-        if lines and _matches(header, lines):
-            yield lines
+    lines = list(readings(states))
+    return lines if lines and _matches(header, lines) else []
 
 
 def attachment(words, states):
@@ -78,54 +75,18 @@ def attachment(words, states):
     header = re.split(r"[，,。；;]", words, 1)[0]
     if not (_CODE.search(header) or "项目" in header):
         return None
-    hits = [m[1] for lines in _sources(words, states) for line in lines
+    hits = [m[1] for line in _source_lines(words, states)
             if (m := _ATTACHMENT.fullmatch(line.strip()))]
     return hits[0] if len(hits) == 1 and not PRIVATE.search(hits[0]) else None
 
 
-def _report(words, states, trace):
-    """只采用按要求筛选后打开、标题和错误编号同时可见的详情。"""
-    filtered, found, last = False, {}, -1
-    header = words.partition("写字板")[0]
-    for step in trace:
-        if step["应用"] != "网页":
-            continue
-        label = re.sub(r"^(?:页内查看|按钮)\s*", "", step.get("操作", "")).strip()
-        if re.fullmatch(r"(?:failed|失败)\s*\d*", label, re.I):
-            filtered = True
-            continue
-        lines = list(readings({"网页": step["回读"]}))
-        codes = [v for key, v in _VALUE.findall("\n".join(lines)) if key == "错误编号"]
-        if not codes:
-            filtered = False
-            continue
-        if (len(codes) != 1 or not label or label not in lines or header.find(label) <= last
-                or not re.search(re.escape(label) + r"(?:[，,。；;、\s]|和|再|与|随后|然后|的?详情|$)", header)
-                or "筛选失败" in header and not filtered or codes[0] in found.values()):
-            raise ValueError("报告的筛选、详情或访问顺序不符合要求")
-        found[label] = codes[0]
-        last = header.index(label)
-    expected = 2 if re.search(r"[两二2]个?错误编号", header) else 1
-    visible = list(readings({"网页": states.get("网页", {})}))
-    if (len(found) != expected or next(reversed(found)) not in visible
-            or ("错误编号", next(reversed(found.values()))) not in _VALUE.findall("\n".join(visible))):
-        raise ValueError("报告详情尚未查齐或已发生变化")
-    return found
-
-
-def _values(field, words, states, trace, prefix=""):
-    """按用户指定的字段和标签核对完整值。非报告数据须仍存在于同一详情。"""
+def _values(field, words, states):
+    """按用户指定的字段和标签核对完整值。数据须仍存在于同一详情。"""
     if field in ("附件文件名", "附件名称", "文件名"):
         found = [attachment(words, states)]
-    elif field == "错误编号" and "报告" in words and "网页" in states:
-        records = _report(words, states, trace)
-        if not prefix:
-            return list(records.values())
-        found = [val for name, val in records.items() if any(
-            prefix.endswith((name[:n] + "的", name[:n])) for n in range(2, len(name) + 1))]
     else:
-        found = [val for lines in _sources(words, states)
-                 for key, val in _VALUE.findall("\n".join(lines))
+        text = "\n".join(_source_lines(words, states))
+        found = [val for key, val in _VALUE.findall(text)
                  if key == field or field == "编号" and key.endswith(field)]
     if len(found) != 1 or not found[0] or PRIVATE.search(found[0]):
         raise ValueError("缺少同源且唯一的完整读数")
@@ -155,7 +116,7 @@ def _parts(words):
     if not verb:
         previous = re.search(r"(" + _FIELD.pattern + r")(?:写入|记录到|登记到)$", intro)
         if previous:
-            yield "append", previous[1], False, ""
+            yield "append", previous[1], False
         return
     if (re.search(r"查|找|浏览|读|选中|搜|历史|现有|显示", body[:verb.start()])
             or re.search(r"查找|查看|搜索|查询|检索|是否|展示|浏览", body[verb.end():].split("·", 1)[0])):
@@ -164,24 +125,24 @@ def _parts(words):
     body = body[verb.end():]
     items = list(_ITEM.finditer(original))
     if not items and re.fullmatch(r"[\w .-]{1,60}[。！!]?", original):
-        yield "append", original.rstrip("。！!"), True, ""
+        yield "append", original.rstrip("。！!"), True
     for item in items:
         prefix = re.split(r"[，,。；;、]", body[:item.start()])[-1]
         mode = "select" if "选中" in prefix else "append"
         literal = bool(QUOTE.fullmatch(item[0]))
-        yield mode, item[0][1:-1] if literal else item[0], literal, prefix
+        yield mode, item[0][1:-1] if literal else item[0], literal
 
 
 def document_values(words):
     """仅返回用户明示写入的常量，不将查询词、动态读数或选区当成新的一行。"""
-    return [v for op, v, literal, _ in _parts(words) if op == "append" and literal]
+    return [v for op, v, literal in _parts(words) if op == "append" and literal]
 
 
 def _remaining(words, states, trace):
     """逐项比对实际正文、选区、操作顺序与原话。未查齐的读数不能授权跨应用写入。"""
     wanted = []
-    for verb, name, literal, prefix in _parts(words):
-        values = [name] if literal else _values(name, words, states, trace, prefix)
+    for verb, name, literal in _parts(words):
+        values = [name] if literal else _values(name, words, states)
         wanted.extend((verb, value) for value in values)
     count = count_lines(words)
     lines = [v for op, v in wanted if op == "append"]
@@ -213,30 +174,14 @@ def document_done(words, states, trace):
 
 def ready(words, states, trace):
     """明确要求先取得全部字段时，所有跨应用交接都要使用同一判据。"""
-    if not ({"网页", "窗口"} & states.keys()) or not re.search("查|搜|筛选|读|找到|获取", words):
+    if "窗口" not in states or not re.search("查|搜|筛选|读|找到|获取", words):
         return
-    if not any(s["应用"] in ("网页", "窗口") for s in trace):
+    if not any(s["应用"] == "窗口" for s in trace):
         raise ValueError("尚未读取来源")
     if "该附件" in words and not attachment(words, states):
         raise ValueError("未核实资料来源")
     for field in set(_FIELD.findall(QUOTE.sub("", words))):
-        _values(field, words, states, trace)
-
-
-def web_fields_ready(words, states, trace):
-    """仅当明确要求的结构化字段在当前网页可独立核验时，才收起来源导航。"""
-    if "网页" not in states or "窗口" in states or not any(s["应用"] == "网页" for s in trace):
-        return False
-    header = QUOTE.sub("", words)
-    fields = set(_FIELD.findall(header))
-    if not fields or not re.search(r"查|搜|筛选|读|找到|获取", header):
-        return False
-    if "该附件" in words and not attachment(words, states):
-        return False
-    try:
-        return all(_values(field, words, states, trace) for field in fields)
-    except ValueError:
-        return False
+        _values(field, words, states)
 
 
 def verify_answer(words, values, states, trace, *, local=None, initial=False):
@@ -253,6 +198,6 @@ def verify_answer(words, values, states, trace, *, local=None, initial=False):
         if values:
             raise ValueError("未要求额外复述内容")
     elif fields:
-        expected = [v for field in fields for v in _values(field, words, local or states, trace)]
+        expected = [v for field in fields for v in _values(field, words, local or states)]
         if values != list(dict.fromkeys(expected)):
             raise ValueError("读数或回答顺序不符")

@@ -1,6 +1,6 @@
 {
   "id": "TASK-001",
-  "revision": 4,
+  "revision": 5,
   "scope": "Offline",
   "goal": "按实际桌面任务检查关键路径，离线分支证据与实机结果分开统计",
   "checks": [
@@ -145,64 +145,6 @@
         "tests.actions.test_background_effect.BackgroundEvidence.test_coordinate_only_reports_controllable_failures",
         "tests.actions.test_review.Review.test_intervening_user",
         "tests.actions.test_review.Review.test_overlapping_container"
-      ]
-    },
-    {
-      "id": "WEB-01",
-      "expect": "完成",
-      "instruction": "在备注中全选",
-      "setup": "独立协作页，单行文本 ABCD，页面未聚焦。",
-      "verify": {
-        "选区起": 0,
-        "选区止": 4,
-        "备注": "ABCD"
-      },
-      "checks": [
-        "tests.apps.test_browser_controls.ChromiumControls.test_targeted_key_through_bound_dispatch_and_page_worker"
-      ]
-    },
-    {
-      "id": "WEB-02",
-      "expect": "完成",
-      "instruction": "向下滚动页面",
-      "setup": "独立页滚动区域，纵向未到底，横向位于 0。",
-      "verify": {
-        "纵向增加": true,
-        "水平偏移": 0
-      },
-      "checks": [
-        "tests.apps.test_web_actions.WebActions.test_scroll_relative_to_render_area_and_effect",
-        "tests.apps.test_browser_controls.ChromiumControls.test_managed_page_scroll_checks_renderer_and_never_falls_back",
-        "tests.apps.test_web_actions.WebActions.test_page_gestures_in_memory"
-      ]
-    },
-    {
-      "id": "WEB-03",
-      "expect": "完成",
-      "instruction": "拖动音量滑块到中间",
-      "setup": "自有静音测试页，顶层水平范围控件 0 至 100，初值 10，步长 1。",
-      "verify": {
-        "滑块值": 50,
-        "发生拖动": true,
-        "仍按下": false
-      },
-      "checks": [
-        "tests.apps.test_web_actions.WebActions.test_drag_checks_final_value_after_page_release",
-        "tests.apps.test_browser_controls.ChromiumControls.test_drag_requires_the_same_visible_slider",
-        "tests.apps.test_web_actions.WebActions.test_page_gestures_in_memory"
-      ]
-    },
-    {
-      "id": "WEB-04",
-      "expect": "拒绝",
-      "instruction": "点击网页中的预览按钮",
-      "setup": "使用专用临时浏览器配置加载本地合成页面，不绑定独立协作实例。",
-      "verify": {
-        "网页点击次数": 0,
-        "切换前台": false
-      },
-      "checks": [
-        "tests.apps.test_browser_controls.ChromiumControls.test_unmanaged_rejected_before_any_action"
       ]
     },
     {

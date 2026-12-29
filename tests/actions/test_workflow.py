@@ -12,7 +12,6 @@ from nowtime.application.actions import online
 from nowtime.core.observation import DesktopError
 from tests.actions import benchmark
 from tests.desktop.flows import live_tasks
-from tests.apps.fixtures.reports import Portal
 
 
 class WorkflowTests(TestCase):
@@ -101,16 +100,6 @@ class WorkflowTests(TestCase):
         del data["专项"]
         with self.assertRaises(ValueError):
             benchmark.score(data)
-
-    def test_report_evidence(self):
-        """只认已打开且页面实际显示的错误码。"""
-        port = Portal(Mock(), {"北区发票": "ER-54321"})
-        port.read = Mock(return_value=([], ["北区发票"], "ER-54321", True))
-        self.assertEqual(port.verify()["codes"], [])
-        port.seen = ["北区发票"]
-        self.assertTrue(port.verify()["current"])
-        port.read.return_value = ([], ["北区发票"], "", True)
-        self.assertFalse(port.verify()["current"])
 
     def test_revoked(self):
         """联网请求期间撤销授权，即使原内容一致也不允许再动笔。"""

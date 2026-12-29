@@ -22,7 +22,7 @@ from nowtime.application.modes import duplex as deep_link
 from nowtime.adapters.models import tool_calls as deep_model
 from nowtime.adapters.windows import foreground as desktop, watch
 from nowtime.ui.controller import Companion
-from nowtime.ui.dialogs import DeepPicker
+from nowtime.ui.dialogs import LivePicker
 from nowtime.ui.pet import live2d
 from nowtime.adapters.settings import Settings
 from nowtime.ui.style import STYLE
@@ -89,22 +89,24 @@ def exercise(c, hwnd, pid, checked):
     with patch.object(deep_model, "run", run):
         def select_text(local):
             dlg = c.modal
-            assert isinstance(dlg, DeepPicker)
+            assert isinstance(dlg, LivePicker)
             assert not hasattr(dlg, "spoken_reply") and not dlg.early.isChecked()
             if local:
                 dlg.models.setCurrentIndex(dlg.models.count() - 1)
+                dlg.voice.setChecked(True)
                 dlg.source.setCurrentIndex(1)
                 dlg.mode.setCurrentIndex(1)
                 assert not dlg.early.isVisible() and not dlg.alerts.isVisible()
                 assert dlg.grab().save("build/text-picker.png")
             else:
+                dlg.voice.setChecked(True)
                 dlg.early.setChecked(True)
             with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture-only"}):
                 dlg.ok.click()
             assert not dlg.isVisible()
 
         QTimer.singleShot(90, lambda: select_text(False))
-        w.deep.click()
+        w.live.click()
         text = c.deep
         until(lambda: c.listening)
         assert not hasattr(text, "speaker") and not hasattr(w, "sound")
@@ -154,7 +156,7 @@ def exercise(c, hwnd, pid, checked):
         print("PASS input-only text preview, revision, reuse and no playback")
 
         QTimer.singleShot(90, lambda: select_text(True))
-        w.deep.click()
+        w.live.click()
         local = c.deep
         until(lambda: local.s.latest_version >= 2 and c.listening)
         assert local.channel is None and not checked(107)

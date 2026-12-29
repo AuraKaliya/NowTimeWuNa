@@ -15,7 +15,6 @@ import pythoncom
 from win32com.client import dynamic
 
 from nowtime.adapters.windows import background as bg
-from nowtime.adapters.apps.browser import controls as browser_controls
 from nowtime.adapters.windows import foreground as d
 from nowtime.adapters.apps.explorer import controls as ex
 
@@ -252,8 +251,7 @@ class ShellSelectionTests(unittest.TestCase):
     def test_no_global_keys_typing_scroll_or_drag_fallback(self):
         with (
             patch.object(d, "_send", side_effect=AssertionError("system input")),
-            patch.object(browser_controls, "dispatch", return_value=False),
-            patch.object(browser_controls, "is_browser", return_value=False),
+            patch("nowtime.adapters.windows.foreground.is_browser", return_value=False),
             patch.object(bg, "_fill", side_effect=AssertionError("typing")),
             patch.object(ex, "select") as selection,
         ):

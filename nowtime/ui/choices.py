@@ -51,11 +51,6 @@ CAPTION = Qt.UserRole + 2
 ROW_HEIGHT = 36
 
 
-def category(kind):
-    """独立浏览器归在主窗口中，列表仍单独标识。"""
-    return "窗口" if kind == "协作浏览器" else kind
-
-
 class SourceRow(QStyledItemDelegate):
     """窗口标题占剩余宽度，类别与同名编号始终能看见。"""
 
@@ -65,7 +60,6 @@ class SourceRow(QStyledItemDelegate):
             kind: icon(glyph, color)
             for kind, glyph, color in (
                 ("窗口", "window", "#4F65BD"),
-                ("协作浏览器", "globe", "#267F89"),
                 ("子窗口", "layers", "#6562BC"),
                 ("弹窗", "popup", "#8863B1"),
                 ("屏幕", "screen", "#297E87"),
@@ -162,7 +156,7 @@ class SourcePopup(QFrame):
 
     def open(self):
         """每次从当前选项开始，弹层宽度与输入框对齐，纵向选可用的一侧。"""
-        kinds = {category(self.combo.itemData(i, KIND)) for i in range(1, self.combo.count())}
+        kinds = {self.combo.itemData(i, KIND) for i in range(1, self.combo.count())}
         for button in self.group.buttons():
             button.setVisible(button.text() == "全部" or button.text() in kinds)
         self.group.buttons()[0].setChecked(True)
@@ -206,7 +200,7 @@ class SourcePopup(QFrame):
         group = self.group.checkedButton().text()
         visible = []
         for row in range(self.combo.count()):
-            match = group == "全部" or category(self.combo.itemData(row, KIND)) == group
+            match = group == "全部" or self.combo.itemData(row, KIND) == group
             if row == 0:
                 match = match and not query and self.combo.allow_empty()
             elif query:
@@ -282,7 +276,7 @@ class SourceChoice(Choice):
         return self.currentIndex() > 0 or bool(self.itemData(0, CAPTION))
 
     def clear(self):
-        """刷新或异步打开协作浏览器时，不允许继续提交旧行。"""
+        """刷新窗口列表时，不允许继续提交旧行。"""
         self.hidePopup()
         super().clear()
 

@@ -34,12 +34,32 @@ class ExploreTests(unittest.TestCase):
         self.owner = self.enterContext(patch.object(x.window_tree, "process", return_value=(77, "normal")))
         self.enterContext(patch.object(x.d, "foreground_root", return_value=114))
         self.identity = self.enterContext(patch.object(x.d, "_target", return_value=(331, "保密窗口名")))
-        self.browser = self.enterContext(patch.object(x.browser, "is_browser", return_value=False))
+        self.browser = self.enterContext(patch.object(x.d, "is_browser", return_value=False))
         self.explorer = self.enterContext(patch.object(x.explorer, "explorer", return_value=False))
         self.available = self.enterContext(patch.object(x.input_focus, "require_background"))
         self.enterContext(patch.object(x.d, "_session", return_value=nullcontext(None)))
         self.sample = self.enterContext(patch.object(x.d, "_observe", side_effect=lambda *a, **k: self.snap))
         self.submit = self.enterContext(patch.object(x.background, "execute"))
+
+    def test_lookup_paths_use_generic_window_menus(self):
+        """只把原话和当前层的可见控件提供给适配器，验收侧检查候选覆盖。"""
+        from tests.session.flows.daily_review import library, source_route
+
+        for task in library().values():
+            if not task or "source" not in task["case"]:
+                continue
+            words = task["instruction"]
+            single = task["id"].startswith("LOOK-")
+            intent = parse(dict(navigate=True, writes=[]), words) if single else None
+            port = x.DesktopSurface(self.snap, words, intent=intent)
+            for rid, name in enumerate(source_route(task["case"]), 1):
+                with self.subTest(task=task["id"], level=rid):
+                    self.snap = frame(node("其他目录", 100), node(name, rid))
+                    labels = [a["label"] for a in port.observe()["actions"]]
+                    self.assertIn(f"查看按钮「{name}」", labels)
+        for words in ("不要查询该编号", "只讲解怎么查目标", "不要查目录，保留当前画面"):
+            port = x.DesktopSurface(self.snap, words)
+            self.assertEqual(port.observe()["actions"], [])
 
     def test_dynamic_button_then_tab(self):
         """每步只绑定当页菜单，过时按钮不可跨页重复调用。"""
@@ -247,8 +267,7 @@ class ExploreTests(unittest.TestCase):
         intent = parse(dict(navigate=True, writes=[dict(kind="toggle", name="羽化边缘", value=True),
                                                    dict(kind="edit", name="校样名", value="远岚")]), words)
         self.stop.interpret_desktop = Mock(return_value=intent)
-        with patch.object(exploration.session, "find", return_value=None), \
-                patch.object(exploration.win32gui, "GetClassName", return_value="Window"):
+        with patch.object(exploration.win32gui, "GetClassName", return_value="Window"):
             port = exploration.bind(self.snap, words, self.stop)["窗口"]
         self.stop.interpret_desktop.assert_called_once()
         with patch.object(x, "_edit_state", return_value="空白") as editor:
@@ -277,8 +296,7 @@ class ExploreTests(unittest.TestCase):
         with self.assertRaises(DesktopError):
             x.DesktopSurface(self.snap, words, intent=intent)
         self.stop.interpret_desktop = Mock(return_value=None)
-        with patch.object(exploration.session, "find", return_value=None), \
-                patch.object(exploration.win32gui, "GetClassName", return_value="Window"), \
+        with patch.object(exploration.win32gui, "GetClassName", return_value="Window"), \
                 self.assertRaises(DesktopError):
             exploration.bind(self.snap, "浏览目录", self.stop)
         self.submit.assert_not_called()

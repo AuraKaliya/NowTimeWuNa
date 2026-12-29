@@ -76,10 +76,10 @@ class Options:
     alerts: bool = False
     topic: str = field(default="", repr=False)
     native: Engine | None = None
-    deep: bool = False
+    local_only: bool = False
     early: bool = False
     autonomous: bool = False
-    # Text rooms deliberately allow a fully local, no-provider configuration.
+    # 本轮模型与是否开麦各自独立。未指定时沿用当前配置，仅本机则禁止模型请求。
     provider: Provider | None = None
     ocr: bool = False
     progressive: bool = False
@@ -88,6 +88,14 @@ class Options:
     visual_memory: bool = False
     visual_gestures: tuple[str, ...] = ()
     once: bool = False
+
+    @property
+    def duplex(self):
+        """按所需能力装配语音与工具通道，无额外的会话模式开关。"""
+        from nowtime.core.profiles import LOCAL_VISION
+
+        return bool(self.local_only or self.provider == LOCAL_VISION or self.early or self.ocr
+                    or self.mic and self.provider and not (self.canvas or self.visual_explore))
 
     @property
     def mode(self):
@@ -100,8 +108,10 @@ class Options:
         return "逐步确认" if self.operate else "只读"
 
     def __post_init__(self):
+        from nowtime.core.profiles import LOCAL_VISION
+
         if self.once and (not self.operate or not self.source or self.source.follow or self.source.peers
-                          or self.autonomous or self.auto or self.deep or self.native or self.alerts):
+                          or self.autonomous or self.auto or self.duplex or self.native or self.alerts):
             raise ValueError("仅本次任务需要固定范围，逐步确认，不持续采集。")
         if (type(self.visual_gestures) is not tuple or any(g not in ("click", "scroll", "drag")
                                                              for g in self.visual_gestures)
@@ -111,36 +121,30 @@ class Options:
             raise ValueError("软件经验需要本轮明确启用视觉探索。")
         if self.visual_explore and (not self.progressive or not self.operate or not self.autonomous
                                     or not self.source or not self.source.vision or not self.source.hwnd
-                                    or self.source.follow or self.source.peers or self.canvas or self.deep or self.native):
+                                    or self.source.follow or self.source.peers or self.canvas or self.duplex or self.native):
             raise ValueError("视觉探索需要单个固定窗口、共享画面和自主逐步规划。")
         if self.canvas and (not self.progressive or not self.operate or not self.source or self.source.peers
-                            or self.source.vision or self.deep):
+                            or self.source.vision or self.duplex):
             raise ValueError("本机画布操作需要单个固定窗口、文字规划和独立授权。")
         if self.progressive:
-            from nowtime.core.profiles import LOCAL_VISION
-
             if (not self.autonomous or not self.source or not self.source.hwnd or self.source.follow
-                    or self.native or self.deep and self.provider in (None, LOCAL_VISION)):
+                    or self.native or self.local_only or self.provider == LOCAL_VISION):
                 raise ValueError("逐步规划需要使用对话模型、固定窗口和自主操作权限。")
-        if self.early and not self.deep:
-            raise ValueError("提前分析仅适用于本机转写。")
-        if self.source is None and (not self.deep or self.operate or self.alerts):
-            raise ValueError("请先选择需要共享的窗口。")
-        if type(self.deep) is not bool or self.deep and (not self.mic or self.native):
-            raise ValueError("本机转写配置无效。")
-        if not self.deep and (self.provider is not None or self.ocr):
-            raise ValueError("请在本机转写中单独选择模型和本机识字。")
-        if self.deep:
-            from nowtime.core.profiles import LOCAL_VISION
-
-            if self.provider == LOCAL_VISION and self.alerts:
-                raise ValueError("本机小模型暂不支持自动提醒。")
-            if (self.provider is None and (self.early or self.alerts)) or (self.early and self.operate):
-                raise ValueError("提前分析需要只读会话和可用的模型。")
-            if self.ocr and not (self.source and self.source.vision):
-                raise ValueError("本机识字需要授权画面。")
-            if self.provider and self.source and self.source.vision and not self.provider.vision:
-                raise ValueError("请切换为控件文字共享或选择视觉模型。")
+        if type(self.local_only) is not bool or self.local_only and self.provider is not None:
+            raise ValueError("仅本机不能同时指定模型。")
+        if (self.native or self.once) and (self.duplex or self.provider is not None):
+            raise ValueError("此协作方式不能附加其它模型或输入通道。")
+        if self.source is None and (not self.mic or self.operate or self.alerts or self.native
+                                    or not (self.local_only or self.provider)):
+            raise ValueError("请选择共享范围，或只开启麦克风。")
+        if self.alerts and (self.local_only or self.provider == LOCAL_VISION):
+            raise ValueError("本机处理暂不支持自动提醒。")
+        if self.early and (not self.mic or not self.provider or self.operate):
+            raise ValueError("提前分析需要只读、麦克风和可用的模型。")
+        if self.ocr and not (self.source and self.source.vision and (self.provider or self.local_only)):
+            raise ValueError("本机识字需要授权画面。")
+        if self.provider and self.source and self.source.vision and not self.provider.vision:
+            raise ValueError("请切换为控件文字共享或选择视觉模型。")
         if self.native and (not self.source.vision or not self.mic or self.alerts):
             raise ValueError("原生音视频需要同时共享画面和麦克风。")
         if self.source and self.source.monitor and self.operate != self.source.interactive:
@@ -160,8 +164,6 @@ class Session:
 
     def __init__(self, options, notify, factory=None):
         self.session_id = uuid4().hex
-        from nowtime.application.conversation.early import Navigation
-        self.navigation = Navigation()
         from nowtime.application.skills.library import History
         self.skill_history = History()
         self.reviewing = False
@@ -183,8 +185,6 @@ class Session:
         self._notify_frames = False
         self.once_active = False
         self.feed = (factory or open_feed)(self.source, self.receive) if self.source and not options.once else None
-        if options.deep:
-            self.interval = 5.0
         self.dialogue = []
         self.visual_previous = self.visual_verified = self.visual_owner = self.visual_mark = None
         self.latest_version = 0
@@ -238,7 +238,6 @@ class Session:
     def close(self):
         self.closed.set()
         self._arrival.set()
-        self.navigation.reset()
         self.lesson = None
         self.skill_history.clear()
         self.skill_run = None
@@ -281,7 +280,7 @@ class Session:
         """仅提供重新授权后的当前证据。旧帧、断流和被替换的同名窗口不能用于接续。"""
         frame = self.feed.latest(max_age=1.5) if self.feed else None
         if (not self.options.autonomous or self.options.native or self.closed.is_set() or self.stale
-                or self.last_user or self.collaboration.revision or self.navigation.attempt or self.lesson
+                or self.last_user or self.collaboration.revision or self.lesson
                 or not frame or not frame.snapshot or not self.owns(frame.snapshot)
                 or min(frame.created, frame.snapshot.created) <= max(self.started, self.after)
                 or frame.continuity != self.continuity or frame.version != self.latest_version):
@@ -431,10 +430,6 @@ class Session:
         self.stop_notice()
         self.last_change = self.baseline = None
         self.visual_previous = self.visual_verified = self.visual_owner = self.visual_mark = None
-        self.navigation.pending = None
-        if self.navigation.attempt:
-            # 定稿仍需消费已发过的前缀，不能将同一句话当成新任务重放。
-            self.navigation.attempt.stop.set()
 
     def sample(self, now):
         """取当前授权的新画面，界面两次轮询之间的短暂停顿同样重建基准。"""

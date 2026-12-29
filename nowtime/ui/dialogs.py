@@ -5,7 +5,7 @@ from pathlib import Path
 
 import win32gui
 import win32process
-from PySide6.QtCore import QRectF, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from nowtime.adapters.apps.browser import controls as browser_controls, session as web_session
 from nowtime.adapters.windows import foreground as desktop, watch
 from nowtime.adapters.vision.ocr import gpu_ocr
 from nowtime.adapters.vision import local_vision
@@ -32,7 +31,7 @@ from nowtime.core.profiles import Provider, ProviderError
 from nowtime.adapters.settings import DEFAULT_MODEL
 from nowtime.application.ports.settings import validate_character
 from nowtime.ui.style import box, btn, icon, label
-from nowtime.ui.choices import CAPTION, KIND, Choice, SourceChoice, category
+from nowtime.ui.choices import CAPTION, KIND, Choice, SourceChoice
 from nowtime.ui.glass import Glass
 
 
@@ -101,7 +100,6 @@ class Dialog(QDialog):
                 {
                     "单次操作": "pointer",
                     "实时协作": "live",
-                    "本机转写": "deep",
                     "实时音画输入": "native",
                 }.get(title, "sliders"),
                 "#4656C6",
@@ -274,7 +272,7 @@ class Preferences(Dialog):
         prefs.addSpacing(12)
         prefs.addWidget(
             label(
-                "麦克风默认在本机转写。仅通过实时音画输入连接千问时，才会持续发送声音及所选画面。",
+                "语音默认在本机识别。仅通过实时音画输入连接千问时，才会持续发送声音及所选画面。",
                 "sub",
                 True,
             )
@@ -427,8 +425,6 @@ class Sources(SourceChoice):
             except (OSError, win32gui.error, desktop.DesktopError):
                 continue
             kind = "子窗口" if nested else ("弹窗" if owner else "窗口")
-            if not nested and web_session.find(hwnd):
-                kind = "协作浏览器"
             caption = title
             detail = f"{kind}　{escape(title)}<br>进程 {pid}"
             if counts[title] > 1:
@@ -436,7 +432,7 @@ class Sources(SourceChoice):
                 caption += f"  ·  {numbers[title]}"
                 detail += f"　位置 {x}, {y}　窗口 {hwnd:X}"
             text = caption if single and kind == "窗口" else f"{kind}   {caption}"
-            groups[category(kind)].append((text, (hwnd, title, pid, 0), kind, caption, detail))
+            groups[kind].append((text, (hwnd, title, pid, 0), kind, caption, detail))
 
         with QSignalBlocker(self):
             self.clear()
@@ -461,7 +457,7 @@ class SourceDialog(Dialog):
         if compact:
             self.heading.itemAt(0).widget().hide()
         self.preset.setAccessibleName("输入与共享方式")
-        for key, name in (("实时协作", "持续共享 · 文字或语音"), ("本机转写", "本机转写 · 选择服务"),
+        for key, name in (("实时协作", "实时协作 · 文字或语音"),
                           ("仅本次任务", "仅本次任务 · 逐步确认"), ("实时音画输入", "连续音画 · 交给实时模型")):
             self.preset.addItem(key if compact else name, key)
         self.preset.setCurrentIndex(self.preset.findData(title))
@@ -537,21 +533,6 @@ class SharedPicker(SourceDialog):
 
     def scope(self):
         self.selector()
-        self.browser = Disclosure(self, "打开独立协作浏览器")
-        self.main.addWidget(self.browser)
-        row = box()
-        self.web_hint = label("支持后台点击和填写，不使用个人浏览器。", "small", True)
-        row.addWidget(self.web_hint, 1)
-        self.web_buttons = []
-        for name, channel in [("Chrome", "chrome"), ("Edge", "msedge")]:
-            button = btn("打开独立 " + name + " 窗口 · 退出桌宠时关闭", text=name, kind="flat")
-            button.clicked.connect(lambda _, key=channel: self.open_browser(key))
-            self.web_buttons.append(button)
-            row.addWidget(button)
-        self.browser.items.addLayout(row)
-        self.web_timer = QTimer(self)
-        self.web_timer.setInterval(125)
-        self.web_timer.timeout.connect(self.browser_ready)
         self.follow = Switch("同时共享它的弹窗和新开的子窗口")
         self.follow.setToolTip("关闭弹窗后回到原窗口。切换时会共享新窗口的内容。")
         self.main.addWidget(self.follow)
@@ -582,35 +563,6 @@ class SharedPicker(SourceDialog):
         self.mode.currentIndexChanged.connect(self.choose_peers)
         self.peers[0].currentIndexChanged.connect(self.choose_third)
         self.peers[1].currentIndexChanged.connect(self.update_info)
-
-    def open_browser(self, channel):
-        if self.web_timer.isActive():
-            return
-        from nowtime.application.ports.observation import open_browser
-        self.opening = open_browser(channel)
-        self.web_hint.setText("正在打开独立窗口…")
-        for button in self.web_buttons:
-            button.setEnabled(False)
-        self.web_timer.start()
-
-    def browser_ready(self):
-        host = self.opening
-        if not host.ready.is_set():
-            return
-        self.web_timer.stop()
-        for button in self.web_buttons:
-            button.setEnabled(True)
-        if host.error or host.closed.is_set():
-            self.web_hint.setText(host.error or "浏览器已关闭。")
-            self.adjustSize()
-            return
-        self.web_hint.setText("可试用欢迎页。切换网页后请刷新列表。")
-        self.populate()
-        for i in range(1, self.source.count()):
-            if self.source.itemData(i)[0] == host.hwnd:
-                self.source.setCurrentIndex(i)
-                break
-        self.adjustSize()
 
     def populate_peer(self, combo, exclude, number):
         """沿用主列表的分类和编号，排除整屏和已经选定的窗口。"""
@@ -679,9 +631,14 @@ class SharedPicker(SourceDialog):
         src = self.source.currentData()
         if not src or not src[0] or self.mode.currentIndex() != 3 or self.follow.isChecked():
             return False
-        if isinstance(self, DeepPicker):
-            return self.provider() not in (None, LOCAL_VISION)
         return isinstance(self, LivePicker) and self.provider not in (None, LOCAL_VISION)
+
+    def blocked_background(self):
+        """主窗口与附加窗口使用相同的后台输入限制，不降低已选确认级别。"""
+        return self.mode.currentIndex() == 3 and any(
+            item and item[0] and desktop.is_browser(watch.Source(*item[:3]))
+            for item in (self.source.currentData(), *(combo.currentData() for combo in self.peers))
+        )
 
     def permission(self):
         src = self.source.currentData()
@@ -697,32 +654,33 @@ class SharedPicker(SourceDialog):
             rule = "后台执行。分步探索最多 16 步，会多次将所选窗口的可见文字和步骤发给模型，按调用计费。"
         if src and self.peers[0].currentData():
             rule = f"已选 {2 + bool(self.peers[1].currentData())} 个窗口，可跨应用操作。" + rule
-        if src and mode == 3:
-            for item in [src, *(w.currentData() for w in self.peers)]:
-                if (
-                    item
-                    and item[0]
-                    and browser_controls.is_browser(watch.Source(*item[:3]))
-                    and not web_session.find(item[0])
-                ):
-                    rule = (
-                        "普通浏览器可能抢走焦点。请展开“打开独立协作浏览器”，用 Chrome 或 Edge 新建窗口后再选择。"
-                    )
-                    break
+        if self.blocked_background():
+            rule = "此窗口不支持后台操作。请改用逐步确认，或移除不支持的协作窗口。"
         if src and src[3]:
             rule += "  整屏可能包含通知和私人内容。"
         return rule
 
 
 class LivePicker(SharedPicker):
-    """Consent to one observation source. No ambient privileges are persisted."""
+    """在同一处选择共享范围、麦克风和本次使用的模型。"""
 
     def __init__(self, panel, cfg):
         super().__init__(panel, "实时协作")
-        self.provider = cfg.provider
         self.result_options = None
+        self.main.addWidget(label("本次使用的模型", "option"))
+        self.models = Choice()
+        self.models.setAccessibleName("本次使用的模型")
+        names = Counter(p.name for p in cfg.profiles)
+        for provider in cfg.profiles:
+            title = provider.name if names[provider.name] == 1 else f"{provider.name}  ·  {provider.model}"
+            self.models.addItem(title, provider)
+        if LOCAL_VISION not in cfg.profiles:
+            self.models.addItem("本机 Qwen3-VL", LOCAL_VISION)
+        self.models.addItem("仅本机 · 不使用模型", None)
+        self.models.setCurrentIndex(cfg.active)
+        self.main.addWidget(self.models)
         self.main.addWidget(label("共享范围", "option"))
-        self.show_monitors = self.provider.vision
+        self.show_monitors = self.provider is None or self.provider.vision
         self.scope()
         self.rule = label("", "sub", True)
         self.main.addWidget(self.rule)
@@ -753,7 +711,15 @@ class LivePicker(SharedPicker):
         self.topic.setPlaceholderText("例如，出现编译错误就提醒我（可选）")
         self.topic.setMaxLength(180)
         self.main.addWidget(self.topic)
+        self.advanced = Disclosure(self, "更多选项")
+        self.ocr = Switch("本机识字 · 仅用于预览和定位")
+        self.early = Switch("停顿时发送暂定转写 · 可能增加请求")
+        for switch in (self.ocr, self.early):
+            self.advanced.items.addWidget(switch)
+            switch.toggled.connect(self.update_info)
+        self.main.addWidget(self.advanced)
         self.notice = label("", "hint", True)
+        self.models.currentIndexChanged.connect(self.backend_changed)
         self.source.currentIndexChanged.connect(self.source_changed)
         self.mode.currentIndexChanged.connect(self.update_info)
         self.alerts.toggled.connect(self.update_info)
@@ -762,26 +728,49 @@ class LivePicker(SharedPicker):
         self.footer("开始协作", self.notice)
         self.populate()
 
+    @property
+    def provider(self):
+        """仅对这次协作有效，不更改偏好中的默认模型。"""
+        return self.models.currentData()
+
+    def backend_changed(self):
+        """更换接收方需重新选择共享对象，不复用刚才的授权。"""
+        self.note("")
+        self.show_monitors = self.provider is None or self.provider.vision
+        self.voice.setChecked(False)
+        self.populate()
+
     def source_changed(self):
         data = self.source.currentData()
-        screen = data is not None and not data[0]
+        self.early.setChecked(False)
+        self.ocr.setChecked(False)
         self.alerts.setChecked(False)
+        self.topic.clear()
         self.canvas.setChecked(False)
         self.visual_explore.setChecked(False)
         self.visual_memory.setChecked(False)
-        self.images.setChecked(
-            bool(data and self.provider.vision and not (data[0] and web_session.find(data[0])))
-        )
-        self.images.setEnabled(bool(data and self.provider.vision and not screen))
-        self.reset_scope(data)
+        self.images.setChecked(bool(data and self.show_monitors))
+        self.images.setEnabled(bool(data and self.show_monitors and data[0]))
+        self.reset_scope(data, optional=True)
         self.update_info()
 
     def update_info(self):
         item = self.source.currentData()
         screen = bool(item and not item[0])
-        self.ok.setEnabled(item is not None)
+        provider = self.provider
+        mic = self.voice.isChecked()
+        caption = "不共享屏幕 · 仅麦克风" if mic else "请选择窗口，或只开启麦克风"
+        if self.source.count() and self.source.itemText(0) != caption:
+            self.source.setItemText(0, caption)
+            self.source.setItemData(0, caption, CAPTION)
+            self.source.hint()
+        self.models.setToolTip(escape(provider.model) if provider else "不调用对话模型")
+        self.ok.setEnabled(bool(item or mic) and not self.blocked_background())
+        self.ok.setText("开启麦克风" if not item and mic else "开始协作")
+        self.images.setVisible(bool(item and self.show_monitors and not screen))
+        self.alerts.setVisible(bool(item and provider and provider != LOCAL_VISION))
         self.topic.setVisible(self.alerts.isChecked())
-        self.rule.setText(self.permission())
+        self.rule.setText(self.permission() if item else "可打字或说话。开启麦克风后，声音留在本机。")
         available = (self.planning() and self.progressive.isChecked() and not self.images.isChecked()
                      and not any(p.currentData() for p in self.peers))
         if not available:
@@ -789,7 +778,7 @@ class LivePicker(SharedPicker):
         self.canvas.setVisible(bool(available))
         visual = (self.planning() and self.progressive.isChecked() and self.images.isChecked()
                   and self.provider.vision and not any(p.currentData() for p in self.peers)
-                  and not web_session.find(item[0]) and not browser_controls.is_browser(watch.Source(*item[:3])))
+                  and not self.blocked_background())
         if not visual:
             self.visual_explore.setChecked(False)
         self.visual_explore.setVisible(bool(visual))
@@ -799,203 +788,69 @@ class LivePicker(SharedPicker):
                 gesture.setChecked(False)
             self.visual_memory.setChecked(False)
         self.visual_memory.setVisible(self.visual_explore.isChecked())
-        provider = self.provider
-        data = (
-            ("屏幕图像与可见控件文字" if self.mode.currentIndex() else "屏幕图像")
-            if screen
-            else ("窗口控件与截图" if self.images.isChecked() else "窗口标题与控件文字")
-        )
-        when = (
-            "另在内容变化时自动分析，最多每 10 秒一次，可能产生持续费用。"
-            if self.alerts.isChecked()
-            else "仅在提问或执行任务时发送。"
-        )
-        if self.canvas.isChecked():
-            data += "和图形特征（在本机截取客户区，截图不外发）"
-        if (not screen and item and self.images.isChecked() and not self.follow.isChecked()
-                and not any(p.currentData() for p in self.peers)):
-            data += "（含按需局部细节和前后对照）"
+        prefetch = bool(mic and provider and not self.mode.currentIndex())
+        ocr = bool(item and self.images.isChecked() and not self.visual_explore.isChecked()
+                   and gpu_ocr.available())
+        for control, allowed in ((self.early, prefetch), (self.ocr, ocr)):
+            if not allowed:
+                control.setChecked(False)
+            control.setVisible(allowed)
+        self.advanced.setVisible(prefetch or ocr)
+        shared = ["问题"]
+        if mic:
+            shared.append("语音转写（含暂定内容）" if self.early.isChecked() else "语音定稿")
+        if item:
+            if not screen:
+                shared.append("窗口标题和控件文字")
+            elif self.mode.currentIndex():
+                shared.append("可见控件文字")
+            if self.images.isChecked():
+                shared.append("屏幕画面" if screen else "窗口截图和局部细节")
         if self.visual_explore.isChecked():
-            ocr = "菜单、列表和图层将在本机识字复核。" if gpu_ocr.available() else "未安装本机识字，菜单、列表和图层操作不可用。"
-            self.rule.setText("仅对可信窗口开启，模型可能误判。会多次发送画面。" + ocr)
+            detail = "菜单、列表和图层将在本机识字复核。" if gpu_ocr.available() else "未安装本机识字，菜单、列表和图层操作不可用。"
+            self.rule.setText("仅对可信窗口开启，模型可能误判。会多次发送画面。" + detail)
         if self.visual_memory.isChecked():
-            data += "、已核实的操作类别和方位（本机记住）"
-        voice = "和语音转写" if self.voice.isChecked() else ""
-        self.notice.setText(f"接收方　{provider.name}  ·  {provider.base_url}\n"
-                            f"共享{data}、问题{voice}。{when}按 Esc 结束。")
+            shared.append("已核实的操作类别和方位（本机记住）")
+        if provider is None:
+            note = "仅在本机处理，不发送模型请求。可听写、定位和核对控件。"
+        elif provider == LOCAL_VISION:
+            note = "本机 Qwen3-VL 回答问题，操作由本机核对。不会切换到在线服务。"
+        else:
+            note = f"接收方　{provider.name}  ·  {provider.base_url}\n按需发送{'、'.join(shared)}。"
+            if self.alerts.isChecked():
+                note += "变化时发送提醒条件并自动分析，可能产生持续费用。"
+            if self.canvas.isChecked():
+                note += "在本机截取客户区，发送图形特征，截图不外发。"
+        self.notice.setText(note + "按 Esc 结束。")
         self.adjustSize()
 
     def accept(self):
-        src = self.source.currentData()
-        if not src:
+        item, p = self.source.currentData(), self.provider
+        mic = self.voice.isChecked()
+        if not (item or mic) or self.blocked_background():
             return
-        selected = self.selected_source(self.images.isChecked())
+        if p:
+            try:
+                validate(p)
+                check_credentials(p)
+            except ProviderError as exc:
+                self.note(str(exc))
+                return
+        if p == LOCAL_VISION and not local_vision.available():
+            self.note("请先安装本机视觉组件。")
+            return
+        mode = self.mode.currentIndex()
         self.result_options = realtime.Options(
-            selected,
-            self.mode.currentIndex() > 0,
-            self.mode.currentIndex() == 2,
-            self.voice.isChecked(),
-            self.alerts.isChecked(),
-            self.topic.text().strip(),
-            autonomous=self.mode.currentIndex() == 3,
+            self.selected_source(self.images.isChecked()) if item else None,
+            operate=bool(mode), auto=mode == 2, autonomous=mode == 3, mic=mic,
+            provider=p, local_only=p is None,
+            alerts=self.alerts.isChecked(), topic=self.topic.text().strip(),
+            early=self.early.isChecked(), ocr=self.ocr.isChecked(),
             progressive=self.planning() and self.progressive.isChecked(),
             canvas=self.canvas.isChecked(),
             visual_explore=self.visual_explore.isChecked(),
             visual_memory=self.visual_memory.isChecked(),
             visual_gestures=tuple(key for key, cb in self.gesture_choices.items() if cb.isChecked()),
-        )
-        super().accept()
-
-
-class DeepPicker(SharedPicker):
-    show_monitors = True
-
-    def __init__(self, panel, cfg):
-        super().__init__(panel, "本机转写")
-        self.result_options = None
-        self.main.addWidget(label("转写后使用的模型", "option"))
-        self.models = Choice()
-        self.models.setAccessibleName("文字回复服务")
-        names = Counter(p.name for p in cfg.profiles)
-        for provider in cfg.profiles:
-            title = provider.name if names[provider.name] == 1 else f"{provider.name}  ·  {provider.model}"
-            self.models.addItem(title, provider)
-        if LOCAL_VISION not in cfg.profiles:
-            self.models.addItem("本机 Qwen3-VL · 独立 GPU 会话", LOCAL_VISION)
-        self.models.addItem("仅本机 · 听写与控件指令", None)
-        self.models.setCurrentIndex(cfg.active)
-        self.main.addWidget(self.models)
-        self.main.addWidget(label("共享范围", "option"))
-        self.scope()
-        self.rule = label("", "sub", True)
-        self.main.addWidget(self.rule)
-        self.text_only = Switch("只共享窗口控件文字，不发送截图")
-        self.main.addWidget(self.text_only)
-        self.text_only.toggled.connect(self.update_info)
-        self.ocr = Switch("本机 GPU 识字 · 只用于预览和定位")
-        self.ocr.setEnabled(gpu_ocr.available())
-        if not self.ocr.isEnabled():
-            self.ocr.setText("本机识字 · 尚未安装")
-            self.ocr.setToolTip("可选组件，安装方法见项目说明中的本机识字。")
-        self.ocr.toggled.connect(self.update_info)
-        self.early = Switch("停顿时提前分析 · 可能增加请求")
-        self.early.setChecked(False)
-        self.alerts = Switch("主动跟进画面变化 · 最多每 5 秒一次")
-        self.main.addWidget(self.alerts)
-        self.topic = QLineEdit()
-        self.topic.setMaxLength(180)
-        self.topic.setPlaceholderText("例如，出现报错就提醒我（可选）")
-        self.main.addWidget(self.topic)
-        self.advanced = Disclosure(self, "更多对话选项")
-        for item in (self.ocr, self.early):
-            self.advanced.items.addWidget(item)
-        self.main.addWidget(self.advanced)
-        self.notice = label("", "hint", True)
-        self.footer("开启麦克风", self.notice)
-        self.source.currentIndexChanged.connect(self.source_changed)
-        self.mode.currentIndexChanged.connect(self.update_info)
-        self.alerts.toggled.connect(self.update_info)
-        self.early.toggled.connect(self.update_info)
-        self.models.currentIndexChanged.connect(self.backend_changed)
-        self.populate()
-
-    def backend_changed(self):
-        self.early.setChecked(self.provider() == LOCAL_VISION)
-        self.source_changed()
-
-    def provider(self):
-        return self.models.currentData()
-
-    def source_changed(self):
-        self.source.setItemText(0, "仅麦克风   ·   不读取屏幕")
-        self.source.setItemData(0, self.source.itemText(0), CAPTION)
-        self.source.hint()
-        src = self.source.currentData()
-        self.ocr.setChecked(False)
-        p = self.provider()
-        fixed = bool(p and not p.vision)
-        self.text_only.setChecked(bool(src and src[0] and (fixed or web_session.find(src[0]))))
-        self.text_only.setEnabled(not fixed)
-        self.text_only.setVisible(bool(src and src[0]))
-        self.reset_scope(src, True)
-        self.alerts.setChecked(False)
-        self.alerts.setVisible(bool(src and p and p != LOCAL_VISION))
-        self.alerts.setEnabled(bool(src and p and p != LOCAL_VISION))
-        self.update_info()
-
-    def update_info(self):
-        src = self.source.currentData()
-        p = self.provider()
-        self.models.setToolTip(escape(p.model) if p else "不调用对话模型")
-        self.ocr.setVisible(bool(src and not self.text_only.isChecked()))
-        can_prefetch = p is not None and not self.mode.currentIndex()
-        self.early.setVisible(can_prefetch)
-        self.early.setText("停顿时发送暂定转写 · 可能增加请求")
-        self.ok.setEnabled(not (src and src[3] and p and not p.vision))
-        self.rule.setText(
-            self.permission() if src else "可随时插话。需要一起看屏幕时，再选择窗口。"
-        )
-        self.topic.setVisible(self.alerts.isChecked())
-        self.advanced.setVisible(any(not w.isHidden() for w in (self.ocr, self.early)))
-        content = "转写文字"
-        if can_prefetch and self.early.isChecked():
-            content += "（含暂定转写）"
-        if src:
-            content += (
-                "、窗口标题与控件文字"
-                if self.text_only.isChecked()
-                else "、画面关键帧" + ("和控件文字" if src[0] or self.mode.currentIndex() else "")
-            )
-        if self.alerts.isChecked():
-            content += "、提醒条件"
-        if not self.ok.isEnabled():
-            note = "整屏需要视觉模型，请改选单窗或更换模型。"
-        elif not p:
-            note = "只在本机听写、标注和核对控件，不发送模型请求。"
-            if self.mode.currentIndex():
-                note += ("可按本机指令操作目标控件、文件和已授权的软件对象。" if self.mode.currentIndex() == 3
-                         else "仅可操作已核验的复选框。")
-            note += "按 Esc 结束。"
-        else:
-            note = f"接收方　{p.name}  ·  {p.base_url}\n声音留在本机，按需发送{content}。"
-            if p == LOCAL_VISION:
-                note += "小模型只回答问题，操作由本机核对。"
-            if self.early.isChecked() and not self.mode.currentIndex():
-                note += "预览会随改口撤回。"
-            note += "按 Esc 结束。"
-        self.notice.setText(note)
-        self.adjustSize()
-
-    def accept(self):
-        p = self.provider()
-        if not self.ok.isEnabled():
-            return
-        try:
-            if p:
-                validate(p)
-                check_credentials(p)
-                if p == LOCAL_VISION and not local_vision.available():
-                    self.note("请先运行 tools/install_local_vision.ps1 安装本机模型。")
-                    return
-        except ProviderError as exc:
-            self.note(str(exc))
-            return
-        src = self.source.currentData()
-        scope = self.selected_source(not self.text_only.isChecked()) if src else None
-        mode = self.mode.currentIndex()
-        self.result_options = realtime.Options(
-            scope,
-            operate=bool(mode),
-            auto=mode == 2,
-            autonomous=mode == 3,
-            progressive=self.planning() and self.progressive.isChecked(),
-            mic=True,
-            alerts=self.alerts.isChecked(),
-            topic=self.topic.text().strip(),
-            deep=True,
-            provider=p,
-            ocr=bool(scope and scope.vision and self.ocr.isEnabled() and self.ocr.isChecked()),
-            early=p is not None and not mode and self.early.isChecked(),
         )
         super().accept()
 
@@ -1109,7 +964,7 @@ class NativePicker(SharedPicker):
 
     def update_info(self):
         item = self.source.currentData()
-        self.ok.setEnabled(bool(item) and self.check.isEnabled())
+        self.ok.setEnabled(bool(item) and self.check.isEnabled() and not self.blocked_background())
         self.rules.setText(
             self.permission() + (" 提议 15 秒后失效。" if self.mode.currentIndex() == 1 else "")
         )
@@ -1137,7 +992,7 @@ class NativePicker(SharedPicker):
 
     def accept(self):
         src = self.source.currentData()
-        if not src or not self.check.isEnabled():
+        if not src or not self.check.isEnabled() or self.blocked_background():
             return
         engine = self.selected()
         try:

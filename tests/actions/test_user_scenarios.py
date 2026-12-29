@@ -6,7 +6,6 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from nowtime.adapters.apps.browser import controls as web
 from nowtime.adapters.windows import background as bg, input_focus
 from nowtime.application import coordination
 from nowtime.application.actions import dispatch
@@ -67,7 +66,7 @@ class UserScenarios(TestCase):
         c.work.side_effect = lambda job, **_: job(c.stop, lambda k, v: c.on_message(1, k, v))
         self.schedule = self.enterContext(patch.object(coordination, "schedule"))
         self.enterContext(patch.object(bg.explorer_controls, "explorer", return_value=False))
-        self.enterContext(patch.object(web, "is_browser", return_value=False))
+        self.enterContext(patch("nowtime.adapters.windows.foreground.is_browser", return_value=False))
         self.enterContext(patch.object(bg.d, "foreground_root", side_effect=lambda hwnd: hwnd))
         self.enterContext(patch.object(bg.d, "within", side_effect=lambda root, hwnd: root == hwnd))
         self.enterContext(patch.object(bg.d.win32process, "GetWindowThreadProcessId", return_value=(7, SRC.pid)))

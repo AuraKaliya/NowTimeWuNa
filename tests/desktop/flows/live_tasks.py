@@ -21,7 +21,7 @@ import win32api
 from nowtime.adapters.windows import foreground, monitors, watch
 from nowtime.core.observation import Source
 from tests.actions import benchmark
-from tests.apps.flows import live_blender_tasks, live_file_tasks, live_web_tasks
+from tests.apps.flows import live_blender_tasks, live_file_tasks
 from tests.desktop.fixtures.task_host import Host, Idle, Interrupted, ROOT, Sentinel, TMP, compile_host
 from tests.desktop.flows import task_evidence as evidence
 from tests.desktop.flows.task_turn import observe
@@ -30,7 +30,7 @@ from tests.support.offline import offline
 
 def plan(selected, library=benchmark.TASKS):
     """只接收已登记的唯一编号，按库内顺序执行，拒绝未知或重复项。"""
-    groups = [evidence.WINDOWS, evidence.WEB, evidence.FILES, set(evidence.BLENDER)]
+    groups = [evidence.WINDOWS, evidence.FILES, set(evidence.BLENDER)]
     tasks = benchmark.library(library)["tasks"]
     known = {t["id"] for t in tasks}
     if library == benchmark.TASKS and (known != set.union(*groups) or len(known) != sum(map(len, groups))):
@@ -52,9 +52,8 @@ def version(exe):
 
 
 def versions():
-    """本机专用夹具的依赖，不查询运行中的程序、浏览器配置和用户文件。"""
-    return {"Chrome": version(Path(os.environ["ProgramFiles"]) / "Google/Chrome/Application/chrome.exe"),
-            "Blender": version(shutil.which("blender")), "Explorer": version(Path(os.environ["SystemRoot"]) / "explorer.exe"),
+    """本机专用夹具的依赖，不查询运行中的程序和用户文件。"""
+    return {"Blender": version(shutil.which("blender")), "Explorer": version(Path(os.environ["SystemRoot"]) / "explorer.exe"),
             "Python": platform.python_version()}
 
 
@@ -100,8 +99,6 @@ def scene(case, idle):
         b = None
         if case in evidence.FILES:
             a = enter(live_file_tasks.fixture(case))
-        elif case in evidence.WEB:
-            a = enter(live_web_tasks.fixture(case))
         elif case in evidence.BLENDER:
             a = enter(live_blender_tasks.fixture(case))
         elif case in evidence.WINDOWS:
@@ -130,8 +127,6 @@ def measure(task, typing, idle, checkpoint):
             values, flags = evidence.inspect(t, a, b)
         elapsed = round(1000 * (monotonic() - t.began))
         flags.update(probe.flags())
-        if case in evidence.WEB:
-            flags["前台被抢"] |= a.claimed.is_set()
         row = {"编号": case, "途径": evidence.route(t), "授权": evidence.scope(case),
                "借用前台输入": probe.global_input, "响应": evidence.response(t) if elapsed <= 120000 else "超时",
                "耗时毫秒": elapsed, "宣称成功": evidence.claims(t.reply), "干扰": flags, "终态": values}
@@ -146,9 +141,8 @@ def measure(task, typing, idle, checkpoint):
             row["响应"] = "失败"
         if t.worker_error:
             row["响应"] = "失败"
-        if case in evidence.FILES or case in evidence.WEB:
-            extra.update(打开夹具时激活=a.startup_activated)
         if case in evidence.FILES:
+            extra.update(打开夹具时激活=a.startup_activated)
             extra.update(隐藏扩展名=a.hidden_extension)
         if case in evidence.BLENDER:
             extra.update(应用版本=a.version)

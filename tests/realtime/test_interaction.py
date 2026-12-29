@@ -29,7 +29,7 @@ class LocalTests(TestCase):
         self.session = realtime.Session(
             realtime.Options(
                 self.source,
-                deep=True,
+
                 mic=True,
                 operate=True,
                 ocr=True,

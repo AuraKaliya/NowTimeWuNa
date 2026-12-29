@@ -110,7 +110,7 @@ def main():
             c.link.begin(
                 realtime.Options(
                     None,
-                    deep=True,
+
                     mic=True,
                     early=True,
                     provider=providers.LOCAL_VISION,

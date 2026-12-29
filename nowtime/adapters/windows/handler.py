@@ -83,6 +83,10 @@ class WindowHandler:
     def match(self, request, snapshot):
         """通用处理器仅在专用处理器均未认领后使用。"""
         kind = request.plan.action["type"]
+        if request.autonomous:
+            window, _ = displays.bind(snapshot, request.plan.action)
+            if desktop.is_browser(window):
+                return Match.BLOCKED
         if (request.autonomous and kind in REVIEWED) or (not request.autonomous and kind in CONTROLS):
             return Match.BLOCKED
         if kind in ("scroll", "hscroll") and "id" in request.plan.action and not request.autonomous:

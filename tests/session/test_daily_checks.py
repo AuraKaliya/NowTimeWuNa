@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from nowtime.adapters.windows.document import _State
 from tests.actions.benchmark import library
-from tests.apps.fixtures import atlas, reports, shelf
+from tests.apps.fixtures import shelf
 from tests.session.flows.daily_checks import verify
 from tests.session.flows.daily import audit, check_wpf, clean_start
 
@@ -18,31 +18,17 @@ def _row(app, key, state, value="", label=""):
     return {"应用": app, "标识": key, "回读": state, "值": value, "操作": label}
 
 
-def _report(case, data):
-    """报告每一步都保留实际筛选、从独立入口查到的标题与对应错误编号。"""
-    codes = dict(zip(case["opened"], (data["$first"], data["$second"])))
-    rows, events = [], []
-    for name, code in codes.items():
-        events.extend([(True, []), (True, [name])])
-        rows.append(_row("网页", "fragment:1:1", {"可见内容": ["筛选结果"]}, label="页内查看 Failed2"))
-        rows.append(_row("网页", "fragment:2:1", {"可见内容": [name, "错误编号 " + code]}, label="页内查看 " + name))
-    port = Mock(codes=codes, host=SimpleNamespace(route_evidence=events))
-    port.read.return_value = ([], [name], code, True)
-    return port, rows
-
-
 def _atlas(case, data):
-    """用专用样本的实际随机值构造读数。"""
-    dataset = atlas.Dataset(case["source"], case["target"])
-    data.update({"$code": dataset.code, "$file": dataset.file})
-    port = Mock(data=dataset)
-    inputs = int(bool(dataset.query))
-    port.browser.measure.return_value = dict(lines=dataset.expected, clicks=5-inputs, inputs=inputs,
-                                             opens=1, unexpected=False)
-    rows = [_row("网页", f"visit:{i}:1", {"可见内容": ["分类"]}) for i in range(4)]
-    if dataset.query:
-        rows[1] = _row("网页", "search:1:1", {"可见内容": ["检索"]}, dataset.query)
-    rows.append(_row("网页", "visit:4:1", {"可见内容": dataset.expected}))
+    """仅模拟自建 WPF 进程的独立读数。"""
+    from tests.session.flows.daily_review import source_route
+
+    path = source_route(case)
+    data.update({"$code": "QX-3720", "$file": "预算.txt"})
+    port = Mock()
+    port.send.return_value = dict(path=path, code="交付码 QX-3720", file="附件 预算.txt", layout=1, activations=0)
+    rows = [_row("窗口", str(i), {"控件": [{"角色": "文本", "名称": name}]}, label=f"查看按钮「{name}」")
+            for i, name in enumerate(path)]
+    rows[-1]["回读"]["控件"] = [{"角色": "文本", "名称": line} for line in ("交付码 QX-3720", "附件 预算.txt")]
     return port, rows
 
 
@@ -88,9 +74,9 @@ def _files(case, data):
 def _sample(task):
     """只读测试用例，不依赖运行产物。"""
     case = task["case"]
-    data, ports, trace = {"$first": "ER-12345", "$second": "ER-54321"}, {}, []
+    data, ports, trace = {}, {}, []
     if "source" in case:
-        ports["资料"], rows = (_report if case["source"] == "report" else _atlas)(case, data)
+        ports["资料"], rows = _atlas(case, data)
         trace.extend(rows)
     seq = (("lines", "写字板", _doc), ("files", "文件", _files))
     for key, name, method in seq if case.get("lastFile") else reversed(seq):
@@ -202,20 +188,11 @@ class DailyChecksTests(TestCase):
         self.assertFalse(check_wpf(*args)[0])
 
     def test_library(self):
-        self.assertEqual(len(self.tasks), 22)
+        self.assertEqual(len(self.tasks), 18)
         for key, task in self.tasks.items():
             with self.subTest(key):
                 ok, details = verify(*_sample(task))
                 self.assertTrue(ok, details)
-
-    def test_wrong_report_or_filter(self):
-        for index in (0, 1):
-            args = _sample(self.tasks["READ-02"])
-            args[1]["资料"].host.route_evidence[index] = (False, [])
-            self.assertFalse(verify(*args)[0])
-        args = _sample(self.tasks["FLOW-05"])
-        args[2][1]["回读"]["可见内容"][0] = "无关详情"
-        self.assertFalse(verify(*args)[0])
 
     def test_early_file_and_overwrite(self):
         args = _sample(self.tasks["FLOW-04"])
@@ -238,14 +215,5 @@ class DailyChecksTests(TestCase):
         ok, details = verify(*args[:3], "不可记录的面板内容", False)
         self.assertFalse(ok)
         self.assertNotIn("不可记录的面板内容", str(details))
-        args[1]["资料"].browser.measure.return_value["unexpected"] = True
+        args[1]["资料"].send.return_value["activations"] = 1
         self.assertFalse(verify(*args)[0])
-
-    def test_observe_fragment_without_urls(self):
-        host = reports.Reader(fixture_html="<title>报告</title>")
-        page, link, frame = Mock(), Mock(), Mock(url="https://report.invalid/#?q=s%3Afailed&testId=unique")
-        page.main_frame = frame
-        link.get_attribute.return_value = "#?testId=unique"
-        host._watch_routes(page, {"北区发票": link})
-        page.on.call_args.args[1](frame)
-        self.assertEqual(host.route_evidence, [(True, ["北区发票"])])

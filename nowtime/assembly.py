@@ -2,18 +2,17 @@
 
 
 def actions():
-    """登记两种应用和通用窗口，确定目标认领顺序。"""
+    """登记资源管理器、专业软件和通用窗口，确定目标认领顺序。"""
     from nowtime.application.actions.execution import ActionDispatcher
     from nowtime.adapters.apps.explorer.handler import ExplorerHandler
-    from nowtime.adapters.apps.browser.handler import BrowserChecklist, BrowserHandler
     from nowtime.adapters.apps.blender.handler import Blender
     from nowtime.adapters.windows.handler import WindowHandler, preview, prepare
     from nowtime.adapters.windows import foreground
 
     return ActionDispatcher(
-        (ExplorerHandler(), BrowserHandler(), WindowHandler()),
+        (ExplorerHandler(), WindowHandler()),
         lambda snapshot, action: foreground.describe(snapshot, action), preview, prepare,
-        plugins=(Blender(), BrowserChecklist()),
+        plugins=(Blender(),),
     )
 
 
@@ -29,13 +28,6 @@ def feed():
     from nowtime.adapters.windows.watch import Watch
 
     return Watch
-
-
-def browser():
-    """按需加载 Browser，保持原模块和类型身份。"""
-    from nowtime.adapters.apps.browser.session import Browser
-
-    return Browser
 
 
 def displays():
@@ -158,7 +150,6 @@ def configure():
         clear_visual_experience=clear_visual_experience,
         observation=observation,
         feed=feed,
-        browser=browser,
         displays=displays,
         models=models,
         tool_calls=tool_calls,

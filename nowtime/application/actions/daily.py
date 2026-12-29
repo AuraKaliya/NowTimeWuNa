@@ -7,7 +7,7 @@ import re
 
 from nowtime.application.actions.daily_values import (
     NEVER as _NEVER, PRIVATE as _PRIVATE, QUOTE as _QUOTE, attachment, count_lines, document_done,
-    document_values, ready, verify_answer, verify_text, verify_window, web_fields_ready,
+    document_values, ready, verify_answer, verify_text, verify_window,
 )
 from nowtime.application.actions.evidence import advice_only
 from nowtime.application.actions import visual_goal
@@ -115,9 +115,7 @@ class Grant:
 
     def planning_choices(self, states, choices, trace):
         """未取得原话要求的全部来源前，不向模型提供尚未授权的目标写入。"""
-        if web_fields_ready(self.words, states, trace):
-            return [c for c in choices if c.app != "网页"]
-        if "网页" in states and {"写字板", "文件"} & states.keys():
+        if "窗口" in states and {"写字板", "文件"} & states.keys():
             try:
                 self._ready(states, trace)
             except ValueError:
@@ -203,14 +201,9 @@ class Grant:
             self.reserve_review()
         self.ctx.before_write()
 
-    def follow(self, future):
-        """已提交的浏览器调用退出后才能释放执行权。"""
-        if self.ctx:
-            self.ctx.follow(future)
-
     @contextmanager
     def execution(self, fence, choice, submitted):
-        """同一份回执更新任务与执行栅栏。子任务全部退出后才允许下一步。"""
+        """实际执行退出后，用同一份回执更新任务与执行栅栏。"""
         session = self.session
         target = next(t for t in self.targets if t[0] == self.ports[choice.app].hwnd)
         uid = uuid4().hex
@@ -229,7 +222,6 @@ class Grant:
             verified = True
             self.stats.append(choice.app)
         finally:
-            ctx.drain()
             self.ctx = None
             effect = "未满足" if ctx.submission == "未发出" else "待核对"
             result = ctx.accepted(verified=True) if verified else ActionResult(uid, ctx.submission, effect)
@@ -240,7 +232,7 @@ class Grant:
 
 
 def first_step(session, provider, frame, words, stop, post, fence):
-    """文字和本机转写定稿共用起步顺序。先重建本机候选，再按授权进入逐步探索。"""
+    """文字和语音定稿共用起步顺序。先重建本机候选，再按授权进入逐步探索。"""
     if stop.is_set() or session.closed.is_set():
         return True
     plan = session.resolve_local(frame, words)

@@ -8,7 +8,6 @@ import win32gui as gui
 import win32process
 from PIL import Image
 
-from nowtime.adapters.apps.browser import controls as browser, session
 from nowtime.adapters.apps.explorer import controls as explorer
 from nowtime.adapters.windows import background, canvas, controls, foreground as d, input_focus, window_tree
 from nowtime.application.actions import pointer
@@ -70,10 +69,10 @@ def _guard(snap, stop):
     root = d.foreground_root(snap.hwnd)
     input_focus.require_background(root)
     if (d._SECRET.search(title) or d._RISK.search(title)
-            or controls.HIGH_IMPACT.search(title) or browser.is_browser(snap)
-            or session.find(snap.hwnd) or explorer.explorer(snap)
+            or controls.HIGH_IMPACT.search(title) or d.is_browser(snap)
+            or explorer.explorer(snap)
             or gui.GetClassName(root).lower() in ("#32770", "mozillawindowclass", "wordpadclass")):
-        raise DesktopError("此窗口无法使用通用视觉操作，请使用原有操作入口。")
+        raise DesktopError("此窗口不支持后台视觉操作。")
     d._checkpoint(stop)
     return snap if title == snap.title else replace(snap, title=title)
 
@@ -85,7 +84,7 @@ def _capture(api, snap, stop):
     if getattr(stop.session, "visual_owner", None) not in (None, process):
         raise DesktopError("软件实例已变化，请重新授权。")
     if process[1].casefold() in {"firefox", "iexplore", "chrome", "msedge", "explorer"}:
-        raise DesktopError("浏览器和文件窗口请使用专用操作入口。")
+        raise DesktopError("浏览器和文件窗口不支持后台视觉操作。")
     nodes = d._scan(api, snap.hwnd, snap.rect, True, complete=True, stop=stop)
     if _guard(snap, stop).title != bound.title:
         raise DesktopError("窗口标题正在变化，请重新观察。")

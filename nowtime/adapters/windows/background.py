@@ -25,13 +25,6 @@ _SURFACE = d._CONTAINERS
 _SCROLLABLE = _SURFACE | {50008, 50023, 50028, 50030, 50036}
 
 
-def scope_error(snapshot):
-    """使用协作浏览器自己的可见性诊断，其他窗口保留原始错误。"""
-    from nowtime.adapters.apps.browser import controls as browser_controls
-
-    return browser_controls.NOT_VISIBLE if browser_controls.is_browser(snapshot) else None
-
-
 def point(snapshot: d.Snapshot, action: dict) -> tuple[int, int] | None:
     """Pure absolute location for the on-screen pointer marker (drag destination)."""
     d.describe(snapshot, action)
@@ -172,7 +165,7 @@ def _hover(s, h, control, stop, api):
                 raise d.DesktopError("悬停位置有遮挡或目标已改变。")
         host = api.ElementFromHandle(target)
         uia.safe(host)
-        child = uia.find(host, api, s, control, stop, scope_error=scope_error)
+        child = uia.find(host, api, s, control, stop)
         if uia.native(child):
             raise d.DesktopError(uia.CHANGED)
     elif h != target:
@@ -186,12 +179,6 @@ def _hover(s, h, control, stop, api):
 
 def _apply(s, node, control, a, stop, *, api=None):
     """优先使用目标应用接口，其次使用控件语义。调用失败后不补发点击。"""
-    from nowtime.adapters.apps.browser import controls as browser_controls
-
-    if browser_controls.is_browser(s):
-        if a["type"] in ("scroll", "hscroll"):
-            raise d.DesktopError("协作网页滚动需开启视觉并指定网页内位置。")
-        return browser_controls.dispatch(s, node, control, a, stop)
     if explorer_controls.explorer(s):
         if a["type"] not in ("click", "select"):
             raise d.DesktopError("资源管理器后台操作仅支持选中项目。")
@@ -314,7 +301,7 @@ def _scroll_provider(api, root, s, hit, targets, stop, *, horizontal=False):
     # scrollers on a single HWND. Prefer the innermost visible container.
     candidates = [c for c in targets if c.role in _SCROLLABLE and c in s.controls]
     for c in candidates[:4]:
-        node = uia.find(root, api, s, c, stop, scope_error=scope_error)
+        node = uia.find(root, api, s, c, stop)
         pattern = uia.pattern(node, "Scroll")
         if pattern and getattr(pattern, axis):
             return pattern
@@ -357,10 +344,6 @@ def _scroll(s, h, provider, action, stop):
 
 def _coordinates(s, a, api, root, stop):
     """将坐标约束在当前授权的客户区内，命中控件后与按编号使用相同的执行和回读。"""
-    from nowtime.adapters.apps.browser import controls as browser_controls
-
-    if a["type"] != "click" and browser_controls.is_browser(s):
-        return browser_controls.surface(s, a, api, root, stop)
     if a["type"] != "click" and explorer_controls.explorer(s):
         raise d.DesktopError("此应用的后台滚动或拖动可能改变焦点，已暂停。")
     start = d._point(s, a)
@@ -379,7 +362,7 @@ def _coordinates(s, a, api, root, stop):
     if a["type"] == "click":
         control = uia.click_target(s, targets, start)
         # Also constrain virtual UIA controls to the actual client child at this point.
-        node = uia.find(hit, api, s, control, stop, scope_error=scope_error)
+        node = uia.find(hit, api, s, control, stop)
         if uia.native(node) not in (0, h):
             raise d.DesktopError(uia.CHANGED)
         return _apply(s, node, control, a, stop)
@@ -410,6 +393,8 @@ def execute(snapshot: d.Snapshot, action: dict, stop=None) -> bool | None:
     a = action.copy()
     s = snapshot
     d.describe(s, a)
+    if d.is_browser(s):
+        raise d.DesktopError("此窗口不支持后台操作，请改用逐步确认。")
     if a["type"] in FILES:
         raise d.DesktopError("请通过资源管理器任务执行文件操作。")
     if a["type"] in REVIEWED:
@@ -431,16 +416,12 @@ def execute(snapshot: d.Snapshot, action: dict, stop=None) -> bool | None:
             try:
                 if "id" in a:
                     control = d._control(s, a)
-                    node = uia.find(root, api, s, control, stop, scope_error=scope_error)
+                    node = uia.find(root, api, s, control, stop)
                     return _apply(s, node, control, a, stop, api=api)
                 return _coordinates(s, a, api, root, stop)
             finally:
                 # 命中失败或提供者报错也可能伴随用户接管。接管优先于重新定位。
                 input_focus.verify(before, input_focus.current(), root_window)
     finally:
-        # 所属网页线程若仍在执行，不能提前释放整个进程的输入许可。
-        try:
-            if hasattr(stop, "drain"):
-                stop.drain()
-        finally:
-            d._actions.release()
+        # 动作资源退出后再释放输入许可。
+        d._actions.release()

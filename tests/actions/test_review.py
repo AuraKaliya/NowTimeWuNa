@@ -54,7 +54,7 @@ class Review(TestCase):
         nodes = list(snap.controls)
         nodes[1] = replace(nodes[1], runtime_id=(99,))
         self.session.feed.latest.return_value = replace(self.f, snapshot=replace(snap, controls=tuple(nodes)))
-        with patch("nowtime.adapters.apps.browser.controls.is_browser", return_value=False), patch(
+        with patch("nowtime.adapters.windows.foreground.is_browser", return_value=False), patch(
                 "nowtime.adapters.apps.explorer.controls.explorer", return_value=False):
             with self.assertRaises(DesktopError):
                 g.observe()

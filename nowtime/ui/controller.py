@@ -21,7 +21,7 @@ from nowtime.adapters.models import compatible as providers
 from nowtime.application import session as realtime
 from nowtime.application.conversation import turns
 from nowtime.application.conversation.listening import VoiceTurns
-from nowtime.ui.dialogs import NativePicker, PickWindow, Preferences, DeepPicker, LivePicker
+from nowtime.ui.dialogs import NativePicker, PickWindow, Preferences, LivePicker
 from nowtime.application.modes.standard import LiveLink
 from nowtime.application.modes.native import NativeHub
 from nowtime.adapters.models.live.protocol import Engine, LiveError
@@ -161,7 +161,6 @@ class Companion(QObject):
         """快捷入口只预选设置。切换方案时不传递旧授权、临时密钥或历史。"""
         w = self.panel
         w.live.setChecked(bool(self.session and not self.target and not self.native.call))
-        w.deep.setChecked(bool(self.deep))
         w.native.setChecked(bool(self.native.call))
         if self.modal or self.working or self.closing:
             return
@@ -173,7 +172,7 @@ class Companion(QObject):
         self.open()
         had_mic = w.mic.isChecked()
         self.silence()
-        pickers = {"实时协作": LivePicker, "本机转写": DeepPicker,
+        pickers = {"实时协作": LivePicker,
                    "仅本次任务": PickWindow, "实时音画输入": NativePicker}
         while preset and not self.closing:
             picker = pickers[preset]
@@ -219,8 +218,6 @@ class Companion(QObject):
         elif kind == "error" and self.want_audio and not self.deep and not self.native.call:
             # 失去正在使用的纠偏通道时，不得继续提交下一步。
             self.stop.set()
-            with self.voice_turns.lock:
-                self.voice_turns.disarm()
         if not self.closing:
             self.audio.emit(epoch, kind, value)
 
@@ -259,13 +256,10 @@ class Companion(QObject):
         native = self.native.call
         state = self.activity
         teaching = self.session and self.session.lesson is not None
-        navigating = self.session and self.session.navigation.attempt is not None
         if self.session:
-            w.task_state(bool(teaching), bool(self.session.navigation.enabled), local=not self.session.options.native)
+            w.task_state(bool(teaching), local=not self.session.options.native)
         if teaching:
             state = "示范中 · 仅本机记录"
-        elif navigating:
-            state = "滚动中 · 继续听" if not self.session.navigation.attempt.result else "继续听下一步…"
         elif self.near:
             state = "听你说…"
         elif view.action_id and operations.autonomous(self):
@@ -276,7 +270,7 @@ class Companion(QObject):
             state = "等待任务"
         elif self.session and self.session.notice_stop:
             state = "正在判断变化…"
-        typed = bool(self.deep and self.deep.audio_failed)
+        typed = bool(self.deep and self.deep.audio_off)
         if typed and not state:
             state = "文字输入"
         if not state:
@@ -288,34 +282,34 @@ class Companion(QObject):
         elif native:
             service = native.engine.model
         else:
-            service = f"{self.cfg.provider.name} / {self.cfg.provider.model}"
+            provider = self.session.options.provider if self.session and self.session.options.provider else self.cfg.provider
+            service = f"{provider.name} / {provider.model}"
         w.status.setToolTip(escape(f"{state}\n{service}"))
         self.pet.ear = self.listening
         self.pet.working = view.executing
-        w.busy(bool(self.busy or teaching or navigating))
+        w.busy(bool(self.busy or teaching))
         w.native.setEnabled(bool(native) or (not self.busy and not self.session))
         w.screen.setEnabled(not self.busy and not self.session)
-        w.deep.setEnabled(bool(self.deep) or (not self.session and not self.busy))
-        w.live.setEnabled(not native and not self.deep and (bool(self.session) or not self.busy))
+        w.live.setEnabled(not native and (bool(self.session) or not self.busy))
         w.sync_entries()
         for action, button in self.tray_routes:
             action.setEnabled(button.isEnabled())
         w.settings.setEnabled(not self.working)
         w.fresh.setEnabled(not self.working)
         w.mic.setEnabled(True)
-        # 独立转写与音画共享启动时会阻断麦克风信号，显示只跟随实际开关状态。
+        # 语音与音画共享启动时会阻断麦克风信号，显示只跟随实际开关状态。
         w.mic_state(w.mic.isChecked())
-        w.mic.setToolTip("关闭麦克风" if w.mic.isChecked() else "本机转写 · 操作时可以随时改口")
+        w.mic.setToolTip("关闭麦克风" if w.mic.isChecked() else "开启麦克风 · 操作时可以随时改口")
         w.approve.setEnabled(not self.near and not operations.autonomous(self))
         w.target.setVisible(bool(self.target and not self.pending))
         if native:
             w.mic.setToolTip("关闭麦克风并结束音画共享")
             w.entry.setPlaceholderText("随时说话，或输入修改后的要求…")
         elif typed:
-            w.mic.setToolTip("重新开启本机转写")
+            w.mic.setToolTip("开启麦克风")
             w.entry.setPlaceholderText("麦克风已关闭，请打字，Esc 结束共享…")
         elif self.deep:
-            w.mic.setToolTip("关闭麦克风并结束本机转写")
+            w.mic.setToolTip("关闭麦克风" if self.session.source else "关闭麦克风并结束协作")
             w.entry.setPlaceholderText("可随时说话或打字改口，Esc 结束…")
         elif self.busy:
             w.entry.setPlaceholderText("可随时改指令，回车发送…")
@@ -385,14 +379,18 @@ class Companion(QObject):
     def listen(self, enabled):
         if self.native.call or self.deep:
             if not enabled:
-                self.disarm()
-            elif self.deep and self.deep.audio_failed:
+                if self.deep and self.session.source:
+                    self.deep.mute()
+                    if (self.busy or self.pending or self.working) and self.stop.is_set():
+                        self.hold()
+                    self.refresh()
+                else:
+                    self.disarm()
+            elif self.deep and self.deep.audio_off:
                 self.deep.retry_audio()
             return
         if not enabled and (self.busy or self.pending or self.working) and self.stop.is_set():
             self.hold()
-        if self.session and not enabled:
-            self.session.navigation.reset()
         self.mic_epoch += 1
         self.want_audio = bool(enabled)
         self.voice_turns.supersede(reset=True)
@@ -446,8 +444,6 @@ class Companion(QObject):
                     self._await_continuation()
             elif kind in ("onset", "partial"):
                 if kind == "onset":
-                    if self.session:
-                        self.session.navigation.reset()
                     draft.onset()
                 self.near = not draft.quiet
                 self.heard_until = monotonic() + 3.0
@@ -478,8 +474,6 @@ class Companion(QObject):
                 w.partial.hide()
                 if words:
                     self.direct(words)
-                elif self.session:
-                    self.session.navigation.reset()
         self.refresh()
 
     def _await_continuation(self):
@@ -500,8 +494,6 @@ class Companion(QObject):
         return coordination.direct(self, text)
 
     def supersede_voice(self):
-        if self.session:
-            self.session.navigation.reset()
         self.link.preview()
         if self.deep:
             self.deep.supersede_voice()
@@ -697,7 +689,7 @@ class Companion(QObject):
 
         s = self.session
         if (self.modal or self.busy or self.pending or self.working or self.near or self.native.call or self.target
-                or not self.action_fence.released.is_set() or s and (s.lesson or s.navigation.attempt)):
+                or not self.action_fence.released.is_set() or s and s.lesson):
             self.panel.add("请在当前任务结束后打开资料学习。", "hint")
             return
         if s:
@@ -731,8 +723,8 @@ class Companion(QObject):
 
         s = self.session
         if (not s or self.native.call or self.busy or self.pending or self.working or self.near or self.modal
-                or not self.action_fence.released.is_set() or s.navigation.attempt):
-            self.panel.add("请在实时协作或本机转写的任务空闲时打开技能库。", "hint")
+                or not self.action_fence.released.is_set()):
+            self.panel.add("请在实时协作的任务空闲时打开技能库。", "hint")
             return
         s.silence()
         self.supersede_voice()

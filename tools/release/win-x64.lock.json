@@ -2,14 +2,14 @@
   "distribution": "local-evaluation",
   "groups": {
     "kit": {
-      "bytes": 30472463,
+      "bytes": 30471951,
       "files": 550,
-      "sha256": "e80bae3bf1e282ef2d55fdbd52826cabcfc8cffd17629052990a45eced5b1b6e"
+      "sha256": "8f93c3a68e8ae355704700b0361f5dad9095f38c908bc07cc454f72fbcc59805"
     },
     "main": {
-      "bytes": 543536606,
-      "files": 8990,
-      "sha256": "1c263e895f6644517273eac38e4520f3926acf77efbd7f0962b3a4bef4110f22"
+      "bytes": 424701106,
+      "files": 8680,
+      "sha256": "0ee52176bc2e1b497c4e89bb51b88f5894bdfda7835056aaed7eba55321520e0"
     },
     "ocr-models": {
       "bytes": 31163977,
@@ -26,9 +26,9 @@
       "sha256": "ed71966f6dffa0c996e8ccafb699a2f1ca0f79a5ddb4b97f80d7eccfdf59f436"
     },
     "ocr-runtime": {
-      "bytes": 2000950751,
+      "bytes": 2000950239,
       "files": 2126,
-      "sha256": "c19d2b5d1858de88af28e7064849aafbfc8a84c94deb1b06809348dca9a3aad1"
+      "sha256": "3c482034f8c38d532b622de6f068feb5cdd6818fba9162140d5b9961aacdcd05"
     },
     "vision-models": {
       "bytes": 1552463168,
@@ -245,12 +245,6 @@
         "sha256": "8a61f86861cccc05c16c2ad2e9bdea1ae488220a0ac901613d3c7a7261d709c0",
         "version": "26.12.11"
       },
-      "greenlet": {
-        "files": 71,
-        "origin": "installed RECORD",
-        "sha256": "986ff232bb941e9505475c2d4b8bb85e50b611ef098342f20f2e56e106558374",
-        "version": "3.5.6"
-      },
       "h11": {
         "files": 16,
         "origin": "installed RECORD",
@@ -304,12 +298,6 @@
         "origin": "installed RECORD",
         "sha256": "2b32fd9083acda077488596723c0b97543f7959b63f3c83b934091353c239a60",
         "version": "13.0.0"
-      },
-      "playwright": {
-        "files": 239,
-        "origin": "installed RECORD",
-        "sha256": "15dfe0ef4a2ecf01cfc54252dabdbddc34a172334a3768519acd18510e7348e9",
-        "version": "1.66.1"
       },
       "protobuf": {
         "files": 63,

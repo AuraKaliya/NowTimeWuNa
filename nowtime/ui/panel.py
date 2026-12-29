@@ -125,7 +125,7 @@ class Greeting(QFrame):
         layout.addWidget(self.subtitle)
         layout.addSpacing(20)
         self.before_call = layout.itemAt(layout.count() - 1)
-        self.call = btn("实时协作 · 选择共享范围", "live", " 实时协作", "deep")
+        self.call = btn("实时协作 · 选择共享范围", "live", " 实时协作", "cooperate")
         self.call.setIcon(icon("live", "#FFFFFF"))
         self.call.setIconSize(QSize(21, 21))
         self.call.setFixedHeight(42)
@@ -411,11 +411,11 @@ class Panel(QWidget):
         self.task_menu.aboutToShow.connect(self._bind_tasks)
         self.task_actions = {}
         for title in ("查看任务进度", "保存检查点", "打开检查点", "查看软件能力", "查看常用流程", "记住这次流程", "专业技能库", "资料学习", "整理工程经验",
-                      "我来教你", "结束示范", "放弃示范", "切换本次提前滚动"):
+                      "我来教你", "结束示范", "放弃示范"):
             action = self.task_menu.addAction(title)
             self.task_actions[title] = action
             action.triggered.connect(lambda checked=False, key=title: self.task_requested.emit(self._menu_facts, key))
-        self.task_state(False, False)
+        self.task_state(False)
         self.task_button.setMenu(self.task_menu)
         progress_line.addWidget(self.task_button)
         scope_box.addWidget(self.progress_bar)
@@ -469,16 +469,13 @@ class Panel(QWidget):
         self.cooperate = self.welcome.call
         self.quick = QFrame(objectName="shortcuts")
         actions = box(self.quick, True, 0, (6, 5, 6, 5))
-        self.dictation = shortcut(
-            "本机转写", "开麦听写，选择模型或仅用本机控件", "deep", "#3666CE", "#B9D9FF"
-        )
         self.connect_model = shortcut(
             "实时音画输入", "把声音和画面共享给千问，文字回复", "native", "#8D4FC4", "#E1C5FF"
         )
         self.control = shortcut(
             "仅本次任务", "按需观察，每步确认，结束后自动停止共享", "pointer", "#107D80", "#AEEAE9"
         )
-        for i, action in enumerate((self.dictation, self.control, self.connect_model)):
+        for i, action in enumerate((self.control, self.connect_model)):
             if i:
                 line = QFrame(objectName="divider")
                 line.setFixedHeight(1)
@@ -546,14 +543,12 @@ class Panel(QWidget):
         self.screen = btn("仅为本次任务选择窗口或屏幕", "screen")
         self.live = btn("实时协作 · 选择共享范围", "live", check=True)
         self.native = btn("实时音画输入", "native", check=True)
-        self.deep = btn("本机转写 · 选择模型或仅本机", "deep", check=True)
         self.more = btn("更多协作方式", "tools", " 更多", "tool")
         menu = QMenu(self.more)
         self.more.setMenu(menu)
         self.routes = []
         self.entries = (
             ("实时协作", "live", self.live, self.cooperate),
-            ("本机转写", "deep", self.deep, self.dictation),
             ("仅本次任务", "pointer", self.screen, self.control),
             ("实时音画输入", "native", self.native, self.connect_model),
         )
@@ -604,7 +599,7 @@ class Panel(QWidget):
         self.scope.layout().setContentsMargins(11, 5 if tight else 9, 10, 5 if tight else 9)
         self.review.layout().setContentsMargins(12, 4 if tight else 10, 12, 4 if tight else 10)
         self.review.layout().setSpacing(3 if tight else 7)
-        for action in (self.dictation, self.control, self.connect_model):
+        for action in (self.control, self.connect_model):
             action.setFixedHeight(tile)
             action.findChild(QLabel, "purpose").setVisible(not brief)
             action.findChild(QLabel, "symbol").setFixedSize(QSize(30, 30) if brief else QSize(40, 40))
@@ -634,16 +629,16 @@ class Panel(QWidget):
         self.draft.setText("预览  " + text[:42] + ("…" if len(text) > 42 else "") if text else "")
         self.draft.setVisible(bool(text))
 
-    def task_state(self, teaching, early, *, local=True):
+    def task_state(self, teaching, *, local=True):
         """展示会话实际持有的状态。菜单本身不授予权限。"""
         for key, action in self.task_actions.items():
             if key in ("结束示范", "放弃示范"):
                 action.setVisible(teaching)
-            elif key in ("保存检查点", "打开检查点", "我来教你", "专业技能库", "资料学习", "整理工程经验", "切换本次提前滚动"):
+            elif key in ("保存检查点", "打开检查点", "我来教你", "专业技能库", "资料学习", "整理工程经验"):
                 action.setVisible(local and not teaching)
             else:
                 action.setVisible(not teaching)
-        self.task_actions["切换本次提前滚动"].setText("关闭本次提前滚动" if early else "开启本次提前滚动")
+
 
     def _bind_tasks(self):
         """菜单保持打开时切换共享会使原命令失效。"""
@@ -853,7 +848,7 @@ class Panel(QWidget):
         dirty = bool(self.entry.toPlainText().strip())
         self.revise.setVisible(dirty and self.go.objectName() == "stop")
         self._update_tools()
-        if dirty and (self.live.isChecked() or self.native.isChecked() or self.deep.isChecked()):
+        if dirty and (self.live.isChecked() or self.native.isChecked()):
             self.drafting.emit()
 
     def redirect(self):

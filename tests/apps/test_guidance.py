@@ -6,21 +6,20 @@ from unittest import TestCase
 from nowtime.adapters.apps.blender import handler
 from nowtime.application.collaboration import Collaboration
 from nowtime.application.ports.registry import resolve
-from nowtime.core.observation import Activity, Capability
+from nowtime.core.observation import Activity
 from tests.apps.test_blender import state
 from tests.support.session_frames import frame
 
 
 class GuidanceTests(TestCase):
     def test_versions(self):
-        """两类软件独立检索，未知版本不开启知识。"""
+        """按软件身份检索，未知版本不开启知识。"""
         objects = resolve("actions").objects
         cap = handler._decode(state(version=[5, 2]))
         self.assertIn("渲染", objects.guidance(cap, "渲染帧")["流程参考"][0]["流程"])
         self.assertFalse(objects.guidance(replace(cap, version=(6, 0)), "渲染帧"))
         self.assertFalse(objects.guidance(handler._decode(state()), "建圆柱"))
-        web = Capability("协作浏览器", "a", 1, "", ("app_browser_checklist",), version=(1, 0))
-        self.assertIn("表单", objects.guidance(web, "输入文字")["流程参考"][0]["流程"])
+
 
     def test_readonly(self):
         """即使已有知识也不推断创建权限。"""

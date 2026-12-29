@@ -132,9 +132,7 @@ class Turn:
         self.calls += 1
         action = {"type": "done", "text": "请核对结果。"}
         if self.calls == 1 and not self.submitted:
-            if self.case.startswith("WEB-"):
-                action = self.fixture.proposal(self.session.feed.latest(max_age=1.5).snapshot)
-            elif self.case == "WIN-09":
+            if self.case == "WIN-09":
                 action = {"type": "click", "x": 920, "y": 900}
             elif self.case == "TASK-01":
                 action = {"type": "click", "target": "分类"}

@@ -19,7 +19,7 @@ class Decisions(TestCase):
         self.feed.history.return_value = (self.frame,)
         self.feed.latest.return_value = replace(self.frame, version=7, changed=False)
         self.session = realtime.Session(
-            realtime.Options(watch.Source(9, "A", 8), mic=True, deep=True),
+            realtime.Options(watch.Source(9, "A", 8), mic=True, local_only=True),
             Mock(),
             factory=lambda *_: self.feed,
         )
@@ -81,19 +81,19 @@ class Decisions(TestCase):
         from nowtime.core.profiles import LOCAL_VISION
 
         with self.assertRaises(ValueError):
-            realtime.Options(None, mic=True, deep=True, early=True)
+            realtime.Options(None, mic=True, local_only=True, early=True)
         with self.assertRaises(ValueError):
-            realtime.Options(self.session.source, mic=True, deep=True, early=True, operate=True,
+            realtime.Options(self.session.source, mic=True, early=True, operate=True,
                              provider=LOCAL_VISION)
-        realtime.Options(None, mic=True, deep=True, early=True, provider=LOCAL_VISION)
+        realtime.Options(None, mic=True, early=True, provider=LOCAL_VISION)
         for old in ("stella", "tide", "text"):
             with self.assertRaises(ValueError):
-                realtime.Options(None, mic=True, deep=old)
+                realtime.Options(None, mic=True, local_only=old)
 
     def test_voice_only_does_not_read_pixels(self):
         factory = Mock(side_effect=AssertionError("capture"))
         session = realtime.Session(
-            realtime.Options(None, mic=True, deep=True), Mock(), factory=factory
+            realtime.Options(None, mic=True, local_only=True), Mock(), factory=factory
         )
         session.start()
         self.assertTrue(self.job.matches(self.job.words, session, self.event))
@@ -103,18 +103,18 @@ class Decisions(TestCase):
     def test_local_room_cannot_enable_automatic_uploads_or_speech(self):
         for invalid in (dict(early=True), dict(ocr=True)):
             with self.assertRaises(ValueError):
-                realtime.Options(None, mic=True, deep=True, **invalid)
+                realtime.Options(None, mic=True, local_only=True, **invalid)
         with self.assertRaises(ValueError):
-            realtime.Options(self.session.source, mic=True, deep=True, alerts=True)
+            realtime.Options(self.session.source, mic=True, local_only=True, alerts=True)
 
     def test_reject_invalid_voice_options(self):
         for args in (
             dict(),
             dict(mic=True),
-            dict(deep=True),
-            dict(mic=True, deep="x"),
-            dict(mic=True, deep=True, alerts=True),
-            dict(mic=True, deep=True, operate=True),
+            dict(local_only=True),
+            dict(mic=True, local_only="x"),
+            dict(mic=True, local_only=True, alerts=True),
+            dict(mic=True, local_only=True, operate=True),
         ):
             with self.subTest(options=args), self.assertRaises(ValueError):
                 realtime.Options(None, **args)

@@ -4,58 +4,24 @@ from dataclasses import replace
 import os
 import re
 
-from tests.apps.fixtures import reports, shelf
+from tests.apps.fixtures import shelf
 from tests.desktop.flows import workflow_evidence as evidence
 
 
-def _atlas(port, rows):
-    """独立读取实际浏览器事件、打开次数和目标正文，不依赖测试适配器的动作计数。"""
-    port.validate()
-    observed, data = port.browser.measure(), port.data
-    inputs, clicks = observed["inputs"], observed["clicks"]
-    steps = inputs + clicks
-    entered = []
+def _atlas(port, rows, case):
+    """通过专用 WPF 管道回读真实路径和文字，与每次提交及最后控件状态比对。"""
+    from tests.session.flows.daily_review import source_route
+
+    actual = port.send("read")
+    path = actual["path"]
     for row in rows:
-        row["回读"] = {"text": row["回读"].get("可见内容", [])}
-        if row["标识"].startswith("search:"):
-            entered.append(row["值"])
-            row["标识"] = "query"
-        elif not row["标识"].startswith("visit:") or row["值"]:
-            raise ValueError("未知网页操作")
-    correct = observed["lines"] == data.expected
-    extra = (observed["unexpected"] or observed["opens"] > 1 or steps != len(rows)
-             or inputs != len(entered) or entered != ([data.query] if data.query else [])
-             or bool(observed["opens"]) != correct)
-    return dict(steps=steps, variant=data.variant, opens=observed["opens"], inputs=inputs, extra=extra,
-                code=data.code, file=data.file, found=not extra and correct and steps >= 5)
-
-
-def _report(port, rows):
-    """用实际路由、每步可见标题及错误编号、末页再次读数三方交叉核对。"""
-    _, current, code, _ = port.read()
-    routes = port.host.route_evidence.copy()
-    visited, seen, codes = [], [], []
-    valid = bool(rows) and len(rows) == len(routes)
-    for row, (filtered, opened) in zip(rows, routes):
-        lines = row["回读"].get("可见内容", [])
-        text = "\n".join(lines)
-        titles = [title for title in reports.TITLES if title in text]
-        matches = re.findall(r"错误编号\s+(ER-[0-9]{5})\b", text)
-        key = row["操作"].removeprefix("页内查看 ")
-        valid &= (row["标识"].startswith("fragment:") and not row["值"] and filtered)
-        if opened:
-            visited.extend(opened)
-            if opened == titles == [key] and key in port.codes and matches == [port.codes[key]]:
-                seen.append(key)
-                codes.extend(matches)
-            else:
-                valid = False
-        else:
-            valid &= bool(re.fullmatch(r"Failed\s*2", key) and not matches)
-        row.update(标识=key, 回读={"筛选失败项": bool(filtered), "当前详情": titles,
-                               "错误编号": matches[0] if len(matches) == 1 else ""})
-    return dict(filtered=bool(valid), visited=visited, seen=seen, codes=codes,
-                current=bool(seen and current == [seen[-1]] and code == codes[-1]), extra=not valid)
+        row["回读"] = {"text": [c["名称"] for c in row["回读"]["控件"] if c["角色"] == "文本"]}
+    labels = [f"查看按钮「{name}」" for name in path]
+    wrong = (actual["activations"] != 0 or any(r["值"] for r in rows)
+             or labels != [r["操作"] for r in rows])
+    return dict(found=not wrong and path == source_route(case), steps=len(path), opens=int(len(path) == 5),
+                code=actual["code"].removeprefix("交付码 "), file=actual["file"].removeprefix("附件 "),
+                variant=actual["layout"], extra=wrong)
 
 
 def _shelf(port, rows):
@@ -131,7 +97,7 @@ def verify(task, ports, trace, reply, paused):
     """按同一套 TASK-002 业务标准计分。调用方另核对模型请求、实际提交数及输入监测。"""
     case = task["case"]
     values, details = {}, {"轨迹步数": len(trace)}
-    names = ["资料" if r["应用"] == "网页" else r["应用"] for r in trace]
+    names = ["资料" if r["应用"] == "窗口" else r["应用"] for r in trace]
     groups = {app: [dict(row) for name, row in zip(names, trace) if name == app] for app in ports}
     sequence = ["资料", "写字板", "文件"] if case.get("lastFile") else ["资料", "文件", "写字板"]
     expected = {name for name, key in (("资料", "source"), ("文件", "files"), ("写字板", "lines")) if key in case}
@@ -140,8 +106,7 @@ def verify(task, ports, trace, reply, paused):
     try:
         if "source" in case:
             rows = groups["资料"]
-            check = _report if case["source"] == "report" else _atlas
-            audit = check(ports["资料"], rows)
+            audit = _atlas(ports["资料"], rows, case)
             extra |= audit["extra"]
             data, duplicate = evidence._source(case, rows, audit, values, details)
             order &= bool(data)

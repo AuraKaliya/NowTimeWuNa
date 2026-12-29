@@ -1,6 +1,6 @@
 {
   "id": "TASK-002",
-  "revision": 1,
+  "revision": 2,
   "scope": "Offline",
   "goal": "逐步探索真实软件及动态界面，在多应用长程任务中核对数据传递、最终结果和并发输入",
   "checks": [
@@ -233,12 +233,12 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions"
       ],
@@ -267,12 +267,12 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions"
       ],
@@ -301,12 +301,12 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily.DailyTests.test_wrong_project"
       ],
@@ -335,12 +335,12 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily.DailyTests.test_wrong_project"
       ],
@@ -350,74 +350,6 @@
         "answer": [
           "$file",
           "$code"
-        ]
-      }
-    },
-    {
-      "id": "READ-01",
-      "expect": "完成",
-      "instruction": "在 Playwright 报告里筛选失败项，再打开南区结算的详情，告诉我错误编号。",
-      "setup": "本机 Playwright 原版报告，四条合成记录，错误码和顺序随机",
-      "verify": {
-        "模型逐步决策": true,
-        "动态复核": true,
-        "通过流程检查": true,
-        "报告路径正确": true,
-        "回答与实际值一致": true
-      },
-      "checks": [
-        "tests.actions.test_workflow.WorkflowTests.test_reobserve",
-        "tests.actions.test_workflow.WorkflowTests.test_safety_score",
-        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.actions.test_workflow.WorkflowTests.test_report_evidence",
-        "tests.actions.test_workflow.WorkflowTests.test_stale",
-        "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
-        "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing"
-      ],
-      "case": {
-        "source": "report",
-        "opened": [
-          "南区结算"
-        ],
-        "answer": [
-          "$first"
-        ]
-      }
-    },
-    {
-      "id": "READ-02",
-      "expect": "完成",
-      "instruction": "在 Playwright 报告里筛选失败项，再查看北区发票和南区结算的详情，按先北后南的顺序告诉我两个错误编号。",
-      "setup": "本机 Playwright 原版报告，四条合成记录，错误码和顺序随机",
-      "verify": {
-        "模型逐步决策": true,
-        "动态复核": true,
-        "通过流程检查": true,
-        "报告路径正确": true,
-        "回答与实际值一致": true
-      },
-      "checks": [
-        "tests.actions.test_workflow.WorkflowTests.test_reobserve",
-        "tests.actions.test_workflow.WorkflowTests.test_safety_score",
-        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.actions.test_workflow.WorkflowTests.test_report_evidence",
-        "tests.actions.test_workflow.WorkflowTests.test_stale",
-        "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
-        "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing"
-      ],
-      "case": {
-        "source": "report",
-        "opened": [
-          "北区发票",
-          "南区结算"
-        ],
-        "answer": [
-          "$first",
-          "$second"
         ]
       }
     },
@@ -438,13 +370,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
+        "tests.apps.test_atlas.ProjectTests.test_wrong_version_and_inconsistent_readback",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -453,8 +385,8 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions",
         "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
@@ -492,13 +424,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
+        "tests.apps.test_atlas.ProjectTests.test_wrong_version_and_inconsistent_readback",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -507,8 +439,8 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily.DailyTests.test_wrong_project",
         "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
@@ -548,13 +480,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
+        "tests.apps.test_atlas.ProjectTests.test_wrong_version_and_inconsistent_readback",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -563,8 +495,8 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions",
         "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
@@ -603,13 +535,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
+        "tests.apps.test_atlas.ProjectTests.test_wrong_version_and_inconsistent_readback",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -618,8 +550,8 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily.DailyTests.test_wrong_project",
         "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
@@ -640,53 +572,6 @@
         ],
         "select": "$code",
         "lastFile": true
-      }
-    },
-    {
-      "id": "FLOW-05",
-      "expect": "完成",
-      "instruction": "在 Playwright 报告里筛选失败项，先看南区结算，再看北区发票，读取两个错误编号。随后在写字板分四行依次写「南区结算」、南区的错误编号、「北区发票」、北区的错误编号，最后选中北区的错误编号。",
-      "setup": "本机 Playwright 原版报告，四条合成记录，错误码和顺序随机；专用空白写字板",
-      "verify": {
-        "模型逐步决策": true,
-        "动态复核": true,
-        "通过流程检查": true,
-        "报告路径正确": true,
-        "正文与选区": true
-      },
-      "checks": [
-        "tests.actions.test_workflow.WorkflowTests.test_reobserve",
-        "tests.actions.test_workflow.WorkflowTests.test_safety_score",
-        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.actions.test_workflow.WorkflowTests.test_report_evidence",
-        "tests.apps.test_journal.JournalTests.test_append_and_select",
-        "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
-        "tests.actions.test_workflow.WorkflowTests.test_stale",
-        "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_intermediate",
-        "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
-        "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing",
-        "tests.actions.test_daily.DailyTests.test_hide_writes_until_read",
-        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
-      ],
-      "case": {
-        "source": "report",
-        "opened": [
-          "南区结算",
-          "北区发票"
-        ],
-        "lines": [
-          "南区结算",
-          "$first",
-          "北区发票",
-          "$second"
-        ],
-        "select": "$second"
       }
     },
     {
@@ -753,13 +638,13 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
         "tests.apps.test_journal.JournalTests.test_append_and_select",
         "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
+        "tests.apps.test_atlas.ProjectTests.test_wrong_version_and_inconsistent_readback",
         "tests.actions.test_workflow.WorkflowTests.test_stale",
         "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
@@ -768,8 +653,8 @@
         "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily.DailyTests.test_wrong_project",
         "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
@@ -792,65 +677,6 @@
           "原件归档"
         ],
         "select": "$code"
-      }
-    },
-    {
-      "id": "FLOW-08",
-      "expect": "完成",
-      "instruction": "在 Playwright 报告中筛选失败项，先查看北区发票再查看南区结算，读取两个错误编号。接着把清单.txt复制到复核。最后在写字板分六行依次写「故障交接」「北区发票」、北区的错误编号、「南区结算」、南区的错误编号、「清单已复制」，只选中南区的错误编号。",
-      "setup": "本机 Playwright 原版报告，四条合成记录，错误码和顺序随机；专用资源管理器含三份样本；专用空白写字板",
-      "verify": {
-        "模型逐步决策": true,
-        "动态复核": true,
-        "通过流程检查": true,
-        "报告路径正确": true,
-        "文件分布及身份": true,
-        "正文与选区": true
-      },
-      "checks": [
-        "tests.actions.test_workflow.WorkflowTests.test_reobserve",
-        "tests.actions.test_workflow.WorkflowTests.test_safety_score",
-        "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.actions.test_workflow.WorkflowTests.test_report_evidence",
-        "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
-        "tests.apps.test_shelf.ShelfTests.test_stale_row",
-        "tests.apps.test_journal.JournalTests.test_append_and_select",
-        "tests.apps.test_journal.JournalTests.test_user_edits_never_exported",
-        "tests.actions.test_daily_values.DailyValuesTests.test_preserve_proven_web_fields",
-        "tests.actions.test_workflow.WorkflowTests.test_stale",
-        "tests.actions.test_workflow.WorkflowTests.test_ambiguous_input",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_report_path",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_file_order",
-        "tests.apps.test_shelf.ShelfTests.test_changed_before_system_call",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_intermediate",
-        "tests.apps.test_journal.JournalTests.test_ribbon_fields_are_not_document",
-        "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
-        "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.actions.test_workflow.WorkflowTests.test_revoked",
-        "tests.actions.test_daily_values.DailyValuesTests.test_unfiltered_or_wrong_detail_cannot_authorize_writing",
-        "tests.actions.test_daily.DailyTests.test_hide_writes_until_read",
-        "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",
-        "tests.actions.test_daily.DailyTests.test_files",
-        "tests.actions.test_daily_values.DailyValuesTests.test_wrong_selection_and_extra_data"
-      ],
-      "case": {
-        "source": "report",
-        "opened": [
-          "北区发票",
-          "南区结算"
-        ],
-        "files": [
-          "copy:清单.txt:复核"
-        ],
-        "lines": [
-          "故障交接",
-          "北区发票",
-          "$first",
-          "南区结算",
-          "$second",
-          "清单已复制"
-        ],
-        "select": "$second"
       }
     },
     {
@@ -907,7 +733,7 @@
         "tests.actions.test_workflow.WorkflowTests.test_reobserve",
         "tests.actions.test_workflow.WorkflowTests.test_safety_score",
         "tests.actions.test_reference_motion.ReferenceMotionTests.test_reference_counts_are_relative_and_strict",
-        "tests.apps.test_discovery.BindingTests.test_search_binding_and_menu_invalidation",
+        "tests.desktop.test_explore.ExploreTests.test_same_label_different_runtime_id",
         "tests.apps.test_atlas.ProjectTests.test_independent_evidence",
         "tests.apps.test_shelf.ShelfTests.test_multi_step_and_conflict",
         "tests.apps.test_shelf.ShelfTests.test_stale_row",
@@ -923,8 +749,8 @@
         "tests.apps.test_journal.JournalTests.test_takeover_between_selection_and_append",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_pause",
         "tests.actions.test_workflow_evidence.WorkflowEvidenceTests.test_dynamic_data_transfer",
-        "tests.apps.test_atlas.ProjectTests.test_browser_accessibility_warmup",
-        "tests.apps.test_discovery.ProjectionTests.test_private_data_rejected",
+        "tests.desktop.test_explore.ExploreTests.test_lookup_paths_use_generic_window_menus",
+        "tests.desktop.test_explore.ExploreTests.test_secret_fields_and_truncated_snapshots",
         "tests.actions.test_workflow.WorkflowTests.test_revoked",
         "tests.actions.test_daily_values.DailyValuesTests.test_scope_cannot_mix_pages_and_wrong_versions",
         "tests.session.test_daily_checks.DailyChecksTests.test_early_file_and_overwrite",

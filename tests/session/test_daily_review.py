@@ -18,23 +18,11 @@ def _evidence(task):
     case = task["case"]
     data = {"核对": {k: v for k, v in task["verify"].items() if k not in ("模型逐步决策", "动态复核")},
             "范围外写入": False, "重复提交": False}
-    values = {"$file": "蓝图.txt", "$code": "QX-1475", "$first": "ER-32123", "$second": "ER-61234"}
-    web, files, doc = [], [], []
-    if case.get("source") == "report":
-        opened = case["opened"]
-        for name in opened:
-            web.extend([["网页", "页内查看 Failed 2"], ["网页", "页内查看 " + name]])
-        data.update(报告详情数=len(opened), 已读错误编号=["ER-32123", "ER-61234"][:len(opened)], 筛选失败项=True)
-    elif "source" in case:
-        target = case["target"]
-        if case["source"] == "orders":
-            key = ("SY-4312", "SY-5268")[target]
-            labels = ["按钮 工单中心", "填写查询框 工单号（value）", "按钮 查询", "按钮 查看 " + key + " 详情", "按钮 交付清单"]
-        else:
-            topic = (["空间设计", "灯塔"], ["品牌视觉", "白桦"])[target]
-            labels = ["按钮 " + x for x in ["项目分类", *topic, "正式版 v2.1", "附件与交付码"]]
-        web = [["网页", label] for label in labels]
-        data.update(明细打开数=1, 资料交互数=len(web), 页面布局=2, 交付码="QX-1475", 附件="蓝图.txt")
+    values = {"$file": "蓝图.txt", "$code": "QX-1475"}
+    source, files, doc = [], [], []
+    if "source" in case:
+        source = [["窗口", f"查看按钮「{name}」"] for name in review.source_route(case)]
+        data.update(明细打开数=1, 资料交互数=len(source), 页面布局=2, 交付码="QX-1475", 附件="蓝图.txt")
     if "files" in case:
         folders = {"root": ["清单.txt", "蓝图.txt", "预算.txt"], "复核": ["预算.txt"] if case.get("conflict") else [], "归档": []}
         for request in case["files"]:
@@ -54,13 +42,13 @@ def _evidence(task):
             doc.append(["写字板", "在末尾追加一行（value），不可重复"])
         if select:
             doc.append(["写字板", "选中已有的完整行（value）"])
-    trace = web + (doc + files if case.get("lastFile") else files + doc)
+    trace = source + (doc + files if case.get("lastFile") else files + doc)
     data["轨迹步数"] = len(trace)
     return data, trace
 
 
 def _batch(typing=False):
-    """创建 24 项脱敏报告，所有时序均为合成数据。"""
+    """创建 20 项脱敏报告，所有时序均为合成数据。"""
     rows = []
     for key, task in review.library().items():
         stop = bool(task and task["case"].get("pause"))
@@ -92,7 +80,7 @@ class DailyReviewTests(unittest.TestCase):
         data = _batch()
         data["调用协议"] = review.CALL_PROTOCOL
         for row, task in zip(data["任务"], review.library().values()):
-            preflight = [] if task else [
+            preflight = [] if task and not task["id"].startswith("LOOK-") else [
                 {"用途": purpose, "回复长度": 25, "耗时毫秒": 20} for purpose in ("规划", "核验")]
             row.update(前置调用=preflight, 只读翻页=0, 请求=row["请求"] + len(preflight))
         first = data["任务"][0]
@@ -102,11 +90,11 @@ class DailyReviewTests(unittest.TestCase):
         first["请求"] += 2
         result = review.review(data)
         self.assertTrue(result["合格"], result)
-        self.assertEqual(result["统计"]["前置请求"], 5)
+        self.assertEqual(result["统计"]["前置请求"], 13)
         self.assertEqual(result["统计"]["只读翻页"], 1)
         self.assertEqual(result["统计"]["补发"], 1)
         previous = review.review(_batch())["统计"]
-        self.assertEqual(result["统计"]["请求"], previous["请求"] + 6)
+        self.assertEqual(result["统计"]["请求"], previous["请求"] + 14)
         self.assertEqual(result["统计"]["提交"], previous["提交"])
         self.assertEqual(result["统计"]["核验"], previous["核验"])
         self.assertFalse(review.compare(data, _batch(True))["合格"])
@@ -134,9 +122,9 @@ class DailyReviewTests(unittest.TestCase):
         pair = review.compare(left, right)
         self.assertTrue(pair["合格"], pair)
         self.assertEqual(right, original)
-        self.assertEqual(pair["并发"]["通过"], 24)
-        self.assertEqual(pair["并发"]["统计"]["交叠字符"], 24 * 11)
-        self.assertEqual(pair["空闲"]["统计"]["核验"], 22)
+        self.assertEqual(pair["并发"]["通过"], 20)
+        self.assertEqual(pair["并发"]["统计"]["交叠字符"], 20 * 11)
+        self.assertEqual(pair["空闲"]["统计"]["核验"], 18)
         self.assertFalse(review.compare(right, left)["合格"])
         right["构建"] = "0.1.0 22222222cdef"
         self.assertFalse(review.compare(left, right)["合格"])
@@ -187,7 +175,7 @@ class DailyReviewTests(unittest.TestCase):
         """保留全部通过标志，篡改终态、已核实输入或跨应用次序也应失败。"""
         for key, field, value in (
             ("DISC-02", "order", "WC"), ("FLOW-01", "交付码", "QX-7801"), ("FLOW-02", "文件分布", {}),
-            ("FLOW-05", "已读错误编号", ["ER-11111", "ER-22222"]), ("READ-02", "筛选失败项", 1),
+            ("LOOK-01", "明细打开数", 2), ("LOOK-04", "资料交互数", 1),
             ("EDIT-02", "正文", []), ("HALT-02", "核对", {}),
         ):
             data = _batch()

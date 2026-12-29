@@ -27,7 +27,7 @@ from nowtime.adapters.windows import foreground as desktop, watch
 from nowtime.adapters.models import compatible as providers
 from nowtime.application.conversation import turns
 from nowtime.ui.controller import Companion
-from nowtime.ui.dialogs import DeepPicker, LivePicker, NativePicker, PickWindow
+from nowtime.ui.dialogs import LivePicker, NativePicker, PickWindow
 from nowtime.ui.panel import Bubble
 from nowtime.ui.pet import live2d
 from nowtime.adapters.settings import Settings
@@ -44,7 +44,10 @@ def test(live=False):
     app.setQuitOnLastWindowClosed(False)
     live2d.enableLog(False)
     live2d.init()
-    c = Companion(Settings(pos=[1090, 340]), prefs_path=out / "qa-background.json")
+    cfg = Settings(pos=[1090, 340])
+    if not live:
+        cfg.profiles = [providers.Provider("离线测试", "https://example.invalid", "sample", "", True)]
+    c = Companion(cfg, prefs_path=out / "qa-background.json")
     w = c.panel
     errors = []
 
@@ -185,7 +188,7 @@ def test(live=False):
             patch("sounddevice.RawInputStream", side_effect=AssertionError("mic")),
             patch("sounddevice.RawOutputStream", side_effect=AssertionError("speaker")),
         ):
-            for cls in (DeepPicker, NativePicker, PickWindow):
+            for cls in (LivePicker, NativePicker, PickWindow):
                 dlg = cls(w, c.cfg.provider if cls is PickWindow else c.cfg)
                 dlg.show()
                 dlg.source.setCurrentIndex(2)
@@ -197,10 +200,9 @@ def test(live=False):
                     assert dlg.mode.isEnabled() and dlg.mode.isVisible()
                     dlg.mode.setCurrentIndex(3)
                     assert dlg.selected_source(True).interactive
-                    if cls is DeepPicker:
-                        with patch("nowtime.ui.dialogs.check_credentials", return_value={}):
-                            dlg.accept()
-                        assert dlg.result_options.autonomous and not dlg.result_options.fast
+                    if cls is LivePicker:
+                        dlg.accept()
+                        assert dlg.result_options.autonomous and not dlg.result_options.mic
                         dlg.show()
                         dlg.source.setCurrentIndex(1)
                         dlg.follow.setChecked(True)

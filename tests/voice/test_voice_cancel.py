@@ -146,13 +146,72 @@ class DeepCancellation(TestCase):
             self.enterContext(patch(target))
         self.c = owner()
         self.options = SimpleNamespace(
-            operate=True, autonomous=False, early=False, deep=True, provider=None, ocr=False
+            operate=True, autonomous=False, early=False, mic=True, local_only=True, provider=None, ocr=False
         )
         self.room = self.c.deep = DeepRoom(self.c, Mock(options=self.options))
         self.addCleanup(self.room.close)
         # Explicitly drain the same signal packets a delayed Qt event loop would receive.
         self.events = []
         self.room.signal.emit = lambda *args: self.events.append(args)
+
+    @patch("nowtime.application.modes.duplex.QSignalBlocker")
+    def test_manual_mute_and_reopen_keep_window_but_retire_old_speech(self, blocker):
+        """窗口共享期间关麦清除已排队定稿，重开不接受旧设备的回调。"""
+        c, room = self.c, self.room
+        c.session = room.s
+        c.session.source = object()
+        old = room.io
+        room.hear("onset", True)
+        room.hear("final", "点击目录")
+        Companion.listen(c, False)
+        self.deliver()
+        self.assertTrue(room.audio_off)
+        old.close.assert_called_once()
+        c.direct.assert_not_called()
+        c.disarm.assert_not_called()
+        self.assertFalse(room.closed.is_set())
+        with patch("nowtime.application.modes.duplex.DeepAudio") as device:
+            Companion.listen(c, True)
+            device.return_value.start.assert_called_once()
+            room.hear("final", "点击目录", source=old)
+            self.assertFalse(self.events)
+        c.session.source = None
+        Companion.listen(c, False)
+        c.disarm.assert_called_once()
+
+    @patch("nowtime.application.modes.duplex.QSignalBlocker")
+    def test_queued_device_error_cannot_mute_reopened_stream(self, blocker):
+        """旧设备出错后先关麦重开，再派送已排队的故障。"""
+        room, c = self.room, self.c
+        c.session = room.s
+        c.session.source = object()
+        old = room.io
+        room.hear("error", "旧设备故障", source=old)
+        self.assertTrue(c.stop.is_set())
+        Companion.listen(c, False)
+        old.wait_closed.return_value = True
+        c.stop = Event()
+        with patch("nowtime.application.modes.duplex.DeepAudio") as stream:
+            Companion.listen(c, True)
+            self.deliver()
+            stream.return_value.start.assert_called_once()
+            stream.return_value.close.assert_not_called()
+        self.assertFalse(room.audio_off)
+        self.assertFalse(c.stop.is_set())
+
+    @patch("nowtime.application.modes.duplex.QSignalBlocker")
+    def test_keyboard_only_never_creates_audio_or_remote_service(self, blocker):
+        """选择仅本机并保持关麦，连音频流和对话连接都不构造。"""
+        self.options.mic = False
+        with patch("nowtime.application.modes.duplex.DeepAudio") as device:
+            room = DeepRoom(self.c, Mock(options=self.options))
+            self.addCleanup(room.close)
+            room.begin()
+            device.assert_not_called()
+            self.assertIsNone(room.channel)
+            self.assertTrue(room.audio_off)
+            room.close()
+            room.join()
 
     def deliver(self):
         while self.events:
@@ -177,12 +236,12 @@ class DeepCancellation(TestCase):
         old = room.io
         old.wait_closed.return_value = False
         Companion.listen(c, True)
-        self.assertTrue(room.audio_failed)
+        self.assertTrue(room.audio_off)
         old.wait_closed.return_value = True
         with patch("nowtime.application.modes.duplex.DeepAudio") as create:
             Companion.listen(c, True)
             create.return_value.start.assert_called_once()
-        self.assertFalse(room.audio_failed)
+        self.assertFalse(room.audio_off)
         c.stop = Event()
         room.hear("error", "旧设备迟到", source=old)
         self.deliver()

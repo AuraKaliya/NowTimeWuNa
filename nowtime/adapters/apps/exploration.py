@@ -2,8 +2,6 @@
 
 import win32gui
 
-from nowtime.adapters.apps.browser import controls as browser, session
-from nowtime.adapters.apps.browser.discovery import WebSurface
 from nowtime.adapters.apps.explorer import controls as explorer
 from nowtime.adapters.apps.explorer.organize import FileSurface
 from nowtime.adapters.windows import foreground, input_focus
@@ -55,8 +53,7 @@ def bind(snapshot, words, stop):
     """先判定专用宿主，绝不把不受支持的浏览器、文件或专业应用降级为普通控件。"""
     if getattr(getattr(stop, "options", None), "canvas", False) and "画布" in words:
         from nowtime.adapters.windows.canvas import Canvas
-        if (hasattr(snapshot, "clients") or snapshot.capabilities or browser.is_browser(snapshot)
-                or session.find(snapshot.hwnd) or explorer.explorer(snapshot)):
+        if (hasattr(snapshot, "clients") or snapshot.capabilities or foreground.is_browser(snapshot) or explorer.explorer(snapshot)):
             raise DesktopError("画布操作只适用于单独授权的普通自绘窗口。")
         return {"画布": Canvas(snapshot, words, stop)}
     from nowtime.application.actions.object_surface import ObjectSurface, planned_command
@@ -68,8 +65,8 @@ def bind(snapshot, words, stop):
     for win in getattr(snapshot, "clients", (snapshot,)):
         if not win.hwnd or foreground._target(win.hwnd) != (win.pid, win.title):
             raise DesktopError("共享窗口已改变，请重新选择。")
-        if session.find(win.hwnd) or browser.is_browser(win):
-            name, port = "网页", WebSurface(win, words, stop)
+        if foreground.is_browser(win):
+            raise DesktopError("此窗口不支持后台操作，请改用逐步确认。")
         elif explorer.explorer(win):
             name, port = "文件", FileSurface(win, words, stop)
         elif win32gui.GetClassName(win.hwnd).lower() == "wordpadclass":

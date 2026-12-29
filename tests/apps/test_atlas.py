@@ -1,57 +1,43 @@
-"""陌生应用仅用合成视图与 DOM 替身，绝不打开浏览器或调用模型。"""
+"""以独立进程读数核对通用窗口操作，不访问系统桌面。"""
 
-from threading import Event
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from nowtime.adapters.apps.browser import explore
-from nowtime.core.observation import DesktopError
-from tests.apps.fixtures import atlas
 from tests.session.flows.daily_checks import _atlas
 
 
-def task(kind="orders", target=0):
-    """专用页面替身。模型动作只到命令边界，独立读数由测试单独改变。"""
-    data = atlas.Dataset(kind, target)
-    host = Mock(hwnd=18, title=data.title, fixture=data.html, launched_active=False)
-    host.measure.return_value = dict(clicks=0, inputs=0, opens=0, lines=[], unexpected=False)
-    return atlas.Atlas(data, host)
-
-
 class ProjectTests(TestCase):
-    """验证可见范围、查询授权和终态所需的交叉证据。"""
-
-    def test_browser_accessibility_warmup(self):
-        """初始 UIA 可能只有工具栏。仅补采缺项，取消须阻止下一次补采。"""
-        first = Mock(controls=())
-        button = Mock(role=50000)
-        button.name = "工单中心"
-        ready = Mock(controls=(button,))
-        stop, wait = Event(), Mock()
-        with (patch.object(explore.d, "_observe", side_effect=[first, ready, first]) as scan,
-              patch.object(explore.uia, "guard") as check):
-            current = explore._ready_snapshot(Mock(), 8, "button", "工单中心", stop, wait)
-            self.assertIs(current, ready)
-            wait.assert_called_once_with(80)
-            wait.side_effect = lambda _: stop.set()
-            with self.assertRaisesRegex(DesktopError, "已取消"):
-                explore._ready_snapshot(Mock(), 8, "button", "工单中心", stop, wait)
-            self.assertEqual(scan.call_count, 3)
-            self.assertEqual(check.call_count, 3)
-
     def test_independent_evidence(self):
-        """重复遍历、错误明细、缺少输入事件或伪造事件，即使读到正确答案也不能通过。"""
-        t = task()
-        def read():
-            """按面板提交的真实事件数及查询值独立核对读数。"""
-            rows = [{"回读": {}, "标识": "visit:1", "值": ""} for _ in range(4)]
-            rows.append({"回读": {}, "标识": "search:1", "值": t.data.query})
-            return _atlas(t, rows)["found"]
+        """操作轨迹和界面实测都要指向用户点名的同一张工单。"""
+        path = ["工单目录", "工单列表", "SY-5268", "交付目录", "交付清单详情"]
+        actual = dict(path=path, layout=1, activations=0, code="交付码 QX-7249", file="附件 预算.txt")
+        host = Mock()
 
-        sample = dict(clicks=4, inputs=1, opens=1, lines=t.data.expected, unexpected=False)
-        t.browser.measure.return_value = sample
-        self.assertTrue(read())
-        for change in (dict(opens=2), dict(lines=t.data.expected[:-1]), dict(unexpected=True),
-                       dict(inputs=0, clicks=5), dict(clicks=5)):
-            t.browser.measure.return_value = dict(sample, **change)
-            self.assertFalse(read())
+        def read(target=1, steps=path, **change):
+            """模拟走错对象、意外激活或未能独立确认的最后一步。"""
+            host.send.return_value = dict(actual, **change)
+            rows = [{"操作": f"查看按钮「{label}」", "回读": {"控件": []}, "值": ""} for label in steps]
+            return _atlas(host, rows, dict(source="orders", target=target))
+
+        self.assertTrue(read()["found"])
+        host.send.assert_called_once_with("read")
+        self.assertFalse(read(target=0)["found"])
+        self.assertFalse(read(steps=path[:-1])["found"])
+        self.assertFalse(read(activations=1)["found"])
+        self.assertFalse(read(path=path + path[-1:])["found"])
+
+    def test_wrong_version_and_inconsistent_readback(self):
+        """读到交付码也不能用草稿、相似项目或错位读数代替指定版本。"""
+        from tests.actions.benchmark import library
+        from tests.session.flows.daily_checks import verify
+        from tests.session.test_daily_checks import _sample
+
+        task = next(t for t in library("TASK-002")["tasks"] if t["id"] == "LOOK-03")
+        for index, other in ((1, "相邻分类"), (2, "另一项目"), (3, "草稿版详情")):
+            args = _sample(task)
+            args[1]["资料"].send.return_value["path"][index] = other
+            args[2][index]["操作"] = f"查看按钮「{other}」"
+            self.assertFalse(verify(*args)[0])
+        args = _sample(task)
+        args[1]["资料"].send.return_value["file"] = "附件 蓝图.txt"
+        self.assertFalse(verify(*args)[0])

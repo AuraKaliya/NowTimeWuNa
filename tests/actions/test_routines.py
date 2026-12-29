@@ -9,9 +9,8 @@ from unittest.mock import Mock, patch
 from nowtime.adapters.settings import Settings
 from nowtime.application import routines
 from nowtime.application.ports.actions import ActionResult
-from nowtime.application.ports.registry import resolve
 from nowtime.application.session import Options, Session
-from nowtime.core.observation import Activity, Capability, DesktopError
+from nowtime.core.observation import Activity, DesktopError
 from tests.apps.test_modeling import scene
 from tests.support.session_frames import SRC
 
@@ -62,12 +61,3 @@ class RoutineTests(TestCase):
             self.assertIn("无法保存", routines.manage(self.owner, "记住这次流程"))
         self.assertFalse(self.owner.session.routines)
         self.assertEqual(self.cfg.routines, [])
-
-    def test_second_provider(self):
-        """复用同一契约保存协作网页只读核对，不包含页面内容。"""
-        cap = Capability("协作浏览器", "local", 2, "不可保存", ("app_browser_checklist",), version=(1, 0))
-        snap = replace(self.frame.snapshot, capabilities=(cap,))
-        plan = resolve("actions").resolve_local(replace(self.frame, snapshot=snap), "检查协作窗口勾选状态")
-        candidate = routines.verified(plan, replace(self.result, action_id=plan.action_id))
-        self.assertNotIn("不可保存", str(candidate.export()))
-        self.assertEqual(routines.reuse(snap, "使用常用流程1", (candidate,)).action, plan.action)

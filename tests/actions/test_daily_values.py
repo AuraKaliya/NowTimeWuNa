@@ -9,7 +9,7 @@ from tests.actions import benchmark
 
 
 TASKS = {t["id"]: t for t in benchmark.library("TASK-002")["tasks"]}
-DATA = {"$file": "汇总.txt", "$code": "QC-4367", "$first": "X-3197", "$second": "X-6201"}
+DATA = {"$file": "汇总.txt", "$code": "QC-4367"}
 
 
 def grant(words, *ports):
@@ -22,25 +22,20 @@ def grant(words, *ports):
 
 
 def page(*lines):
-    """模拟浏览器只保留可见文本的投影，不携带地址或隐藏答案。"""
-    return {"网页": {"可见内容": list(lines)}}
+    """通用窗口只公开当前视图可见的文字。"""
+    return {"窗口": {"控件": [{"角色": "文本", "名称": line} for line in lines]}}
 
 
 def history(case):
     """依据预期来源生成带有替代编号、文件名的实际访问记录。"""
     trace, states = [], {}
-    if case.get("source") == "report":
-        for i, title in enumerate(case["opened"]):
-            trace.append({"应用": "网页", "操作": "页内查看 Failed2", "回读": {"可见内容": ["Failed"]}})
-            states = page("Desktop", title, "Error: 校验未通过，错误编号 " + DATA[("$first", "$second")[i]])
-            trace.append({"应用": "网页", "操作": "页内查看 " + title, "回读": states["网页"]})
-    elif "source" in case:
+    if "source" in case:
         if case["source"] == "orders":
             labels = ("工单中心 / " + ("SY-4312", "SY-5268")[case["target"]], "资料交付清单")
         else:
             labels = (("空间设计 / 灯塔", "品牌视觉 / 白桦")[case["target"]], "正式版 v2.1 附件")
         states = page(*labels, "交付码 " + DATA["$code"], "附件 " + DATA["$file"])
-        trace.append({"应用": "网页", "操作": "按钮 附件详情", "回读": states["网页"]})
+        trace.append({"应用": "窗口", "操作": "按钮 附件详情", "回读": states["窗口"]})
     return states, trace
 
 
@@ -88,21 +83,8 @@ class DailyValuesTests(unittest.TestCase):
             with self.subTest(trail=trail, version=version):
                 self.assertIsNone(daily.attachment(words, page(trail, version, "附件 汇总.txt")))
         mixed = page("工单中心 / AA-1148")
-        mixed["窗口"] = {"控件": [{"角色": "文本", "名称": "附件 汇总.txt"}]}
+        mixed["写字板"] = {"控件": [{"角色": "文本", "名称": "附件 汇总.txt"}]}
         self.assertIsNone(daily.attachment("查 AA-1148 的附件", mixed))
-
-    def test_preserve_proven_web_fields(self):
-        """查齐后不再引导回退。详情缺失、版本错误和非结构化浏览仍保留导航。"""
-        menu = [SimpleNamespace(app="网页")]
-        for key in ("LOOK-01", "LOOK-04", "READ-02", "FLOW-05", "FLOW-07"):
-            with self.subTest(key=key):
-                task = TASKS[key]
-                states, trace = history(task["case"])
-                guard = grant(task["instruction"], *states)
-                self.assertEqual(guard.planning_choices(states, menu, []), menu)
-                self.assertEqual(guard.planning_choices(states, menu, trace), [])
-                self.assertEqual(guard.planning_choices(page("版本档案"), menu, trace), menu)
-        self.assertFalse(daily.web_fields_ready("浏览项目版本", states, trace))
 
     def test_wrong_code_wrong_field_wrong_position(self):
         """工单号、页首时间和可见但顺序错误的真实值均无法写入。"""
@@ -147,21 +129,11 @@ class DailyValuesTests(unittest.TestCase):
 
     def test_no_prefix_or_reversed_answer(self):
         """部分编号、颠倒顺序或把别的可见文本当成读数都必须拒绝。"""
-        task = TASKS["READ-02"]
+        task = TASKS["LOOK-01"]
         states, trace = history(task["case"])
-        for answer in [["X-31", DATA["$second"]], [DATA["$second"], DATA["$first"]], ["Desktop"]]:
+        for answer in [["QC-43", DATA["$file"]], [DATA["$file"], DATA["$code"]], ["工单中心"]]:
             with self.subTest(answer=answer), self.assertRaises(ValueError):
-                grant(task["instruction"], "网页").answer(answer, states, trace)
-
-    def test_unfiltered_or_wrong_detail_cannot_authorize_writing(self):
-        """未筛选、错误标题及未查齐两项均在写入首行前阻断。"""
-        task = TASKS["FLOW-05"]
-        states, trace = history(task["case"])
-        wrong = dict(trace[1], 回读=page("其他报告", "错误编号 " + DATA["$first"])["网页"])
-        other = dict(trace[0], 操作="页内查看 Passed2")
-        for rows in [trace[1:], [trace[0], wrong, *trace[2:]], trace[2:], [trace[0], other, *trace[1:]]]:
-            with self.subTest(count=len(rows)), self.assertRaises(ValueError):
-                grant(task["instruction"], "网页", "写字板")._ready(states, rows)
+                grant(task["instruction"], "窗口").answer(answer, states, trace)
 
     def test_unknown_desktop_window(self):
         """陌生应用的数字需在目标项目标题同页出现。"""

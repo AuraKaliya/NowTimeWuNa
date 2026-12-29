@@ -20,7 +20,6 @@ class ControlFlow(TestCase):
     def setUp(self):
         """控件文字故意使用未登记的对象名。"""
         windows.ExploreTests.setUp(self)
-        self.enterContext(patch.object(exploration.session, "find", return_value=None))
         self.enterContext(patch.object(exploration.win32gui, "GetClassName", return_value="snow"))
         self.words = "让「夜光轮廓」处于勾选状态"
         self.goal = dict(navigate=False, writes=[dict(kind="toggle", name="夜光轮廓", value=True)])

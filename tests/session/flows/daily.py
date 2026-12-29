@@ -237,7 +237,7 @@ def startup(ref, idle, typing, open_target):
 
 def open_targets(stack, task, idle, interrupted):
     """授权只有新建专窗和合成数据，退出交给各自夹具。"""
-    from tests.apps.fixtures import atlas, reports, shelf, journal
+    from tests.apps.fixtures import shelf, journal
     spec = task["case"]
     def check():
         """一旦失焦，不再打开后续窗口。"""
@@ -251,8 +251,7 @@ def open_targets(stack, task, idle, interrupted):
         ports["窗口"] = stack.enter_context(Host("EXPLORE"))
     if "source" in spec:
         check()
-        ports["资料"] = stack.enter_context(reports.fixture() if spec["source"] == "report"
-                                            else atlas.fixture(spec["source"], target=spec["target"]))
+        ports["资料"] = stack.enter_context(Host({"orders": "ORDERS", "catalog": "CATALOG"}[spec["source"]]))
     if "files" in spec:
         check()
         ports["文件"] = stack.enter_context(shelf.fixture(spec.get("conflict", False)))
@@ -306,7 +305,7 @@ def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
         probe = Sentinel(ref, typing, idle, lambda: c.stop.set())
         probe.motion = typing
         probe.targets = tuple(p.hwnd for p in ports.values())
-        single = set(ports) == {"窗口"}
+        single = set(ports) in ({"窗口"}, {"资料"})
         with audit(c, task, idle, meter=meter, single_window=single) as state, probe.monitor():
             panel.entry.setPlainText(task["instruction"])
             if (not panel.go.isVisible() or not panel.go.isEnabled() or panel.go.objectName() != "send"
@@ -336,7 +335,7 @@ def execute(app, c, task, ports, ref, idle, typing, row, *, meter=None):
                 print("执行异常", row["执行异常"], flush=True)
             trace = engine.trace if engine else []
             reply = panel.last.toPlainText() if panel.last else ""
-            if single:
+            if set(ports) == {"窗口"}:
                 ok, details = check_wpf(task, ports["窗口"], reply, trace)
             else:
                 ok, details = daily_checks.verify(task, ports, trace, reply, paused)
@@ -400,7 +399,6 @@ def run(tasks, typing, *, suite=None, meter=None):
     from nowtime.ui.pet import live2d
     from nowtime.paths import PATHS
     from PySide6.QtCore import QLockFile
-    from nowtime.adapters.apps.browser.session import close_all
 
     idle = Idle(preparing_reference=True)
     cfg = Settings.load()
@@ -507,7 +505,6 @@ def run(tasks, typing, *, suite=None, meter=None):
         try:
             if c:
                 c.close()
-            close_all()
             if c and (c.session or any(t.is_alive() for t in c.threads) or not c.action_fence.released.is_set()):
                 raise Interrupted("测试批次仍有执行资源未退出。")
             lock.unlock()

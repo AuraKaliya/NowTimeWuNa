@@ -40,7 +40,7 @@ class ActionFence:
 
 
 class ExecutionContext:
-    """一次提交许可。子任务可以晚于调用方返回，仍归原动作。"""
+    """保存一次动作的提交许可、实际进度和执行结果。"""
 
     def __init__(self, action_id, stop, post, *, collaboration=None, validate=None):
         """限定可用的停止信号、动作标识及进度回调。"""
@@ -50,7 +50,6 @@ class ExecutionContext:
         self.on_commit = None
         self._lock = Lock()
         self.submission = "未发出"
-        self._children = []
         self._partial = ""
 
     def commit(self):
@@ -80,19 +79,6 @@ class ExecutionContext:
             self.commit()
         elif self.stop.is_set():
             raise DesktopError("当前动作已停止。")
-
-    def follow(self, future):
-        """登记浏览器线程中的实际工作。"""
-        self._children.append(future)
-
-    def drain(self):
-        """等待仍在运行的子任务退出，取消失败绝不等于退出。"""
-        for child in self._children:
-            try:
-                child.result()
-            except Exception:
-                # 原调用方已经报告失败，回收不改变原判定。
-                pass
 
     def progress_verified(self, count, total):
         """保存实际回读的增量数，发送次数和移动轨迹均不能用作证据。"""

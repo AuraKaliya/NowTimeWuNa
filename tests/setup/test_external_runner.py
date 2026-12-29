@@ -71,7 +71,7 @@ class ExternalRunnerTests(unittest.TestCase):
             needs = external.resources(key)
             self.assertIn("desktop", needs)
             self.assertNotIn("online", needs)
-            self.assertEqual("apps" in needs, key.startswith(("FILE-", "WEB-", "BLEND-")) or key == "COOP-05")
+            self.assertEqual("apps" in needs, key.startswith(("FILE-", "BLEND-")) or key == "COOP-05")
         self.assertEqual(external.resources("FILE-001"), ["desktop", "apps"])
         self.assertEqual(external.resources("BLENDER-001"), ["apps"])
         self.assertEqual(external.resources("LIVE-001"), ["online"])

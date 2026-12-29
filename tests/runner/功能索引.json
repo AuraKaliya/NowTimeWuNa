@@ -49,7 +49,7 @@
       "CheckDesktop.cmd"],
     "l1": ["tests.actions.test_reference_motion"],
     "l2": ["tests.desktop.test_background", "tests.actions.test_virtual_pointer", "tests.actions.test_background_effect"],
-    "tasks": ["WIN-*", "WEB-*", "PIX-04",
+    "tasks": ["WIN-*", "PIX-04",
       "RACE-04", "FILE-01"],
     "cases": ["FILE-001"]
   },
@@ -80,7 +80,7 @@
   "Launch": {
     "title": "应用后台启动与焦点保护",
     "skills": ["nowtime-apps", "nowtime-session"],
-    "paths": ["nowtime/adapters/windows/startup.py", "nowtime/bootstrap.py", "tests/apps/flows/real_*.py", "CheckRealApps.cmd"],
+    "paths": ["nowtime/adapters/windows/startup.py", "nowtime/bootstrap.py", "tests/apps/flows/real_*.py"],
     "l1": ["tests.apps.test_startup"],
     "l2": ["tests.apps.test_routing", "tests.session.test_session"],
     "tasks": ["DISC-*", "SORT-01", "LOOK-01"],
@@ -105,26 +105,15 @@
     "l2": ["tests.actions.test_routines", "tests.actions.test_worklist", "tests.actions.test_skills", "tests.actions.test_software", "tests.actions.test_teaching", "tests.actions.test_references"],
     "tasks": ["HALT-*", "COOP-*"]
   },
-  "WebTransfer": {
-    "title": "网页探索、报告读取与跨软件传递",
+  "Transfer": {
+    "title": "通用窗口探索与跨软件传递",
     "skills": ["nowtime-apps", "nowtime-desktop"],
-    "paths": ["nowtime/adapters/apps/browser/discovery.py", "nowtime/adapters/apps/browser/explore.py", "nowtime/adapters/apps/browser/session.py",
-      "nowtime/application/actions/daily*.py", "nowtime/application/actions/workflow.py", "tests/apps/fixtures/atlas.py",
-      "tests/apps/fixtures/reports.py", "tests/desktop/flows/*workflow*.py",
+    "paths": ["nowtime/application/actions/daily*.py", "nowtime/application/actions/workflow.py",
+      "tests/desktop/fixtures/*Panel.cs", "tests/desktop/flows/*workflow*.py",
       "tests/session/flows/daily*.py"],
     "l1": ["tests.actions.test_daily_values", "tests.actions.test_workflow_evidence", "tests.session.test_daily_checks"],
-    "l2": ["tests.actions.test_agent_flow", "tests.actions.test_daily", "tests.actions.test_workflow",
-      "tests.apps.test_discovery", "tests.apps.test_atlas"],
-    "tasks": ["READ-*", "LOOK-*", "FLOW-*", "HALT-*"]
-  },
-  "Browser": {
-    "title": "协作浏览器、独立标签页与网页动作",
-    "skills": ["nowtime-apps"],
-    "paths": ["nowtime/adapters/apps/browser/*", "tests/apps/fixtures/browser.py", "tests/apps/flows/*web*.py", "tests/apps/flows/real_browser.py"],
-    "l1": ["tests.apps.test_web_semantic"],
-    "l2": ["tests.apps.test_browser_controls", "tests.apps.test_web_actions", "tests.apps.test_discovery", "tests.apps.test_routing"],
-    "tasks": ["WEB-*", "READ-*", "LOOK-*",
-      "FLOW-05", "FLOW-08"]
+    "l2": ["tests.actions.test_agent_flow", "tests.actions.test_daily", "tests.actions.test_workflow", "tests.apps.test_atlas"],
+    "tasks": ["LOOK-*", "FLOW-*", "HALT-*"]
   },
   "Documents": {
     "title": "文档内容、追加写入和选区",
@@ -137,7 +126,7 @@
     "title": "资源管理器、文件操作与回读",
     "skills": ["nowtime-apps"],
     "paths": ["nowtime/adapters/apps/explorer/*", "tests/apps/fixtures/shelf.py", "tests/apps/fixtures/explorer.py",
-      "tests/apps/flows/*explorer*.py", "tests/apps/flows/live_file_tasks.py", "CheckRealApps.cmd"],
+      "tests/apps/flows/*explorer*.py", "tests/apps/flows/live_file_tasks.py"],
     "l1": ["tests.apps.test_file_tasks.FilePlanTests", "tests.apps.test_file_tasks.HiddenExtensionTests"],
     "l2": ["tests.apps.test_file_tasks.MoveTests", "tests.apps.test_organize", "tests.apps.test_explorer_controls", "tests.apps.test_shelf"],
     "tasks": ["FILE-*", "SORT-*", "FLOW-*"],
@@ -158,7 +147,7 @@
     "skills": ["nowtime-voice", "nowtime-deepseek"],
     "paths": ["nowtime/application/conversation/listening.py", "nowtime/application/conversation/interaction.py", "nowtime/application/conversation/local_intent.py", "nowtime/application/modes/duplex.py",
       "tests/duplex/flows/deep_overlap.py", "CheckDeepSeek.cmd"],
-    "l1": ["tests.duplex.test_listening", "tests.duplex.test_early_steps"]
+    "l1": ["tests.duplex.test_listening"]
   },
   "VoiceCancel": {
     "title": "旧话轮、审批和语音取消",
@@ -177,7 +166,7 @@
     "skills": ["nowtime-deepseek", "nowtime-voice"],
     "paths": ["nowtime/application/modes/duplex.py", "nowtime/adapters/audio/duplex.py",
       "tests/duplex/flows/*", "CheckDeepSeek.cmd"],
-    "l1": ["tests.duplex.test_listening", "tests.duplex.test_early_steps"],
+    "l1": ["tests.duplex.test_listening"],
     "l2": ["tests.duplex.test_deep_link", "tests.voice.test_deep_audio", "tests.providers.test_text_output", "tests.voice.test_voice_cancel"]
   },
   "Provider": {

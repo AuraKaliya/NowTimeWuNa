@@ -120,6 +120,16 @@ def foreground_root(hwnd):
         raise DesktopError("目标窗口已关闭，请重新选择。") from exc
 
 
+def is_browser(target):
+    """识别 Chromium 顶层与渲染子窗口，防止后台动作抢走用户焦点。"""
+    hwnd = getattr(target, "hwnd", None)
+    if not hwnd or not gui.IsWindow(hwnd):
+        return False
+    cls = gui.GetClassName(hwnd)
+    return (cls == "Chrome_RenderWidgetHostHWND" or cls.startswith("Chrome_WidgetWin_")
+            or gui.GetClassName(foreground_root(hwnd)).startswith("Chrome_WidgetWin_"))
+
+
 def _in_foreground(hwnd):
     foreground = gui.GetForegroundWindow()
     return foreground == hwnd or foreground == foreground_root(hwnd)

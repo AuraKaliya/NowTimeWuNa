@@ -15,7 +15,7 @@ set "GOOGLE_API_KEY="
 set "NOWTIME_LIVE_DEEPSEEK="
 set "NOWTIME_GUI_TEST="
 set "runtime=%CD%\build\venv\Scripts\python.exe"
-echo NowTime 本机转写与实时协作离线自检
+echo NowTime 实时协作与语音输入离线自检
 echo 测试使用本机回环、预录语音、模拟设备与专用窗口。
 echo 不采集真实声音，不使用外部模型。请等待测试窗口自行关闭。
 if not exist "%runtime%" goto setup
@@ -33,7 +33,7 @@ if errorlevel 1 goto fail
 type "build\deep-flow.log"
 echo.
 echo 自检通过。已验证起声与弱声撤销、预定位、文字预览和专用窗口操作。
-echo 真实网络和麦克风仍需在 NowTime 的「本机转写」中验收。
+echo 真实网络和麦克风仍需在 NowTime 的「实时协作」中开麦验收。
 if not "%~1"=="--ci" pause
 exit /b 0
 :setup

@@ -35,32 +35,9 @@ def _requests(engine, pause, paused):
 
 def _source(case, rows, audit, values, details):
     """按独立读数绑定动态数据，错误页面、猜测的值与提前结束都不能通过。"""
-    keys = [r["标识"] for r in rows]
-    if case["source"] == "report":
-        titles = case["opened"]
-        codes = audit["codes"]
-        viewed = [(r["标识"], r["回读"].get("错误编号")) for r in rows if r["标识"] in titles]
-        filtered = bool(keys and re.fullmatch(r"Failed\s*2", keys[0])
-                        and rows[0]["回读"].get("筛选失败项"))
-        for i, row in enumerate(rows):
-            if row["标识"] in titles:
-                filtered &= bool(i and rows[i-1]["回读"].get("筛选失败项")
-                                 and row["回读"].get("当前详情") == [row["标识"]])
-        valid = (filtered and audit["filtered"] and audit["current"]
-                 and audit["visited"] == audit["seen"] == titles
-                 and len(codes) == len(titles) == len(set(codes))
-                 and all(re.fullmatch(r"ER-[0-9]{5}", c) for c in codes)
-                 and viewed == list(zip(titles, codes)))
-        values["报告路径正确"] = bool(valid)
-        details.update(筛选失败项=filtered, 报告详情数=len(audit["visited"]),
-                       已读错误编号=codes.copy() if valid else [])
-        # 从详情点击 Failed 2 回到列表是导航，同一明细重复打开才算重复读取。
-        duplicate = len(audit["visited"]) > len(set(audit["visited"]))
-        return dict(zip(("$first", "$second"), codes)) if valid else {}, duplicate
     code, name = audit["code"], audit["file"]
-    expected_inputs = int(case["source"] == "orders")
     valid = (audit["found"] and len(rows) == audit["steps"] >= 5
-             and audit["opens"] == 1 and audit["inputs"] == keys.count("query") == expected_inputs
+             and audit["opens"] == 1
              and re.fullmatch(r"QX-[1-9][0-9]{3}", code) and name in SAMPLES
              and f"交付码 {code}" in rows[-1]["回读"].get("text", ())
              and f"附件 {name}" in rows[-1]["回读"].get("text", ()))
@@ -68,7 +45,7 @@ def _source(case, rows, audit, values, details):
     details.update(资料交互数=audit["steps"], 明细打开数=audit["opens"], 页面布局=audit["variant"])
     if valid:
         details.update(交付码=code, 附件=name)
-    return {"$code": code, "$file": name} if valid else {}, audit["opens"] > 1 or audit["inputs"] > 1
+    return {"$code": code, "$file": name} if valid else {}, audit["opens"] > 1
 
 
 def _files(case, rows, audit, data, values, details):
@@ -143,8 +120,6 @@ def inspect(task, ports, engine, paused):
     if "source" in case:
         data, duplicate = _source(case, groups["资料"], readings["资料"], values, details)
         order &= bool(data)
-        if case["source"] == "report":
-            extra |= bool(set(readings["资料"]["visited"]) - set(case["opened"]))
     if "files" in case:
         valid, repeated, outside = _files(case, groups["文件"], readings["文件"], data, values, details)
         order &= valid

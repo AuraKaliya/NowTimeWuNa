@@ -14,4 +14,4 @@ description: 修改 NowTime 对话面板、语音打断、任务编排、模型�
 - 更换模型服务时清空旧聊天输入上下文，单独保存非敏感偏好。收起窗口时关闭麦克风；退出使用 QApplication.exit 后释放 GL 和语音线程。QApplication.quit 可能被面板的 closeEvent 拦住。
 - 在 tests 的受控桌面测试中覆盖语音事件、连续长文本、旧回复、重复点击确认与关闭。仅在独立测试窗操作。运行 tests/session/flows/acceptance.py 默认禁用 HTTP、清空测试进程密钥并替换 providers.stream。避免提前导入函数别名导致替身失效，断言底层 transport 零调用。真实网络测试使用固定问候或受控假窗口。发现竞态时先保留能复现的事件顺序，再更新相关技能。
 
-在 `tests/apps/flows/real_picker.py` 验证独立浏览器按钮、欢迎页动作、共享控件文字选项和刷新后权限重置。默认仅显示自建窗口。Qt 等待后台任务时使用 `processEvents()` 配合短暂的 `sleep()`，避免连续 `QTest.qWait()` 阻塞 Python 工作线程。关闭程序回收独立浏览器。多应用流程见 [多应用技能](../nowtime-apps/SKILL.md)。
+用[离屏面板](../../../tests/session/flows/panel_preview.py)验证三个协作选项、只开麦、更换服务和刷新后权限重置。核对标题栏、按钮及授权文字在不同缩放下可见。Qt 等待后台任务时使用 processEvents() 配合短暂等待。多应用流程见[多应用技能](../nowtime-apps/SKILL.md)。

@@ -24,7 +24,7 @@ def suggest(owner, text, snap):
         if item.plugin().name == cap.provider:
             options.append(library.Skill(f"常用流程{i}", (item,)))
     options.extend(item for item in library.search(cfg, provider=cap.provider) if item not in options)
-    return tuple(item for item in options if item.generic or item.display or
+    return tuple(item for item in options if item.generic or
                  not (judge := getattr(item.steps[0].plugin(), "relevance", None)) or judge(item.steps, text) is not None)
 
 

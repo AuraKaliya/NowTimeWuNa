@@ -123,7 +123,7 @@ class WorkflowTests(TestCase):
         self.execute = self.enterContext(patch.object(background, "execute",
             side_effect=lambda snap, a, stop: stop.before_write()))
         self.enterContext(patch("nowtime.adapters.apps.explorer.controls.explorer", return_value=False))
-        self.enterContext(patch("nowtime.adapters.apps.browser.controls.is_browser", return_value=False))
+        self.enterContext(patch("nowtime.adapters.windows.foreground.is_browser", return_value=False))
 
     def begin(self):
         task = resolve("actions").resolve_local(self.start, "分别勾选显示行号、自动换行")
