@@ -127,25 +127,28 @@ class Followup:
 
 
 def _decision(data, *, paused):
-    """解析互斥的返回形态。只有非暂停状态的同目标更新能附带一个步骤。"""
+    """先核对关系和载荷类型。只有未暂停的同目标补充可以进入单步校验。"""
     kind = data.get("relation")
     if not isinstance(kind, str):
         raise ValueError("缺少本次输入与原目标的关系。")
-    if kind in {"update", "readonly"}:
-        if paused and set(data) == {"relation"}:
+    if set(data) != {"relation", "next"}:
+        raise ValueError("无法核对本次补充与下一步，未执行操作。")
+    value = data["next"]
+    if kind in {"pause", "end", "new", "progress", "ignore"} or (paused and kind in {"update", "readonly"}):
+        # 必须是 JSON null，不能把空对象、空字符串或额外步骤当作没有动作。
+        if value is None:
             return Followup(kind), None
-        if not paused and set(data) == {"relation", "next"}:
-            step = _action(data["next"])
-            if kind == "readonly" and step["type"] not in {"done", "clarify"}:
-                raise ValueError("只读补充只能给出答复或追问。")
-            return Followup(kind), step
-    elif kind in {"pause", "end", "new", "progress", "ignore"} and set(data) == {"relation"}:
-        return Followup(kind), None
-    elif kind in {"clarify", "aside"} or paused and kind == "resume":
-        key = "quote" if kind == "resume" else "text"
-        text = data.get(key)
-        if set(data) == {"relation", key} and isinstance(text, str) and 0 < len(text.strip()) <= 600:
-            return Followup(kind, text.strip()), None
+    elif kind in {"update", "readonly"}:
+        step = _action(value)
+        if kind == "readonly" and step["type"] not in {"done", "clarify"}:
+            raise ValueError("只读补充只能给出答复或追问。")
+        return Followup(kind), step
+    elif kind in {"clarify", "aside"} or (paused and kind == "resume"):
+        if kind == "resume":
+            # 恢复只接收引文。主线程还要在最新用户原话中核对它。
+            value = value["quote"] if isinstance(value, dict) and set(value) == {"quote"} else None
+        if isinstance(value, str) and 0 < len(value.strip()) <= 600:
+            return Followup(kind, value.strip()), None
     raise ValueError("无法核对本次补充与下一步，未执行操作。")
 
 

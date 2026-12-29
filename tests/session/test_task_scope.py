@@ -122,12 +122,72 @@ class TaskScopeTests(TestCase):
                     prompt = prompt[prompt.index("{"):]
                     item, end = json.JSONDecoder().raw_decode(prompt)
                     prompt = prompt[end:]
-                    self.assertIn("relation", item)
+                    self.assertEqual(set(item), {"relation", "next"})
                     relation, step = turns._decision(item, paused=False)
                     if step and step["type"] not in {"done", "clarify"}:
                         self.assertEqual(relation.kind, "update")
                         samples.append(step)
                 self.assertEqual(bool(samples), mode == "act")
+
+    def test_local_relations_have_no_model_step_or_generated_progress(self):
+        """本机判断进度、暂停和换目标，空下一步不能当作操作授权。"""
+        for kind in ("pause", "new", "end", "progress", "ignore"):
+            for paused in (True, False):
+                with self.subTest(kind=kind, paused=paused):
+                    result = turns._decision({"relation": kind, "next": None}, paused=paused)
+                    self.assertEqual(result, (turns.Followup(kind), None))
+                    for extra in ("已完成", {}, [], False, 0, {"type": "done", "text": "成功"},
+                                  {"type": "click", "id": 1}):
+                        with self.subTest(extra=extra), self.assertRaises(ValueError):
+                            turns._decision({"relation": kind, "next": extra}, paused=paused)
+
+    def test_reply_shape_and_phase_are_checked_before_dispatch(self):
+        """区分原生空值、文字、恢复原话和操作对象，字段完整且拒绝跨状态重放。"""
+        for kind in ("aside", "clarify"):
+            for paused in (True, False):
+                payload = {"relation": kind, "next": "  还有哪些例外？  "}
+                self.assertEqual(turns._decision(payload, paused=paused),
+                                 (turns.Followup(kind, "还有哪些例外？"), None))
+                for bad in (" ", "文" * 601, None, 1, {"type": "click", "id": 2}):
+                    with self.subTest(kind=kind, bad=bad, paused=paused), self.assertRaises(ValueError):
+                        turns._decision(dict(payload, next=bad), paused=paused)
+        for kind in ("update", "readonly"):
+            with self.assertRaises(ValueError):
+                turns._decision({"relation": kind, "next": None}, paused=False)
+            self.assertEqual(turns._decision({"relation": kind, "next": None}, paused=True),
+                             (turns.Followup(kind), None))
+            with self.assertRaises(ValueError):
+                turns._decision({"relation": kind, "next": {"type": "done", "text": "完成"}}, paused=True)
+        for invalid in ({"relation": "progress", "text": "已全部完成"},
+                        {"relation": "progress", "next": None, "text": "已全部完成"},
+                        {"relation": "new"}, {"relation": "new", "next": "null"},
+                        {"relation": "ignore", "next": None, "action": {}},
+                        {"relation": "resume", "next": "请继续"},
+                        {"relation": "resume", "next": {"quote": "请继续", "type": "click"}},
+                        {"relation": "resume", "next": {"quote": ""}}):
+            for paused in (True, False):
+                with self.subTest(invalid=invalid, paused=paused), self.assertRaises(ValueError):
+                    turns._decision(invalid, paused=paused)
+        with self.assertRaises(ValueError):
+            turns._decision({"relation": "resume", "next": {"quote": "请继续"}}, paused=False)
+
+    def test_paused_examples_have_no_action_and_keep_the_literal_quote(self):
+        """暂停时也只示范一种外层结构，恢复单独校验引文。"""
+        from nowtime.application.conversation import awareness
+
+        task = awareness.TaskContext("自主操作", "哪一份？")
+        policy = awareness.paused_messages("先别动", [], task)[0]["content"]
+        kinds = set()
+        while "{" in policy:
+            policy = policy[policy.index("{"):]
+            item, end = json.JSONDecoder().raw_decode(policy)
+            policy = policy[end:]
+            self.assertEqual(set(item), {"relation", "next"})
+            reply, step = turns._decision(item, paused=True)
+            self.assertIsNone(step)
+            kinds.add(reply.kind)
+        self.assertEqual(kinds, {"new", "end", "pause", "progress", "ignore", "aside",
+                                 "clarify", "update", "readonly", "resume"})
 
     def test_joint_reply_never_guesses_permission_from_a_naked_step(self):
         """首轮在线失败形态和混合输出均不得绕过授权校验。"""
@@ -178,7 +238,7 @@ class TaskScopeTests(TestCase):
             self.assertFalse(c.tasks)
         words = "换成浅色但先停"
         Companion.receive_audio(c, "final", FinalText(words, covers_onset=True))
-        req = c.answer({"relation": "pause"})
+        req = c.answer({"relation": "pause", "next": None})
         req.assert_called_once()
         self.assertEqual(req.call_args.args[1][-1]["content"].count(words), 1)
         self.assertTrue(c.session.goal.paused)
@@ -383,19 +443,19 @@ class TaskScopeTests(TestCase):
         c.speak("先别动")
         self.assertTrue(c.session.goal.paused)
         c.speak("保留最后一段")
-        check = c.answer({"relation": "update"})
+        check = c.answer({"relation": "update", "next": None})
         facts = json.loads(check.call_args.args[1][1]["content"])
         self.assertTrue(facts["用户明确暂停"])
         self.assertEqual(facts["待答问题"], "保留哪一段？")
         self.assertTrue(c.session.goal.paused)
         self.assertFalse(c.session.goal.question)
         c.speak("再把旁白保留")
-        c.answer({"relation": "resume", "quote": "现在恢复"})
+        c.answer({"relation": "resume", "next": {"quote": "现在恢复"}})
         self.assertTrue(c.session.goal.paused)
         self.assertFalse(c.tasks)
         self.assertEqual(self.read.call_count, 1)
         c.speak("可以按刚才说的做了")
-        c.answer({"relation": "resume", "quote": "可以按刚才说的做了"})
+        c.answer({"relation": "resume", "next": {"quote": "可以按刚才说的做了"}})
         self.assertTrue(c.session.goal.active)
         request = c.answer({"type": "clarify", "text": "片尾字幕保留吗？"})
         self.assertEqual(self.read.call_count, 2)
@@ -409,9 +469,9 @@ class TaskScopeTests(TestCase):
         c.submit("整理周报，别动归档页")
         c.answer({"type": "clarify", "text": "要整理哪些页？"})
         for utterance, reply in [
-            ("进展怎么样了", {"relation": "progress"}),
-            ("这会改变颜色吗？", {"relation": "aside", "text": "样式暂时无法核实。"}),
-            ("唔", {"relation": "ignore"}),
+            ("进展怎么样了", {"relation": "progress", "next": None}),
+            ("这会改变颜色吗？", {"relation": "aside", "next": "样式暂时无法核实。"}),
+            ("唔", {"relation": "ignore", "next": None}),
         ]:
             c.speak(utterance)
             c.answer(reply)
@@ -419,7 +479,7 @@ class TaskScopeTests(TestCase):
             self.assertEqual(c.session.goal.question, "要整理哪些页？")
             self.assertFalse(c.tasks)
         c.speak("归档页也整理")
-        c.answer({"relation": "clarify", "text": "原来要求保留归档页，现在也要改吗？"})
+        c.answer({"relation": "clarify", "next": "原来要求保留归档页，现在也要改吗？"})
         self.assertEqual(self.read.call_count, 5)
         self.assertFalse(c.session.goal.active)
         c.speak("不动归档，只整理当月的")
@@ -465,17 +525,37 @@ class TaskScopeTests(TestCase):
         c.on_message(old, "followup", turns.Followup("new"))
         self.assertTrue(c.session.goal.waiting)
         c.speak("停一下，后缀也保留，先别动")
-        c.answer({"relation": "pause"})
+        c.answer({"relation": "pause", "next": None})
         self.assertTrue(c.session.goal.paused)
         self.assertFalse(c.tasks)
         self.assertEqual(self.read.call_count, 3)
 
+    def test_local_progress_and_new_goal_are_applied_once(self):
+        """进度从本机回答，换目标要真正释放原授权并给出重新选择范围的提示。"""
+        c = self.host(operate=True, mic=True)
+        c.submit("整理这批插图，保留原文件")
+        c.answer({"type": "clarify", "text": "需要哪种格式？"})
+        original = c.session
+        c.speak("已经完成多少了")
+        c.answer({"relation": "progress", "next": None}).assert_called_once()
+        self.assertIs(c.session, original)
+        self.assertEqual(original.goal.question, "需要哪种格式？")
+        self.assertIn("还没有发起操作", c.panel.add.call_args.args[0])
+        self.assertFalse(c.tasks)
+        c.speak("先换个事情，帮我统计这段文字的字数")
+        c.answer({"relation": "new", "next": None}).assert_called_once()
+        self.assertIsNone(c.session)
+        self.assertTrue(original.closed.is_set())
+        self.assertIn("重新选择范围", c.panel.add.call_args.args[0])
+        self.assertFalse(c.tasks)
+        c.execute.assert_not_called()
+
     def test_new_goal_and_malformed_routes_cannot_use_original_source(self):
         """已授权现场可读，换目标和不合法回复不能执行、转移范围或批准动作。"""
         action = {"type": "click", "id": 1}
-        for reply in ({"relation": "new"}, {"relation": "end"}, action,
+        for reply in ({"relation": "new", "next": None}, {"relation": "end", "next": None}, action,
                       {"relation": "update"}, {"relation": "update", "next": action, "window": 999},
-                      {"relation": "resume", "quote": []}, {"relation": "aside", "text": ""},
+                      {"relation": "resume", "next": {"quote": []}}, {"relation": "aside", "next": ""},
                       {"relation": "update", "next": [action]}, {"relation": "readonly", "next": action},
                       *({"relation": kind, "next": action} for kind in ("pause", "new", "end", "aside", "ignore"))):
             with self.subTest(reply=reply):
@@ -582,7 +662,7 @@ class TaskScopeTests(TestCase):
             host.answer({"type": "clarify", "text": "要调整哪里？"})
         host.submit("只讲解如何调整设置")
         self.assertIsNone(host.session.feed)
-        request = host.answer({"relation": "aside", "text": "在格式菜单里调整。"})
+        request = host.answer({"relation": "aside", "next": "在格式菜单里调整。"})
         self.read.assert_called_once()
         self.assertIn("只读", request.call_args.args[1][0]["content"])
         self.assertFalse(host.session.goal.read_only)
