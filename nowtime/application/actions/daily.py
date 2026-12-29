@@ -240,6 +240,8 @@ def first_step(session, provider, frame, words, stop, post, fence):
         if not stop.is_set() and not session.closed.is_set():
             post("proposal", plan)
         return True
+    if frame.snapshot and frame.snapshot.capabilities and resolve("actions").objects.planner(frame.snapshot):
+        return False
     return run(session, provider, frame, words, stop, post, fence)
 
 

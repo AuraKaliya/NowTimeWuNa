@@ -7,6 +7,8 @@ from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Protocol
 
+from nowtime.application.ports.actions import ObjectTarget
+
 from nowtime.application.ports.registry import resolve
 from nowtime.core.actions import Plan
 from nowtime.core.observation import DesktopError, Frame, _control
@@ -20,6 +22,7 @@ class Assessment:
     plan: Plan | None = None
     reason: str = ""
     waiting: bool = False
+    occupied: bool = False
 
 
 class Goal(Protocol):
@@ -38,6 +41,7 @@ class Checkbox:
     identity: tuple
     checked: bool
     since: float
+    original: bool | None = None
 
     @staticmethod
     def locate(snap, label):
@@ -62,7 +66,7 @@ class Checkbox:
         if not activity or not activity.known:
             return Assessment(reason="等待输入状态稳定", waiting=True)
         if any(hwnd == identity[0] for hwnd, _ in activity.occupied):
-            return Assessment(reason="让出窗口")
+            return Assessment(reason="让出窗口", occupied=True)
         if checked == self.checked:
             return Assessment(satisfied=True)
         if activity.blocks(identity[0], self.since):
@@ -81,6 +85,7 @@ class StateGoal:
     original: object
     wanted: object
     since: float
+    require_coverage: bool = False
 
     @staticmethod
     def locate(snapshot, label):
@@ -121,6 +126,8 @@ class StateGoal:
 
     def inspect(self, frame):
         """检测到用户接管后仅核实目标是否满足，不再改回用户编辑的值。"""
+        if self.require_coverage and not _covered(frame.snapshot):
+            return Assessment(reason="可见控件摘要不完整", waiting=True)
         index, identity, node = self.locate(frame.snapshot, self.label)
         if identity != self.identity:
             return Assessment(reason="控件身份改变")
@@ -128,13 +135,153 @@ class StateGoal:
         if not activity or not activity.known:
             return Assessment(reason="等待输入状态稳定", waiting=True)
         if any(hwnd == identity[0] for hwnd, _ in activity.occupied):
-            return Assessment(reason="让出窗口")
+            return Assessment(reason="让出窗口", occupied=True)
         value = getattr(node, self.field)
         if value == self.wanted:
             return Assessment(satisfied=True)
         if value != self.original or activity.blocks(identity[0], self.since):
             return Assessment(reason="已让出，保留当前状态")
         return Assessment(plan=self.plan(frame.snapshot, index))
+
+
+def _covered(snap):
+    """仅按已检查完整可见树的窗口按名组合，摘要内唯一不能代表整个窗口。"""
+    return all(win.coverage == "可见范围" for win in getattr(snap, "clients", (snap,)))
+
+
+def catalog(frame):
+    """模型仅在可核验的自主操作现场使用目标协议。普通状态目标沿用现有读回契约。"""
+    if not frame or not frame.autonomous or not frame.snapshot:
+        return None
+    snap = frame.snapshot
+    if snap.capabilities and (found := resolve("actions").objects.planner(snap)):
+        return found
+    if (not snap.capabilities and snap.activity and snap.activity.known and not snap.activity.occupied
+            and _covered(snap)):
+        from nowtime.application.actions.targets import observed
+
+        fields = observed(snap)
+        names = {snap.controls[index-1].name for key, ids in fields.items()
+                 if key in ("set_checked", "expand", "collapse", "select", "set_range") for index in ids}
+        names.discard("")
+        if len(names) >= 2:
+            return "controls", None
+    return None
+
+
+def guidance(frame, combined):
+    """目标关系由公共层解释，业务特征及现场参数仅取自匹配的提供者。"""
+    found = catalog(frame)
+    if not found:
+        return "", None
+    provider, cap = found
+    if provider == "controls":
+        description, facts = (
+            '仅用于已明确要求的多个状态。feature 用 {"type":"set_checked","target":"完整唯一名称","checked":true}，'
+            '也可使用 expand、collapse 或 select 去掉 checked，或 set_range 将 checked 换为数值 value。不可包含点击或输入。', None)
+    else:
+        description, facts = provider.guide(cap)
+        if frame.image:
+            description += "当用户需要核对造型或外观时，可在 goals 对象的 items 同级添加 review 布尔值 true，完成后只读检查当前画面一次。"
+    where = "仅 relation 为 update 时把下述对象放入 next。" if combined else "直接返回下述单个 JSON 对象。"
+    return ("\n一次提议可独立验收的目标清单。" + where +
+            '外层格式 {"type":"goals","items":[]}。items 必须填入实际目标，每一项恰有 id 字符串、requires 字符串数组和 feature 对象三个字段。'
+            '按实际需要给1到4项，'
+            "每个 id 唯一，requires 只引用同批较早目标的 id。禁止脚本、额外字段和预先宣称完成。" + description), facts
+
+
+@dataclass(frozen=True)
+class ObjectGoal:
+    """只通过已登记的专用能力求出一个动作，保留原窗口、授权实例及单位。"""
+
+    label: str
+    binding: tuple
+    since: float
+    target: ObjectTarget
+
+    @staticmethod
+    def scope(snap, cap):
+        """版本号是宿主版本，修订号可随每步更新，由单步绑定再核对。"""
+        return snap.hwnd, snap.pid, cap.provider, cap.identity, cap.version, cap.unit_scale
+
+    def inspect(self, frame):
+        """当前效果必须来自同一个插件实例。未知状态不发命令。"""
+        snap = frame.snapshot
+        if not snap.activity or not snap.activity.known:
+            return Assessment(reason="等待输入状态稳定", waiting=True)
+        if snap.activity.occupied:
+            return Assessment(reason="让出窗口", occupied=True)
+        found = resolve("actions").objects.planner(snap)
+        if not found or self.scope(snap, found[1]) != self.binding:
+            return Assessment(reason="原软件授权或部件已变化")
+        plugin, cap = found
+        satisfied, action = self.target.assess(cap)
+        if satisfied:
+            return Assessment(satisfied=True)
+        if not action:
+            return Assessment(reason="等待前置结果", waiting=True)
+        if snap.activity.blocks(snap.hwnd, self.since):
+            return Assessment(reason="已让出，保留当前状态")
+        if action.get("type") != plugin.COMMAND:
+            raise DesktopError("目标不属于当前能力。")
+        plan = Plan(snap, action, resolve("actions").describe(snap, action), direct=True, object_action=True)
+        return Assessment(plan=plan)
+
+
+def _control_targets(frame, items):
+    """模型只能建议有当前身份和可回读值的普通控件，写入范围仍由原处理器检查。"""
+    result = []
+    for _, _, feature in items:
+        kind = feature.get("type")
+        extra = {"set_range": "value", "set_checked": "checked", "expand": "", "collapse": "", "select": ""}
+        if (not isinstance(kind, str) or kind not in extra or not isinstance(feature.get("target"), str)
+                or set(feature) != {"type", "target"} | ({extra[kind]} if extra[kind] else set())
+                or kind == "set_checked" and type(feature["checked"]) is not bool
+                or kind == "set_range" and (type(feature["value"]) not in (float, int)
+                                             or not -1e100 <= feature["value"] <= 1e100)):
+            raise DesktopError("只能给出可核对的控件状态。")
+        goal = StateGoal.create(frame, feature)
+        if (goal.original is None or not goal.identity[-1]
+                or any(prev.identity == goal.identity for prev in result)):
+            raise DesktopError("目标状态不明或重复。")
+        result.append(replace(goal, require_coverage=True))
+    return result
+
+
+def from_model(frame, action):
+    """先检查整组字段、数量、前向依赖和可行性，禁止执行可疑清单的有效前缀。"""
+    found = catalog(frame)
+    values = action.get("items")
+    if (not found or set(action)-{"review"} != {"type", "items"} or action["type"] != "goals"
+            or "review" in action and (type(action["review"]) is not bool or not frame.image or found[1] is None)
+            or not isinstance(values, list) or not 1 <= len(values) <= 4):
+        raise DesktopError("未授权目标清单或数量无效。")
+    provider, cap = found
+    items, indexes, dependencies = [], {}, []
+    for entry in values:
+        if not isinstance(entry, dict) or set(entry) != {"id", "requires", "feature"}:
+            raise DesktopError("目标字段无效。")
+        name, refs, feature = entry["id"], entry["requires"], entry["feature"]
+        if (not isinstance(name, str) or not name.strip() or len(name) > 32 or name in indexes
+                or not isinstance(refs, list) or any(not isinstance(r, str) or r not in indexes for r in refs)
+                or len(set(refs)) != len(refs) or not isinstance(feature, dict)):
+            raise DesktopError("目标重复、依赖无效或特征不完整。")
+        dependencies.append(tuple(indexes[r] for r in refs))
+        indexes[name] = len(items)
+        items.append((name, tuple(refs), feature))
+    if provider == "controls":
+        if len(items) < 2:
+            raise DesktopError("单项控件请走原有单步提议。")
+        goals = _control_targets(frame, items)
+    else:
+        scope = ObjectGoal.scope(frame.snapshot, cap)
+        goals = [ObjectGoal(target.label, scope, frame.created, target)
+                 for target in provider.compile_targets(cap, items)]
+    if len(goals) != len(items):
+        raise DesktopError("目标清单不完整。")
+    task = Worklist(Step(g, refs) for g, refs in zip(goals, dependencies))
+    task.check_appearance = action.get("review", False)
+    return task
 
 
 @dataclass
@@ -149,6 +296,7 @@ class Step:
     satisfied: bool = False
     reason: str = ""
     changed_after_verification: bool = False
+    taken: bool = False
 
     def observe(self, result):
         """曾经满足和当前满足分开记录。未知、占用或换对象不能当作已确认的状态变化。"""
@@ -164,13 +312,19 @@ class Worklist:
         """预先验证依赖，不接受向后的引用和循环。"""
         self.steps = tuple(steps)
         if not 1 <= len(self.steps) <= 12 or any(
-            any(not 0 <= j < i for j in step.requires) for i, step in enumerate(self.steps)
+            any(type(j) is not int or not 0 <= j < i for j in step.requires) for i, step in enumerate(self.steps)
         ):
             raise DesktopError("任务数量或依赖无效。")
+        for step in self.steps:
+            # 前置目标本身已满足也不能遮住更早的依赖失效。
+            step.requires = tuple(sorted(set(step.requires).union(*(self.steps[i].requires for i in step.requires))))
         self.current = None
         self.plan = None
         self.after = 0.0
         self.version = -1
+        self.waiting_for_user = False
+        self.detail = ""
+        self.check_appearance = False
 
     @property
     def complete(self):
@@ -213,17 +367,44 @@ class Worklist:
             return None
         self.version = frame.version
         self.current = self.plan = None
-        for step in self.steps:
+        self.waiting_for_user = False
+        resolved = set()
+        for index, step in enumerate(self.steps):
+            # 只在同一帧重新核实的用户前置成果上继续。保留每个后续目标原身份及原值。
+            goal = step.goal
+            deps = [self.steps[i] for i in step.requires]
+            if (isinstance(goal, (Checkbox, StateGoal)) and not step.issued and not step.retired
+                    and all(s.satisfied for s in deps) and any(
+                        i in resolved and isinstance(self.steps[i].goal, (Checkbox, StateGoal))
+                        and self.steps[i].goal.identity[:2] == goal.identity[:2] for i in step.requires)):
+                step.goal = replace(goal, since=frame.created)
             try:
                 result = step.goal.inspect(frame)
             except DesktopError:
                 result = Assessment(reason="待重新定位")
             if step.satisfied:
                 step.retired = True
+            previously_verified = step.verified_once
             step.observe(result)
             step.reason = result.reason
             if result.satisfied:
+                # 接管和完成也可能同时落在两次观察之间。仅同一授权窗口中原本未满足的前置项可解锁。
+                was_missing = ((isinstance(goal, StateGoal) and goal.original != goal.wanted)
+                               or (isinstance(goal, Checkbox) and goal.original is not None
+                                   and goal.original != goal.checked))
+                if (was_missing and not previously_verified and not step.issued and
+                        (step.taken or frame.snapshot.activity.blocks(goal.identity[0], goal.since))):
+                    resolved.add(index)
+                step.taken = False
                 continue
+            if result.occupied:
+                if any(s.taken and not s.satisfied for s in deps) and not step.issued and not step.retired:
+                    step.reason = "等待前置结果"
+                    continue
+                step.taken = True
+                if not step.issued and any(index in later.requires and not later.retired and not later.issued
+                                           for later in self.steps):
+                    self.waiting_for_user = True
             if result.reason:
                 if not result.waiting:
                     step.retired = True
@@ -239,13 +420,16 @@ class Worklist:
                 step.reason = "等待前置结果"
             elif self.current is None and result.plan is not None:
                 self.current, self.plan = step, result.plan
+        if self.complete and isinstance(self.steps[-1].goal, ObjectGoal):
+            planner, cap = resolve("actions").objects.planner(frame.snapshot)
+            self.detail = planner.summary(cap)
         return self.plan
 
     def status(self):
         """用户可见进度只使用已经核实的结果。"""
         count = sum(s.satisfied for s in self.steps)
         left = "，".join(f"「{s.goal.label}」{s.reason}" for s in self.steps if not s.satisfied and s.reason)
-        return f"已核实 {count}/{len(self.steps)} 项" + ("。" + left if left else "。")
+        return f"已核实 {count}/{len(self.steps)} 项" + ("。" + left if left else "。") + self.detail
 
     def review(self, frame):
         """等待较久时归还交互权，此后只能更新结果，不能恢复旧动作。"""
@@ -275,8 +459,8 @@ def checklist(frame, text):
         raise DesktopError("请列出不重复的显示选项，一轮最多十二项。")
     steps = []
     for i, name in enumerate(labels):
-        identity, _, _ = Checkbox.locate(frame.snapshot, name)
-        goal = Checkbox(name, identity, hit[2] == "勾选", frame.created)
+        identity, original, _ = Checkbox.locate(frame.snapshot, name)
+        goal = Checkbox(name, identity, hit[2] == "勾选", frame.created, original)
         steps.append(Step(goal, tuple(range(i)) if hit[1] == "依次" else ()))
     return Worklist(steps)
 
@@ -320,8 +504,13 @@ def advance(owner, frame, now):
     if item:
         owner.on_message(owner.generation, "proposal", item)
         return
-    if task.complete or (task.after and now - task.after > 3.5):
+    if task.complete or (task.after and now - task.after > 3.5 and not task.waiting_for_user):
         session.worklist = None
+        if task.complete and task.check_appearance:
+            if frame.image:
+                owner.on_message(owner.generation, "review_appearance", (frame, status))
+                return
+            status += "缺少可用画面，外观未核实。"
         owner.on_message(owner.generation, "result", status)
         if not task.complete and owner.session is session and not session.closed.is_set():
             session.review = task

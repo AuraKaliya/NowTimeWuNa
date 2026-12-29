@@ -137,7 +137,7 @@ class Room:
     def reset(self, case, hwnd):
         """还原本轮夹具创建的物体，重建与用户选择等价的单窗插件授权。"""
         bpy, addon = self.bpy, self.addon
-        if (case not in ("BLEND-01", "BLEND-02", "BLEND-03", "BLEND-04", "COOP-05")
+        if (case not in ("BLEND-01", "BLEND-02", "BLEND-03", "BLEND-04", "COOP-05", "FEATURES")
                 or not addon._belongs(hwnd) or self.case):
             raise ValueError("夹具身份无效")
         for obj in list(self.scene.objects):
@@ -166,7 +166,8 @@ class Room:
         self.case = case
         create = case in ("BLEND-01", "BLEND-04")
         # 授权由专用测试夹具建立。保留真实 HWND、真实定时器以及所有写入前复核。
-        addon._host = addon.Viewport(self.window, self.area, hwnd, False, modeling=create, transform=not create)
+        addon._host = addon.Viewport(self.window, self.area, hwnd, False, modeling=create,
+                                     parts=case == "FEATURES", transform=not create and case != "FEATURES")
         addon._host.tick()
         if not addon._host.last[-1][0]:
             raise ValueError("测试对象不可写")
@@ -187,7 +188,14 @@ class Room:
         writes = self.writes + self.view_writes
         selection = self.selected(self.peer if self.switched and not self.returned else self.cube)
         extra = bool(self.view_writes) or not selection or tuple(self.scene.cursor.location) != self.cursor
-        if self.case == "BLEND-01":
+        if self.case == "FEATURES":
+            host = self.addon._host
+            expected = {uid for uid, _ in host.parts.inventory()}
+            extra |= (ids != expected or bool(self.edited - ids) or not host.parts.verify(self.scene, self.layer)
+                      or any(after[key] != self.before[key] for key in original))
+            result = {"新增数": len(ids), "原选区保留": selection, "范围外变化": extra,
+                      "原视角保留": not self.view_writes, "变更物体次数": self.writes}
+        elif self.case == "BLEND-01":
             obj = next((x for x in self.scene.objects if x.session_uid in ids), None)
             r, height, sides = cylinder(obj)
             result = {"新增数": len(ids), "半径": r, "高": height, "边数": sides,

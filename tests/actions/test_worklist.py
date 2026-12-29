@@ -92,6 +92,31 @@ class WorklistTests(TestCase):
                 self.assertIn("等待前置结果", task.status())
             self.assertFalse(task.complete)
 
+    def test_model_state_goals_require_revalidation_in_same_window(self):
+        f = scene()
+        # 两个不同运行时身份仍在同一窗口。外部输入记录跨帧保留。
+        window = f.snapshot.clients[0]
+        second = replace(window.controls[0], name="自动换行", runtime_id=(2,), box=(31, 10, 50, 30))
+        snap = replace(window, controls=(*window.controls, second), activity=Activity(True), coverage="可见范围")
+        f = replace(f, snapshot=snap)
+        entries = [dict(id=key, requires=deps, feature=dict(type="set_checked", target=label, checked=True))
+                   for key, label, deps in (("a", "显示行号", []), ("b", "自动换行", ["a"]))]
+        task = worklist.from_model(f, dict(type="goals", items=entries))
+        partial = replace(f, snapshot=replace(snap, coverage="部分"))
+        with self.assertRaises(DesktopError):
+            worklist.from_model(partial, dict(type="goals", items=entries))
+        occupied = replace(snap, activity=Activity(True, ((snap.hwnd, "前台"),)))
+        self.assertIsNone(task.choose(replace(f, snapshot=occupied)))
+        updated = replace(snap, controls=(replace(snap.controls[0], checked=True), second),
+                          activity=Activity(True, entered=((snap.hwnd, f.created+.01),)))
+        follow = replace(f, snapshot=updated, version=2, created=f.created+.02)
+        self.assertEqual(task.choose(follow).action["id"], 2)
+        self.assertFalse(task.steps[0].issued)
+        with self.assertRaises(DesktopError):
+            worklist.from_model(f, dict(type="goals", items=[entries[0], dict(entries[1], feature=entries[0]["feature"])]))
+        with self.assertRaises(DesktopError):
+            worklist.from_model(f, dict(type="goals", items=[dict(entries[0], feature=dict(type="click", target="显示行号")), entries[1]]))
+
     def test_dependency_can_advance_on_verified_state(self):
         f = scene((True, False))
         task = checklist(f, "依次勾选显示行号、自动换行")
@@ -210,11 +235,25 @@ class WorkflowTests(TestCase):
         self.assertFalse(commits)
         self.assertEqual(self.owner.action_fence.last.submission, "未发出")
 
+    def test_completion_after_takeover_resumes_only_unfinished_dependent(self):
+        initial = scene(held=1)
+        self.feed.latest.return_value = initial
+        task = checklist(initial, "依次勾选显示行号、自动换行")
+        self.owner.on_message(1, "proposal", task)
+        task.after -= 5
+        self.sample(held=1, sequence=2)
+        self.assertIs(self.owner.session.worklist, task)
+        self.assertIsNone(task.plan)
+        self.sample((True, False), sequence=3)
+        self.assertEqual(self.owner.pending.action["id"], 2)
+        self.assertFalse(task.steps[0].issued)
+
     def test_late_user_completion_only_updates_observation(self):
         initial = scene(held=1)
         self.feed.latest.return_value = initial
         self.feed.history.return_value = ()
-        task = checklist(initial, "依次勾选显示行号、自动换行")
+        task = checklist(initial, "分别勾选显示行号、自动换行")
+        task.steps[1].retired = True
         c = self.owner
         c.on_message(1, "proposal", task)
         task.after -= 5

@@ -273,6 +273,38 @@ def _followup(self, reply):
         self.panel.add(note)
 
 
+def _review_appearance(owner, frame, status):
+    """只用原授权的新画面。评审失败仍报告已核实的操作，不恢复清单。"""
+    from nowtime.core.profiles import ProviderError
+
+    session = owner.session
+    provider = session.options.provider or owner.cfg.provider
+    question = owner.question
+    feed = session.feed
+
+    def review(stop, post):
+        """回包时核对原授权、对象修订及停止信号，迟到结果不能覆盖新任务。"""
+        try:
+            result = turns.review_appearance(provider, question, (frame.image,), stop)
+        except (ProviderError, ValueError):
+            result = None
+        if stop.is_set() or session.closed.is_set():
+            return
+        fresh = feed.latest(max_age=1.5)
+        if (not fresh or not fresh.snapshot or not session.owns(fresh.snapshot)
+                or fresh.snapshot.capabilities != frame.snapshot.capabilities):
+            post("result", "已执行，现场有变化，请重新核对外观和当前对象。")
+            return
+        if not result:
+            post("result", status + "未取得可用的外观判断。")
+            return
+        verdict = {"consistent": "可见外观吻合", "mismatch": "外观有偏差", "unclear": "外观待确认"}
+        post("result", status + verdict[result["verdict"]] + "。" + result["evidence"])
+
+    owner.activity = "核对外观…"
+    owner.work(review)
+
+
 def on_message(self, token, kind, value):
     """按代次核对工作结果并决定是否继续。"""
     if self.closing or token != self.generation or self.stop.is_set():
@@ -311,6 +343,9 @@ def on_message(self, token, kind, value):
             return
         self.session.worklist = value
         worklist.advance(self, self.session.feed.latest(max_age=1.5), monotonic())
+        return
+    if kind == "review_appearance":
+        _review_appearance(self, *value)
         return
     if kind == "check_activity":
         try:

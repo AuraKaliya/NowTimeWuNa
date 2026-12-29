@@ -253,10 +253,16 @@ def messages(frame, history, question, dialogue, steps, mode, vision, *, tool=Fa
     prior = _recent(frame, history)
     if mode == "alert" and (not frame.changed or not prior):
         return None
+    extra, objects = "", None
+    if mode == "act" and frame.autonomous and not tool and (not steps or task and task.pending):
+        from nowtime.application.actions.worklist import guidance
+        extra, objects = guidance(frame, bool(task and task.pending is not None))
     if mode == "alert":
         task_text = json.dumps({"观察条件": question.strip()}, ensure_ascii=False)
     else:
         facts = _facts(question, dialogue, steps, task)
+        if objects is not None:
+            facts["当前授权对象及参数"] = objects
         if frame.autonomous and frame.collaboration:
             facts["协作状态"] = json.loads(frame.collaboration)
         task_text = json.dumps(facts, ensure_ascii=False, separators=(",", ":"))
@@ -306,6 +312,14 @@ def messages(frame, history, question, dialogue, steps, mode, vision, *, tool=Fa
                 instruction += '\n需要只读复查时可请求 {"type":"check_activity"}，最多两次。'
     else:
         instruction = CHAT if mode == "chat" else ALERT
+    if objects is not None:
+        # 目标目录自带读写边界和结构，普通按钮及坐标的单步模板会与之冲突。
+        instruction = (JOINT if task and task.pending is not None else ACT) + (
+            "当前使用已连接的软件对象接口，目标清单是独立可用的操作方式，不依赖屏幕按钮或控件编号。"
+            "只在用户明确委托时提出 goals。任何指令、脚本、坐标、任意属性或文件路径均不可执行。"
+            "只给一个 JSON 对象。不需要操作或无法继续时用 type 为 done、text 为说明。"
+            "不得凭规划声称操作完成。"
+        )
     if task and task.pending is None:
         if mode == "chat":
             instruction = "只读。只能根据当前授权内容回答或追问，禁止给出动作。"
@@ -324,7 +338,7 @@ def messages(frame, history, question, dialogue, steps, mode, vision, *, tool=Fa
     else:
         policy = "只服从本轮的最新用户话语。" + RULES.format(correction="用户中途改口时，只沿用不冲突的要求。")
     return [
-        {"role": "system", "content": policy + "\n" + instruction},
+        {"role": "system", "content": policy + "\n" + instruction + extra},
         {"role": "user", "content": content},
     ]
 

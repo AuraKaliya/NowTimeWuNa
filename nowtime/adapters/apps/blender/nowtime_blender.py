@@ -3,12 +3,13 @@
 bl_info = {
     "name": "NowTime · 视口协作",
     "author": "NowTime",
-    "version": (0, 6, 0),
+    "version": (0, 7, 0),
     "blender": (5, 0, 0),
     "location": "3D View > Sidebar > NowTime",
     "category": "3D View",
 }
 
+from array import array
 import ctypes as c
 import json
 import math
@@ -413,16 +414,314 @@ def transformed(before, after, change):
             and _equivalent(transform_target(before, change), _vectors(after)))
 
 
+def _length(value, low, high):
+    """所有长度以场景内部单位表示，布尔、非有限值及极端细分均不可用。"""
+    if type(value) not in (int, float) or not low <= value <= high:
+        raise ValueError(f"特征尺寸需在 {low:.6g} 到 {high:.6g} 之间")
+    return value
+
+
+def _section(profile, z):
+    """沿已核对的外截面求给定高度的半径，禁止在截面外推算。"""
+    for (a, x), (b, y) in zip(profile, profile[1:]):
+        if a <= z <= b:
+            return x + (y - x) * ((z - a) / (b - a))
+    raise ValueError("接点超出轮廓")
+
+
+def _profile(spec):
+    """检查正向截面，底厚与径向壁厚分别限制，允许收颈和变径。"""
+    profile = spec["profile"]
+    if (not isinstance(profile, list) or not 2 <= len(profile) <= 16
+            or any(not isinstance(p, list) or len(p) != 2 for p in profile)):
+        raise ValueError("截面需要二至十六个高度、半径对")
+    height = _length(profile[-1][0], 0.001, 1000)
+    wall = _length(spec["wall"], height * .002, height * .25)
+    base = _length(spec["base"], height * .002, height * .4)
+    for i, (z, radius) in enumerate(profile):
+        _length(z, profile[i - 1][0] + height * .0001 if i else 0, height if i else 0)
+        _length(radius, wall * 1.3, height * 4)
+    return [*profile, *[[z, r-wall] for z, r in reversed(profile) if z > base],
+            [base, _section(profile, base)-wall]]
+
+
+def _rings(rows, sides, *, capped=True):
+    """连接有序截面，保留内外表面的方向，端面不使用重复中心点。"""
+    vertices = [p for ring in rows for p in ring]
+    faces = []
+    if capped:
+        faces.append(tuple(reversed(range(sides))))
+    for i in range(len(rows)-1 if capped else len(rows)):
+        a, b = i*sides, ((i+1) % len(rows))*sides
+        for j in range(sides):
+            k = (j+1) % sides
+            faces.append((a+j, a+k, b+k, b+j))
+    if capped:
+        faces.append(tuple(range(len(vertices)-sides, len(vertices))))
+    return vertices, faces
+
+
+def _circle(count):
+    """共用相同的环起点与绕向，便于按序回读。"""
+    return [(math.cos(math.tau*i/count), math.sin(math.tau*i/count)) for i in range(count)]
+
+
+def _path(spec, body):
+    """在原参考件的径向平面上计算双端弧线或单端变径曲线。"""
+    profile = body["profile"]
+    height = profile[-1][0]
+    r = _length(spec["radius"], height*.005, height*.2)
+    reach = _length(spec["reach"], r*2.2, height*2)
+    z0 = _length(spec["lo"], .01, .99)*height
+    z1 = _length(spec["hi"], .01, 2)*height
+    arc = spec["kind"] == "arc"
+    if z0 <= r or z0+r >= height or z1 <= z0 or arc and (z1+r >= height or z1-z0 <= r*2.5):
+        raise ValueError("接点、弧线间隙或末端高度无效")
+    x0 = _section(profile, z0) - body["wall"]*.45
+    if arc:
+        x1 = _section(profile, z1) - body["wall"]*.45
+        outside = (x0+x1)*.5 + reach
+        bend = min((z1-z0)*.47, (outside-max(x0, x1))*.93)
+        if bend <= r*1.1:
+            raise ValueError("曲率不足以容纳截面")
+    else:
+        # 两端采用相同的长度精度限制。变径比例可以更大，沿途截面仍须为正且避开内壁。
+        tip = _length(spec["tip"], height*.005, height*.2)
+        if 2*(z1-z0)*max(r, tip) >= reach**2:
+            raise ValueError("曲线过陡")
+    for i in range(33):
+        t = i/32
+        if arc:
+            # 用两段圆弧和相切直线分配行程，外伸加长时不压扁弯曲半径。
+            end = i > 16
+            j = 32-i if end else i
+            ref, level, sign = (x1, z1, -1) if end else (x0, z0, 1)
+            if j < 4:
+                yield ref+(outside-bend-ref)*j/4, level, sign, 0, r
+            elif j < 16:
+                a = (j-4)*math.pi/22
+                yield (outside-bend+bend*math.sin(a), level+sign*bend*(1-math.cos(a)),
+                       sign*math.cos(a), math.sin(a), r)
+            else:
+                yield outside, (z0+z1)/2, 0, 1, r
+        else:
+            yield x0+reach*t, z0+(z1-z0)*t*t, reach, 2*(z1-z0)*t, r+(tip-r)*t
+
+
+def feature_geometry(spec, body=None):
+    """输出有限的旋转和扫掠几何。模型不能传入顶点、路径名或可执行表达式。"""
+    if spec["kind"] == "revolve":
+        circle = _circle(64)
+        return _rings([[(r*x, r*y, z) for x, y in circle] for z, r in _profile(spec)], 64)
+    angle = math.radians(_length(spec["angle"], -360, 360))
+    ca, sa = math.cos(angle), math.sin(angle)
+    circle = _circle(24)
+    rows, inner = [], []
+    profile = body["profile"]
+    wall = body["wall"]
+    arc = spec["kind"] == "arc"
+    for i, (x, z, dx, dz, radius) in enumerate(_path(spec, body)):
+        length = math.hypot(dx, dz)
+        for factor, rings in ((1, rows),) if arc else ((1, rows), (.72, inner)):
+            ring = []
+            for c0, s in circle:
+                # 横向基向量与法向量的叉积沿曲线方向。
+                u, v = x - dz/length*s*radius*factor, c0*radius*factor
+                h = z + dx/length*s*radius*factor
+                if 0 <= h <= profile[-1][0]:
+                    surface = _section(profile, h)
+                    # 端面随参考件截面贴合。接点附近平滑消除偏移，远离接点仍按原路径扫掠。
+                    distance = min(i, 32-i) if arc else i
+                    if distance < 8:
+                        contact = surface - wall*.45
+                        if contact <= abs(v):
+                            raise ValueError("局部截面不足以容纳接点")
+                        t = distance/8
+                        u += (math.sqrt(contact*contact-v*v) - (_section(profile, min(z, profile[-1][0]))-wall*.45)) * (
+                            1 - t*t*(3-2*t))
+                    offset = math.hypot(u, v) - surface
+                    if offset < -.95*wall or (i == 0 or arc and i == 32) and offset > -.02*wall:
+                        raise ValueError("截面穿入内腔或接点未贴合外壁")
+                    if 12 <= i <= 20 and arc and offset < .35*radius:
+                        raise ValueError("中段与外壁没有足够间隙")
+                ring.append((u*ca-v*sa, u*sa+v*ca, h))
+            rings.append(ring)
+    return _rings(rows + inner[::-1], 24, capped=arc)
+
+
+_FIELDS = {"revolve": {"profile", "wall", "base"},
+           "arc": {"anchor", "angle", "lo", "hi", "reach", "radius"},
+           "branch": {"anchor", "angle", "lo", "hi", "reach", "radius", "tip"}}
+
+
+def check_feature(spec):
+    """只允许封闭字段集和短引用标识。修改只给出要变化的数值。"""
+    if not isinstance(spec, dict) or not isinstance(spec.get("kind"), str):
+        raise ValueError("特征类型无效")
+    name, kind = spec.get("id"), spec["kind"]
+    if (not isinstance(name, str) or not 1 <= len(name) <= 12
+            or not all(c.isalnum() or c in "_-" for c in name)):
+        raise ValueError("部件标识无效")
+    if kind == "adjust":
+        fields = spec.get("fields")
+        if (set(spec) != {"id", "kind", "fields"} or not isinstance(fields, dict) or not fields
+                or not set(fields) <= _FIELDS["branch"]-{"anchor"}):
+            raise ValueError("局部修改字段无效")
+        for value in fields.values():
+            _length(value, -2000, 2000)
+    elif kind not in _FIELDS or set(spec) != _FIELDS[kind] | {"id", "kind"}:
+        raise ValueError("未知特征或附加参数")
+    elif kind == "revolve":
+        _profile(spec)
+    else:
+        if not isinstance(spec["anchor"], str):
+            raise ValueError("缺少参考部件")
+        for key in _FIELDS[kind]-{"anchor"}:
+            _length(spec[key], -2000, 2000)
+
+
+def next_features(before, spec):
+    """先验证完整方案。只允许引用已建的主体，已存在部件不能覆盖或改绑。"""
+    check_feature(spec)
+    after = dict(before)
+    name = spec["id"]
+    if spec["kind"] == "adjust":
+        old = before.get(name)
+        if not old or old["kind"] == "revolve" or not set(spec["fields"]) <= set(old):
+            raise ValueError("当前只可修改已有扫掠件")
+        spec = {**old, **spec["fields"]}
+        if old == spec:
+            raise ValueError("参数没有改变")
+    elif (name in before or len(before) >= 4
+          or (spec["kind"] == "revolve" and before) or (spec["kind"] != "revolve" and not before)):
+        raise ValueError("每次共享可设计一个旋转主体和最多三个不同的扫掠件")
+    if spec["kind"] != "revolve":
+        ref = before.get(spec["anchor"])
+        if not ref or ref["kind"] != "revolve":
+            raise ValueError("缺少已核对的主体")
+        for key, other in before.items():
+            if key != name and other["kind"] != "revolve" and abs(
+                    (other["angle"]-spec["angle"]+180) % 360-180) < 45:
+                raise ValueError("相邻扫掠件角度过近")
+        feature_geometry(spec, ref)
+    after[name] = spec
+    return after
+
+
+def _buffers(points, faces):
+    """保留 Blender 的单精度坐标、面顺序和环绕方向，避免只核对数量。"""
+    return (array("f", (v for point in points for v in point)),
+            array("i", (v for face in faces for v in face)), array("i", map(len, faces)))
+
+
+def _same_buffer(items, key, expected):
+    """批量读取实际网格，外部调整了一个顶点也会使原方案失效。"""
+    actual = array(expected.typecode, [0])*len(expected)
+    items.foreach_get(key, actual)
+    return actual == expected
+
+
+def _mesh_ok(mesh, buffers):
+    """三维坐标、拓扑与绕向必须同时匹配闭合的设计网格。"""
+    points, loops, sizes = buffers
+    return (len(mesh.vertices)*3 == len(points) and len(mesh.loops) == len(loops)
+            and len(mesh.polygons) == len(sizes) and len(mesh.edges)*2 == len(loops)
+            and _same_buffer(mesh.vertices, "co", points)
+            and _same_buffer(mesh.loops, "vertex_index", loops)
+            and _same_buffer(mesh.polygons, "loop_total", sizes))
+
+
+class Parts:
+    """只持有一次授权生成的对象。撤销、改网格、换场景或改绑引用后停写。"""
+
+    def __init__(self, scene):
+        """固定根集合、游标和长度单位。原有工程物体从来不按名字查找。"""
+        self.root = scene.collection
+        self.point = tuple(scene.cursor.location)
+        self.units = (scene.unit_settings.system, scene.unit_settings.scale_length)
+        self.records = {}
+
+    def inventory(self):
+        """传回已验证的构造数据及本机身份，不暴露场景名称、路径或用户物体。"""
+        return [[uid, spec] for obj, mesh, uid, spec, buffers in self.records.values()]
+
+    def verify(self, scene, layer):
+        """从视图层回读原件和求值结果。任何一项不符都不能继续提交。"""
+        try:
+            if (scene.collection != self.root or tuple(scene.cursor.location) != self.point
+                    or self.units != (scene.unit_settings.system, scene.unit_settings.scale_length)):
+                return False
+            for obj, mesh, uid, spec, buffers in self.records.values():
+                if (obj.session_uid != uid or obj.data != mesh or mesh.users != 1 or obj.mode != "OBJECT"
+                        or obj.parent or obj.modifiers or obj.constraints or mesh.shape_keys or obj.children
+                        or obj.animation_data or mesh.animation_data or obj.users_collection != (self.root,)
+                        or obj.users_scene != (scene,) or not obj.visible_get(view_layer=layer)
+                        or not _mesh_ok(mesh, buffers)):
+                    return False
+                evaluated = obj.evaluated_get(layer.depsgraph)
+                if (not _mesh_ok(evaluated.data, buffers) or any(
+                        evaluated.matrix_world[i][j] != (self.point[i] if j == 3 else int(i == j))
+                        for i in range(3) for j in range(4))):
+                    return False
+            return True
+        except (ReferenceError, RuntimeError, AttributeError, ValueError, TypeError):
+            return False
+
+    def write(self, data, scene, layer, spec):
+        """一个命令只改变一件。修改保留对象和网格身份，其它对象、选区和相机不参与写入。"""
+        active = layer.objects.active
+        if active and active.mode != "OBJECT" or scene.library or not self.verify(scene, layer):
+            raise ValueError("当前作品或原场景已改变")
+        before = {part["id"]: part for uid, part in self.inventory()}
+        after = next_features(before, spec)
+        name = spec["id"]
+        feature = after[name]
+        points, faces = feature_geometry(feature, before.get(feature.get("anchor")))
+        buffers = _buffers(points, faces)
+        old = self.records.get(name)
+        if old:
+            obj, mesh, uid, _, previous = old
+            if buffers[1:] != previous[1:] or len(buffers[0]) != len(previous[0]):
+                raise ValueError("局部修改不能更换拓扑")
+            mesh.vertices.foreach_set("co", buffers[0])
+            mesh.update()
+        else:
+            mesh = data.meshes.new("NowTime " + name)
+            obj = None
+            try:
+                mesh.from_pydata(points, [], faces)
+                if mesh.validate():
+                    raise ValueError("网格无效")
+                mesh.update()
+                for poly in mesh.polygons:
+                    poly.use_smooth = len(poly.vertices) == 4
+                obj = data.objects.new(mesh.name, mesh)
+                obj.location = self.point
+                self.root.objects.link(obj)
+                uid = obj.session_uid
+            except Exception:
+                if obj is not None:
+                    data.objects.remove(obj, do_unlink=True)
+                if mesh.users == 0:
+                    data.meshes.remove(mesh)
+                raise
+        self.records[name] = obj, mesh, uid, feature, buffers
+        layer.update()
+        if layer.objects.active != active or not self.verify(scene, layer):
+            raise ValueError("操作已提交，未能核对网格和场景，请检查或撤销")
+
+
 class Viewport:
     """在 Blender 主线程内保存场景、区域和用户授予的能力。"""
 
     def __init__(self, window, area, hwnd, writable, *, render_check=False, modeling=False,
-                 selection=False, transform=False):
+                 selection=False, transform=False, parts=False):
         """只授权这一个区域，切换工程或工作区后失效。"""
         self.window, self.area, self.hwnd = window, area, hwnd
         import bpy
         self.version = list(bpy.app.version[:2])
-        if sum((writable, render_check, modeling, selection, transform)) > 1:
+        self.parts = Parts(window.scene) if parts and self.version[0] == 5 else None
+        if sum((writable, render_check, modeling, selection, transform, parts)) > 1:
             raise ValueError("每次只允许一种共享范围")
         self.selected = self.pose = None
         self.transform = transform
@@ -483,7 +782,7 @@ class Viewport:
                           percent=settings.resolution_percentage, start=scene.frame_start,
                           end=scene.frame_end, step=scene.frame_step)
         model = None
-        if self.modeling or self.selected:
+        if self.modeling or self.selected or self.parts:
             layer = w.view_layer
             if layer.as_pointer() != self.view_layer:
                 raise ValueError("视图层已改变")
@@ -495,14 +794,17 @@ class Viewport:
                     and self.selected == (obj.session_uid, obj.data.session_uid))
             self.pose = _pose(obj) if same else None
             model = (bool(same and self.transform and _can_transform(obj, w)), scale, self.pose)
-        if self.modeling:
+        if self.modeling or self.parts:
             position = tuple(w.scene.cursor.location)
             idle = (not w.modal_operators and not a.spaces.active.local_view and
                     (not active or active.mode == "OBJECT") and not w.scene.library)
+            if self.parts:
+                idle = idle and self.parts.verify(w.scene, layer)
             if self.result:
                 self.result["current"] = bool(idle and self.verify_mesh())
             model = (idle, scale, position, w.scene.collection.session_uid,
-                     self.result["current"] if self.result else None)
+                     self.result["current"] if self.result else None,
+                     self.parts.inventory() if self.parts else None)
         state = (active.session_uid if active else 0, active.mode if active else "NONE",
                  len(w.scene.objects), bool(overlay.show_stats), bool(overlay.show_overlays), render, model)
         if state != self.last:
@@ -553,7 +855,7 @@ class Viewport:
                                ready=bool(model and model[0]), scale=model[1] if model else None,
                                selection=bool(self.selected), transform=self.transform, pose=self.pose,
                                result=self.result, example=self.example, example_at=self.example_at,
-                               project=self.project()))
+                               project=self.project(), parts=self.parts.inventory() if self.parts else None))
 
     def apply(self, request, overlay):
         """不接收脚本、路径或任意属性。固定操作无需改变活动物体、模式或选区。"""
@@ -570,6 +872,24 @@ class Viewport:
             return
         foreground = _active()
         if not foreground or _belongs(foreground) or not _belongs(self.hwnd):
+            return
+        if self.parts:
+            if set(request) != {"id", "identity", "revision", "until", "part"} or not self.last[-1][0]:
+                return
+            import bpy
+            try:
+                check_feature(request["part"])
+                self.pending = (request["part"], deadline)
+                with bpy.context.temp_override(window=self.window, area=self.area):
+                    status = bpy.ops.nowtime.edit_part("EXEC_DEFAULT", True)
+                if "FINISHED" in status:
+                    self.sample()
+                    self.ack = [key, True] if self.last[-1][0] else None
+                    self.area.tag_redraw()
+            except (ValueError, RuntimeError, TypeError, ReferenceError):
+                self.ack = None
+            finally:
+                self.pending = None
             return
         if self.transform:
             if set(request) != {"id", "identity", "revision", "until", "change"} or not self.last[-1][0]:
@@ -682,6 +1002,26 @@ def register():
             host.created = add_mesh(bpy.data, host.window, spec, position)
             return {"FINISHED"}
 
+    class NOWTIME_OT_edit_part(bpy.types.Operator):
+        bl_idname = "nowtime.edit_part"
+        bl_label = "乌娜构造或修改单个部件"
+        bl_options = {"UNDO", "INTERNAL"}
+
+        def execute(self, context):
+            """进入 Blender 的撤销栈前再次核实权限、路由与现场。"""
+            host = _host
+            if not host or not host.parts or not host.pending or host.window != context.window:
+                return {"CANCELLED"}
+            spec, deadline = host.pending
+            host.pending = None
+            revision = host.revision
+            host.sample()
+            if (host.revision != revision or not host.last[-1][0] or len(context.window_manager.windows) != 1
+                    or not _background(host.hwnd) or perf_counter() >= deadline):
+                return {"CANCELLED"}
+            host.parts.write(bpy.data, host.window.scene, host.window.view_layer, spec)
+            return {"FINISHED"}
+
     class NOWTIME_OT_transform_selection(bpy.types.Operator):
         bl_idname = "nowtime.transform_selection"
         bl_label = "乌娜变换选中物体"
@@ -719,6 +1059,7 @@ def register():
         bl_label = "视口协作"
         mode: bpy.props.EnumProperty(items=[("READ", "只读", ""), ("CHECK", "只读检查渲染设置", ""),
                                            ("STATS", "视口统计", ""), ("MESH", "新增基础物体", ""),
+                                           ("PARTS", "设计本次新增部件", ""),
                                            ("SELECTION", "只读选中物体的变换", ""),
                                            ("TRANSFORM", "允许变换选中物体", ""),
                                            ("OFF", "关闭", "")])
@@ -739,7 +1080,8 @@ def register():
             try:
                 _host = Viewport(context.window, context.area, hwnd, self.mode == "STATS",
                                  render_check=self.mode == "CHECK", modeling=self.mode == "MESH",
-                                 selection=self.mode == "SELECTION", transform=self.mode == "TRANSFORM")
+                                 selection=self.mode == "SELECTION", transform=self.mode == "TRANSFORM",
+                                 parts=self.mode == "PARTS")
                 _host.tick()
                 if not bpy.app.timers.is_registered(_refresh):
                     bpy.app.timers.register(_refresh)
@@ -811,6 +1153,9 @@ def register():
                 if _host.modeling:
                     ui.label(text="允许在 3D 游标处新增基础物体")
                     ui.operator("nowtime.share_example", text="向乌娜示范选中形体的参数")
+                elif _host.parts:
+                    ui.label(text="共享并允许设计本次新增部件")
+                    ui.label(text="固定当前游标，移位或外部编辑后暂停")
                 elif _host.selected:
                     ui.label(text="允许变换授权时的选中物体" if _host.transform else "只读授权物体的位置、角度与比例")
                     if not _host.pose:
@@ -826,6 +1171,9 @@ def register():
                 ui.label(text="仅物体模式，添加到场景根集合")
                 ui.label(text="同一登录会话的本地程序可请求新增")
                 ui.operator("nowtime.viewport", text="共享并允许新增基础物体").mode = "MESH"
+                ui.label(text="将共享本次部件参数并允许本机程序")
+                ui.label(text="创建轮廓和修改本次新增的扫掠部件")
+                ui.operator("nowtime.viewport", text="共享并允许设计本次新增部件").mode = "PARTS"
                 ui.separator()
                 ui.label(text="只选中一个网格，附加位置、角度与比例")
                 ui.operator("nowtime.viewport", text="只读共享选中物体的变换").mode = "SELECTION"
@@ -836,7 +1184,8 @@ def register():
                 ui.label(text="附加相机是否已指定、尺寸与帧范围")
                 ui.operator("nowtime.viewport", text="只读共享视口与渲染设置").mode = "CHECK"
 
-    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_transform_selection, NOWTIME_OT_view, NOWTIME_OT_example,
+    _classes = (NOWTIME_OT_create_mesh, NOWTIME_OT_edit_part, NOWTIME_OT_transform_selection,
+                NOWTIME_OT_view, NOWTIME_OT_example,
                 NOWTIME_OT_study, NOWTIME_PT_view)
     for cls in _classes:
         bpy.utils.register_class(cls)

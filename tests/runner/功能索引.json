@@ -137,7 +137,7 @@
     "skills": ["nowtime-apps"],
     "paths": ["nowtime/adapters/apps/blender/*", "nowtime/application/actions/object_surface.py", "nowtime/application/actions/extensions.py",
       "tests/apps/fixtures/blender*.py", "tests/apps/flows/*blender*.py", "tests/session/flows/visual*.py"],
-    "l1": ["tests.apps.test_blender", "tests.apps.test_guidance", "tests.apps.test_blender_daily"],
+    "l1": ["tests.apps.test_feature_goals", "tests.apps.test_blender", "tests.apps.test_guidance", "tests.apps.test_blender_daily"],
     "l2": ["tests.apps.test_modeling", "tests.apps.test_blender_tasks", "tests.actions.test_object_surface"],
     "tasks": ["BLEND-*", "PRO-*"],
     "cases": ["BLENDER-001"]

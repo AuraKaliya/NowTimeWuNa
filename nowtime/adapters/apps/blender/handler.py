@@ -12,7 +12,7 @@ import pywintypes
 
 from nowtime.adapters.apps.blender.nowtime_blender import Channel, transform_target, transformed, validate_pose
 from nowtime.adapters.apps.blender.knowledge import PACK
-from nowtime.adapters.apps.blender import examples, modeling, transforms
+from nowtime.adapters.apps.blender import examples, features, modeling, transforms
 from nowtime.adapters.windows import foreground, input_focus, window_tree
 from nowtime.core.observation import Capability, DesktopError
 
@@ -131,7 +131,10 @@ def _decode(data):
     if (type(selection) is not bool or type(transform) is not bool or type(data.get("modeling", False)) is not bool
             or (selection and data.get("modeling")) or (not selection and (transform or data.get("pose") is not None))):
         raise DesktopError(_CHANGED)
-    if selection or data.get("modeling"):
+    design = data.get("parts") is not None
+    if design and (selection or data.get("modeling") or data.get("result") is not None):
+        raise DesktopError(_CHANGED)
+    if selection or data.get("modeling") or design:
         scale = data.get("scale")
         if (version[0] != 5 or data["writable"] or data.get("render") is not None
                 or type(data.get("ready")) is not bool or (scale is not None and
@@ -179,6 +182,15 @@ def _decode(data):
             output = (result["id"], result["uid"], result["current"])
             commands += (VERIFY,)
             state += "。最近新增物体的局部网格和位置" + ("仍吻合" if result["current"] else "待核对")
+    if design:
+        if data["ready"] and data["mode"] in ("OBJECT", "NONE"):
+            output = features.inventory(data["parts"], data["count"])
+            writes = (features.COMMAND,)
+            commands += writes
+            state += f"。允许设计本次新增部件，已核实 {len(output)} 件"
+        else:
+            paused = True
+            state += "。请核对游标、编辑状态及本次新增部件"
     example = ()
     if data.get("example") is not None:
         sample = data["example"]
@@ -218,7 +230,8 @@ class Blender:
 
     name = "Blender"
     knowledge = PACK
-    local_commands = tuple(modeling.NAMES) + tuple(transforms.NAMES)
+    planner = features
+    local_commands = tuple(modeling.NAMES) + tuple(transforms.NAMES) + (features.COMMAND,)
     teaching = "geometry"
     project_notes = staticmethod(project_notes)
     references = {".obj": examples.read_obj}
@@ -228,7 +241,7 @@ class Blender:
     suggest_parameters = staticmethod(modeling.suggest_parameters)
     reusable = tuple(modeling.NAMES) + (READ, CHECK)
     commands = {**{key: "创建" + name for key, name in modeling.NAMES.items()},
-                **transforms.NAMES, transforms.SELECTION: "检查选中物体",
+                **transforms.NAMES, features.COMMAND: "设计本次新增部件", transforms.SELECTION: "检查选中物体",
                 VERIFY: "检查刚才创建的物体", READ: "检查 Blender 视口", CHECK: "检查 Blender 渲染设置",
                 ON: "开启 Blender 视口统计", OFF: "关闭 Blender 视口统计"}
 
@@ -248,16 +261,22 @@ class Blender:
         cap = next((c for c in snap.capabilities if c.provider == self.name), None)
         if not cap and "blender" not in snap.title.casefold():
             return None
+        if cap and features.COMMAND in cap.writes:
+            return None
         return modeling.parse(text, cap) or transforms.parse(text, cap)
 
     def describe_local(self, action):
         """在预告中明确物体、尺寸和位置。"""
+        if action["type"] == features.COMMAND:
+            return features.describe(action)
         if action["type"] in transforms.NAMES:
             return transforms.label(transforms.spec(action))
         return "在 3D 游标处创建" + modeling.label(action)
 
     def apply_local(self, snapshot, capability, action, context):
-        """执行已由用户直接指定的有界几何操作。"""
+        """执行限定的本机参数操作或已通过清单校验的单个部件操作。"""
+        if action["type"] == features.COMMAND:
+            return self._dispatch(snapshot, capability, features.COMMAND, context, part=features.unpack(action))
         if action["type"] in transforms.NAMES:
             return self._dispatch(snapshot, capability, action["type"], context, change=transforms.spec(action))
         return self._dispatch(snapshot, capability, action["type"], context, modeling.spec(action))
@@ -289,7 +308,7 @@ class Blender:
             raise DesktopError("请直接说出建模要求。")
         return self._dispatch(snapshot, capability, command, context)
 
-    def _dispatch(self, snapshot, capability, command, context, mesh=None, *, change=None):
+    def _dispatch(self, snapshot, capability, command, context, mesh=None, *, change=None, part=None):
         """写入时限定同一版本和物理视口，不激活应用，不接管系统键鼠。"""
         try:
             _verify(snapshot)
@@ -321,7 +340,9 @@ class Blender:
                     until = perf_counter() + 0.8
                     data["request"] = dict(id=context.action_id, identity=capability.identity,
                                            revision=capability.revision, until=until)
-                    if mesh is not None:
+                    if part is not None:
+                        data["request"]["part"] = part
+                    elif mesh is not None:
                         data["request"]["mesh"] = mesh
                     elif change is not None:
                         data["request"]["change"] = change
@@ -330,13 +351,13 @@ class Blender:
                     context.before_write()
                     channel.write(data)
                 result = self._wait(channel, capability, context, until, command == ON, mesh=mesh,
-                                    pose=pose, change=change)
+                                    pose=pose, change=change, part=part)
                 input_focus.verify(before, input_focus.current(), snapshot.hwnd)
                 return result
         except (OSError, pywintypes.error, ValueError) as exc:
             raise DesktopError("Blender 协作连接不可用，请检查视口。") from exc
 
-    def _wait(self, channel, capability, context, until, wanted, *, mesh=None, pose=None, change=None):
+    def _wait(self, channel, capability, context, until, wanted, *, mesh=None, pose=None, change=None, part=None):
         """只读等待原请求的回执。取消尚未受理的请求，不重发或恢复旧命令。"""
         while perf_counter() < until + 0.2:
             canceled = context.wait(0.02)
@@ -348,6 +369,10 @@ class Blender:
                     ack = data.get("ack")
                     if ack == [context.action_id, True] and ack[1] is True:
                         current = _decode(data)
+                        if part:
+                            if not features.confirmed(capability, current, part):
+                                break
+                            return context.accepted(f"已核对部件「{part['id']}」和原有部件网格。", verified=True)
                         if change:
                             if (current.revision <= capability.revision or current.writes != capability.writes
                                     or current.unit_scale != capability.unit_scale
@@ -379,6 +404,8 @@ class Blender:
                         break
             except TimeoutError:
                 continue
+        if part:
+            raise DesktopError("部件操作结果未核实，请检查现场，勿重复创建或修改。")
         if change:
             raise DesktopError("物体变换结果未核实，请先检查选中物体，勿重复变换。")
         if mesh is not None:

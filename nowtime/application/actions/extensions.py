@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 from time import monotonic
 
-from nowtime.application.ports.actions import ObjectPlugin
+from nowtime.application.ports.actions import ObjectPlanner, ObjectPlugin
 from nowtime.core.actions import Plan
-from nowtime.core.observation import DesktopError, Group, Screen, Takeover
+from nowtime.core.observation import Capability, DesktopError, Group, Screen, Takeover
 
 
 class Objects:
@@ -27,6 +27,20 @@ class Objects:
         """只列出可由普通模型独立提出的命令。参数化写入由正式原话重建。"""
         return tuple(key for key in cap.available(activity) if (plugin := self.commands.get(key))
                      and plugin.name == cap.provider and key not in getattr(plugin, "local_commands", ()))
+
+    def planner(self, snap) -> tuple[ObjectPlanner, Capability] | None:
+        """只有单窗、显式写入授权、当前可用且唯一的内置目录才能提供组合目标。"""
+        if not snap or isinstance(snap, (Screen, Group)):
+            return None
+        found = []
+        for cap in snap.capabilities:
+            for key in cap.available(snap.activity):
+                plugin = self.commands.get(key)
+                planner = getattr(plugin, "planner", None)
+                if (planner and planner.COMMAND == key and key in cap.writes and not cap.paused
+                        and plugin.name == cap.provider and key in plugin.local_commands):
+                    found.append((planner, cap))
+        return found[0] if len(found) == 1 else None
 
     def observe(self, snap):
         """由观察线程只读调用。专业插件不扩大授权到整屏、组合或其它实例。"""

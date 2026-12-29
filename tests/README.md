@@ -160,3 +160,17 @@
 小检查随业务测试文件，测试类使用显式方法。用 unittest 断言或显式异常说明预期。检查提交前状态、实际生效、退出与资源释放。新故障先给出可复现步骤和失败依据。实现不能依赖其他测试类顺带提供的辅助函数。
 
 复杂场景在所属类别 `cases/<稳定编号>/case.json` 保存修订、目标、范围、执行目标和独立判据。以 [MOVE-001](apps/cases/MOVE-001/case.json) 和 [VISION-001](vision/cases/VISION-001/case.json) 为例。用例专属输入随用例维护，大型及受限资源采用外部版本和摘要。新用例需核对执行类型、隔离、失败恢复与范围，不能让声明扩大默认执行条件。多项结论共用一次执行时按运行编号取证，避免重复累计。发布验收另保存候选、计划修订、测试内容、脚本、输入与脱敏结果。
+
+
+### 分件规划与 Blender 验收
+
+离线使用 `Test.ps1 -Feature Blender` 和 `tests.actions.test_worklist`，检查新授权、状态目标、依赖、整组预检、接管和未知结果。真实模型需明确授权，单独使用 [分件实测入口](apps/flows/live_blender_features.py)。从仓库根执行，场景选项为 `cup`、`vase`、`jug` 或 `twin`。
+
+```powershell
+.\build\venv\Scripts\python.exe -B -X utf8 -m tests.apps.flows.live_blender_features --real-model --case jug
+.\build\venv\Scripts\python.exe -B -X utf8 -m tests.apps.flows.live_blender_features --real-model --case jug --desktop
+```
+
+第一条使用实际 Blender 后台进程，测试管道代替 Win32 传输。经真实模型和产品协议生成目标，使用插件写入。单独读取网格，检查封闭性、射线量得的腔深和底厚、附着干涉、间隙、修改量及受保护对象。摄影棚只复制本轮新物体，输出侧视、斜俯视及可打开的测试副本。向模型单独提交两图检查可见外观。最后移动一个顶点，验证原写权限暂停。保留失败轮次，区分规划、实际效果、视觉不符和连接异常。
+
+第二条只在桌面空闲时执行，使用真实测试窗、Watch、后台提交、Blender 主线程操作符与共享内存回执。起步前和操作间核对输入，发现接管即停止。只发合成要求和插件摘要，不上传窗口内容。计时从规划前起，到每次回读生效为止。桌面实测和后台测量各自独立，不将两个进程的几何当成同一作品。结果保存在本地发布测试的多目标建模专项中。

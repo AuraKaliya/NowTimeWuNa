@@ -129,7 +129,7 @@ class BlenderTask:
     @contextmanager
     def prepare(self, case_id):
         """每项单独建立授权，不把上一项的许可、选择或结果传给下一项。"""
-        if case_id not in CASES or self.case:
+        if case_id not in (*CASES, "FEATURES") or self.case:
             raise ValueError("未知或重叠的 Blender 用例")
         self.extra_writes = None
         self._send(case_id)
@@ -243,7 +243,7 @@ def batch():
 @contextmanager
 def fixture(case_id):
     """单项复测使用新实例。批量任务优先使用 batch。"""
-    if case_id not in CASES:
+    if case_id not in (*CASES, "FEATURES"):
         raise ValueError("未知 Blender 用例")
     with batch() as run, run(case_id) as task:
         yield task

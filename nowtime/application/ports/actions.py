@@ -75,10 +75,28 @@ class ObjectPlugin(Protocol):
 
 
 class LocalObjectPlugin(ObjectPlugin, Protocol):
-    """可选的本机参数扩展。只有用户原话或显式选择的常用流程可构造参数。"""
+    """参数必须来自本机校验过的原话、常用流程或单独授权的类型化目标。"""
 
     local_commands: tuple[str, ...]
 
     def parse_local(self, snap: Snapshot, text: str) -> dict | None: ...
     def describe_local(self, action) -> str: ...
     def apply_local(self, snapshot: Snapshot, capability: Capability, action, context) -> ActionResult: ...
+
+
+class ObjectTarget(Protocol):
+    """插件用可核对的目标状态决定是否需要一个新的有界动作。"""
+
+    label: str
+
+    def assess(self, cap: Capability) -> tuple[bool, dict | None]: ...
+
+
+class ObjectPlanner(Protocol):
+    """可选软件目标目录。业务参数、局部编辑和独立验收由相应适配器解释。"""
+
+    COMMAND: str
+
+    def guide(self, cap: Capability) -> tuple[str, list]: ...
+    def compile_targets(self, cap: Capability, items: list) -> tuple[ObjectTarget, ...]: ...
+    def summary(self, cap: Capability) -> str: ...
