@@ -22,6 +22,8 @@
 - [临时定位](duplex/test_listening.py)和[新帧唤醒](realtime/test_realtime.py)核对信号合并、无画面排队、过期撤销和同帧更新。未定稿时不提交任何界面操作。使用公开录音的复测入口见[语音技能](../.agents/skills/nowtime-voice/SKILL.md)。
 - [任务簿](actions/test_task_memory.py)覆盖保存字段、未决回执、重新授权、同名窗口替换和断流。[离屏面板](session/flows/panel_preview.py)以合成数据验证审阅、写入、重开、接续和删除。使用 [日常任务](actions/test_daily.py) 核对授权变化时的实际提交次数和回执归属。
 
+单目标的[回复契约](session/test_task_scope.py)逐个解析提示中的完整示例，拒绝缺少归属的裸动作。[转写](voice/test_voice.py)、[采集](voice/test_deep_audio.py)与[语音取消](voice/test_voice_cancel.py)分别核对识别段的时间基准、真实起声对应的样本位置和续句。测试时分开记录识别定稿、输入提交、模型归属、单步提交和目标实际响应，不能把提前报错作为耗时改善。
+
 用[模型上下文](realtime/test_awareness.py)、[工具请求](providers/test_deep_model.py)和[实时票据](native/test_native_tools.py)复测持续共享。验证最新有效帧无需重复采集、缺帧或遮罩变化后不拼入旧现场、只读请求不带自主操作说明、定稿前在途预读不能转成操作票据。用离线 HTTP 传输检查接收方、图文数量与分片回复。真实服务时延和识别效果单独验证。
 
 ## 分层按需测试

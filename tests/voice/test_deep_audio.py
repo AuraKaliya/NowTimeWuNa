@@ -147,6 +147,20 @@ class DeepAudioTests(unittest.TestCase):
         self.assertNotIn("internal fixture", self.events[0][1])
         self.mic.assert_not_called()
 
+    def test_final_coverage_uses_the_onset_in_pcm_samples(self):
+        """只标记起声后产生的词元，解码完成时刻和文本长度不作为依据。"""
+        decoder = self.mocks()
+        self.opening()
+        for number, covered in enumerate((False, True), 1):
+            self.audio._device("onset", True)
+            decoder.final_token_sample = (number - 1) * 320 + int(covered) * 160
+            decoder.feed.return_value = ("final", "一段文字")
+            self.audio._device("pcm", SILENCE * 2)
+            self.wait(lambda: len([1 for k, _ in self.events if k == "final"]) >= number)
+            text = [value for k, value in self.events if k == "final"][-1]
+            self.assertEqual(text, "一段文字")
+            self.assertIs(text.covers_onset, covered)
+
     def test_fast_onset_drops_stale_result_during_inference(self):
         decoder = self.mocks()
         entered, release = threading.Event(), threading.Event()

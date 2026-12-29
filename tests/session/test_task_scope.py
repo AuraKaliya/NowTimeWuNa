@@ -108,6 +108,35 @@ class TaskScopeTests(TestCase):
         self.addCleanup(host.link.end)
         return host
 
+    def test_joint_prompt_only_shows_complete_relation_objects(self):
+        """所有示例本身都能通过同一解析器，不能示范将动作放在最外层。"""
+        from nowtime.application.conversation import awareness
+
+        for mode, autonomous in (("chat", False), ("act", False), ("act", True)):
+            with self.subTest(mode=mode, autonomous=autonomous):
+                f = replace(frame(3), autonomous=autonomous)
+                task = awareness.TaskContext("只读" if mode == "chat" else "自主操作" if autonomous else "逐步确认", "哪个？")
+                prompt = awareness.messages(f, (), "最下面一项", [], [], mode, True, task=task)[0]["content"]
+                samples = []
+                while "{" in prompt:
+                    prompt = prompt[prompt.index("{"):]
+                    item, end = json.JSONDecoder().raw_decode(prompt)
+                    prompt = prompt[end:]
+                    self.assertIn("relation", item)
+                    relation, step = turns._decision(item, paused=False)
+                    if step and step["type"] not in {"done", "clarify"}:
+                        self.assertEqual(relation.kind, "update")
+                        samples.append(step)
+                self.assertEqual(bool(samples), mode == "act")
+
+    def test_joint_reply_never_guesses_permission_from_a_naked_step(self):
+        """首轮在线失败形态和混合输出均不得绕过授权校验。"""
+        for raw in ('{"type":"set_checked","id":1,"checked":true}', '{"type":"done","text":"完成"}',
+                    '{"type":"click","id":1}', '{"relation":"progress","next":{"type":"click","id":1}}',
+                    '{"relation":"new","relation":"update","next":{"type":"click","id":1}}'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                turns._decision(turns._object(raw), paused=False)
+
     def test_one_request_for_final_speech_and_next_action(self):
         """用户尚未说完不读屏，定稿后首个请求带最新证据，回复可直接生成待批动作。"""
         c = self.host(operate=True, mic=True)
@@ -134,6 +163,26 @@ class TaskScopeTests(TestCase):
         self.assertFalse(c.tasks)
         self.assertIsNotNone(c.pending)
         self.assertEqual(self.read.call_count, 2)
+        c.execute.assert_not_called()
+
+    def test_short_pause_and_final_correction_use_exactly_one_request(self):
+        """同一个待答问题经历多次停顿，最终只发出一次原话，不丢最后几个字。"""
+        from nowtime.application.ports.audio import FinalText
+
+        c = self.host(operate=True, mic=True)
+        c.submit("更改外观设置")
+        c.answer({"type": "clarify", "text": "选什么？"})
+        for kind, value in (("onset", True), ("partial", "换成浅色"), ("quiet", True),
+                            ("onset", True), ("partial", "换成浅色但"), ("quiet", True)):
+            Companion.receive_audio(c, kind, value)
+            self.assertFalse(c.tasks)
+        words = "换成浅色但先停"
+        Companion.receive_audio(c, "final", FinalText(words, covers_onset=True))
+        req = c.answer({"relation": "pause"})
+        req.assert_called_once()
+        self.assertEqual(req.call_args.args[1][-1]["content"].count(words), 1)
+        self.assertTrue(c.session.goal.paused)
+        self.assertFalse(c.tasks)
         c.execute.assert_not_called()
 
     def test_single_http_request_with_split_decision(self):

@@ -310,6 +310,51 @@ class DeepCancellation(TestCase):
         self.c.direct.assert_not_called()
         self.assertEqual(self.room.draft.prefix, "后台分析第一段")
 
+    def test_untimed_continuation_requires_progress_in_the_new_phrase(self):
+        """没有词元时间时，两次递进的短增量可补齐续句。"""
+        self.c.busy = False
+        for kind, value in [
+            ("onset", True), ("partial", "整理第一组"), ("quiet", True), ("onset", True),
+            ("partial", "整理第一组和"), ("partial", "整理第一组和二组"), ("quiet", True),
+            ("final", "整理第一组和二组"),
+        ]:
+            self.room.hear(kind, value)
+            self.deliver()
+        self.c.direct.assert_called_once_with("整理第一组和二组")
+
+    def test_final_that_covers_the_last_onset_completes_a_short_continuation(self):
+        """最后几个字和迟到的前半句长短可相同，以同一音频流上的时间为准。"""
+        from nowtime.application.ports.audio import FinalText
+
+        self.c.busy = False
+        for kind, value in [
+            ("onset", True), ("partial", "看右边的目录"), ("quiet", True), ("onset", True),
+            ("partial", "看右边的目录等"), ("partial", "看右边的目录等一下"), ("quiet", True),
+            ("final", FinalText("看右边的目录等一下", covers_onset=True)),
+        ]:
+            self.room.hear(kind, value)
+            self.deliver()
+        self.c.direct.assert_called_once_with("看右边的目录等一下")
+        self.assertFalse(self.room.draft.prefix)
+
+    def test_onset_cannot_be_covered_by_a_late_revision_of_old_audio(self):
+        """临时内容大幅重写不能证明最后一段音频已经被转成文字。"""
+        from nowtime.application.ports.audio import FinalText
+
+        self.c.busy = False
+        for kind, value in [
+            ("onset", True), ("partial", "选择"), ("quiet", True), ("onset", True),
+            ("partial", "选择右侧刚打开的面板"), ("quiet", True),
+            ("final", FinalText("选择右侧刚打开的面板", covers_onset=False)),
+        ]:
+            self.room.hear(kind, value)
+            self.deliver()
+        self.c.direct.assert_not_called()
+        self.assertTrue(self.room.draft.prefix)
+        self.room.hear("final", "暂停")
+        self.deliver()
+        self.c.direct.assert_called_once_with("暂停")
+
     def test_resume_then_revised_final_is_not_authorization(self):
         self.c.busy = False
         for kind, value in [

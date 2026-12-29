@@ -640,8 +640,11 @@ class Session:
                 deadline = now + 3.5
             elif now > deadline and not self.source.monitor:
                 raise ValueError("等待最新画面超时。")
-            if since != requested and hasattr(feed, "refresh"):
-                requested = since
+            # 刚开流时可能已请求过一次，但首帧与定稿仍处于同一时钟刻度。
+            # 首次看到旧帧时再唤醒一次，不降低时效要求，也不按轮询频率反复催采。
+            if hasattr(feed, "refresh") and (
+                    requested is None or requested[0] != since or not requested[1] and frame is not None):
+                requested = (since, frame is not None)
                 feed.refresh()
             self._arrival.wait(0.025)
         return None

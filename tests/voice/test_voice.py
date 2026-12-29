@@ -46,6 +46,20 @@ class VoiceTests(unittest.TestCase):
             mic.close()
             self.assertFalse(hasattr(mic, "say"))
 
+    def test_endpoint_time_uses_stream_origin_and_subtracts_preroll(self):
+        """段内时间归一到真实输入流样本。下一段没有词元时间时不能沿用旧值。"""
+        model = Mock()
+        model.is_ready.side_effect = [True, True, False] * 2
+        model.is_endpoint.return_value = True
+        model.get_result.return_value = "测试"
+        model.get_result_all.side_effect = [
+            Mock(start_time=2.4, timestamps=[0.28, 0.56]), Mock(start_time=4.8, timestamps=[])]
+        decoder = voice._Decoder(model, 16000)
+        self.assertEqual(decoder.feed(bytes(640)), ("final", "测试"))
+        self.assertEqual(decoder.final_token_sample, 44800)
+        self.assertEqual(decoder.feed(bytes(640)), ("final", "测试"))
+        self.assertIsNone(decoder.final_token_sample)
+
     def test_decoder_partial_and_final(self):
         model = Mock()
         model.is_ready.side_effect = [True, True, False] * 4

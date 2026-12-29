@@ -7,6 +7,7 @@ from collections import deque
 from time import monotonic
 
 from nowtime.adapters.audio import voice
+from nowtime.application.ports.audio import FinalText
 from nowtime.adapters.audio.duplex import RATE
 from nowtime.adapters.audio.pcm import NativeAudio
 
@@ -29,6 +30,7 @@ class DeepAudio:
         self._started = False
         self._listening = False
         self._generation = 0
+        self._received = self._onset_sample = 0
         self._queue: deque[tuple[int, float, bytes]] = deque()
         self._worker = threading.Thread(target=self._run, name="deep-local-asr", daemon=True)
 
@@ -51,6 +53,7 @@ class DeepAudio:
                     return
                 if self._observer:
                     self._observer(value)
+                self._received += len(value) // 2  # 单声道 int16，每个样本两字节
                 self._queue.append((self._generation, monotonic(), value))
                 self._cv.notify()
                 return
@@ -64,6 +67,7 @@ class DeepAudio:
                 self._listening = True
             if kind == "onset":
                 self._generation += 1
+                self._onset_sample = self._received
             self._emit(kind, value)
 
     def _run(self):
@@ -91,7 +95,10 @@ class DeepAudio:
                         self._finish(_LAG)
                         return
                     if result and generation == self._generation:
-                        self._emit(*result)
+                        kind, text = result
+                        if kind == "final" and generation and type(decoder.final_token_sample) is int:
+                            text = FinalText(text, covers_onset=decoder.final_token_sample > self._onset_sample)
+                        self._emit(kind, text)
         except Exception:
             self._finish("本地语音识别不可用，请检查识别模型及运行环境，必要时运行 Setup.ps1。")
 

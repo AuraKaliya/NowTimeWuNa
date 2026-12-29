@@ -146,6 +146,25 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(selected, fresh)
         self.assertEqual(history, (old,))
 
+    def test_initial_frame_on_the_final_tick_requests_a_newer_frame(self):
+        """开流时的唤醒可能先于首帧，首帧若仍等于定稿时刻需要再唤醒一次。"""
+        since = self.t
+        first = replace(frame(1), created=since)
+        second = replace(frame(2), created=since + 0.02)
+        self.feed.latest.return_value = None
+        samples = iter((first, second))
+
+        def refresh():
+            """只在请求新现场时交付一张合成帧。"""
+            self.feed.latest.return_value = next(samples)
+            self.s.receive("frame", None)
+
+        self.feed.refresh.side_effect = refresh
+        with patch.object(self.s._arrival, "wait", side_effect=lambda _: self.assertTrue(self.s._arrival.is_set())):
+            chosen, _ = self.s.frame_for_turn(threading.Event(), since)
+        self.assertEqual(chosen, second)
+        self.assertEqual(self.feed.refresh.call_count, 2)
+
     def test_stale_capture_cannot_be_used(self):
         self.feed.latest.return_value = None
         self.s.sample(self.t + 3)

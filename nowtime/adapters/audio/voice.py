@@ -57,7 +57,9 @@ class _Decoder:
         import numpy as np
 
         self._stream = self._model.create_stream()
-        self._stream.accept_waveform(self._rate, np.zeros(self._rate * 160 // 1000, dtype=np.float32))
+        self._padding = self._rate * 160 // 1000
+        self._stream.accept_waveform(self._rate, np.zeros(self._padding, dtype=np.float32))
+        self.final_token_sample = None
         self._previous = ""
 
     def feed(self, block: bytes) -> tuple[str, str] | None:
@@ -71,6 +73,13 @@ class _Decoder:
             m.decode_stream(s)
         text = m.get_result(s).strip()
         if m.is_endpoint(s):
+            # 时间戳相对识别段，起声相对麦克风流。先换到同一采样位置再重置识别段。
+            self.final_token_sample = None
+            if text and hasattr(m, "get_result_all"):
+                result = m.get_result_all(s)
+                stamps = result.timestamps
+                if isinstance(stamps, (list, tuple)) and stamps:
+                    self.final_token_sample = round((result.start_time + stamps[-1]) * self._rate) - self._padding
             m.reset(s)
             self._previous = ""
             return ("final", text) if text else None

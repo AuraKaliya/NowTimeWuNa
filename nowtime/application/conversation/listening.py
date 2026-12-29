@@ -6,6 +6,7 @@ from time import monotonic
 
 from nowtime.application import session as realtime
 from nowtime.application.conversation import local_intent
+from nowtime.application.ports.audio import FinalText
 
 
 class SpeechDraft:
@@ -35,20 +36,25 @@ class SpeechDraft:
         return (self.prefix + " " + text).strip()
 
     def revise(self, value):
-        """续说后的一次短补字仍可能来自前一句，暂不放行。"""
+        """停顿后先保留迟到的补字。连续增量可用于预检，实际提交要再核对定稿。"""
         words = self._combined(value)
         revised = words != self.partial
-        tail = words.removeprefix(self.before_pause)
-        if revised and not (self.resumed and len(tail) <= 4 and tail != words):
-            self.resumed = False
+        if self.resumed and revised:
+            # 无词元时间的输入须看到续段继续推进，不能只按字数区分旧尾音和新内容。
+            if self.partial != self.before_pause and words.startswith(self.partial):
+                self.resumed = False
         self.partial = words
         return words, revised
 
     def finish(self, value):
         """返回 None 表示仍在等续句，前半句不能作为正式指令。"""
         words = self._combined(value)
-        if self.resumed and words and realtime.command(words) == "direct":
-            self.prefix, self.partial = words[-2000:], ""
+        pending = self.resumed
+        if self.before_pause and isinstance(value, FinalText):
+            # 有音频时序就按最后一次起声核对。迟到的修订即使很长也不能唤醒旧指令。
+            pending = not value.covers_onset
+        if pending and words and realtime.command(words) == "direct":
+            self.prefix, self.partial, self.before_pause = words[-2000:], "", ""
             self.resumed = False
             self.joins += 1
             return None

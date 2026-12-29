@@ -135,7 +135,10 @@ def _decision(data, *, paused):
         if paused and set(data) == {"relation"}:
             return Followup(kind), None
         if not paused and set(data) == {"relation", "next"}:
-            return Followup(kind), _action(data["next"])
+            step = _action(data["next"])
+            if kind == "readonly" and step["type"] not in {"done", "clarify"}:
+                raise ValueError("只读补充只能给出答复或追问。")
+            return Followup(kind), step
     elif kind in {"pause", "end", "new", "progress", "ignore"} and set(data) == {"relation"}:
         return Followup(kind), None
     elif kind in {"clarify", "aside"} or paused and kind == "resume":
