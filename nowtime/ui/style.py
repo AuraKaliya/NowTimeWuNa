@@ -74,6 +74,12 @@ QFrame#choices {
     border:1px solid #D3DDF5; border-radius:16px;
 }
 QLineEdit#lookup {padding:4px 8px; font-size:13px; background:white;}
+QWidget#controlOptions {background:rgba(214,223,244,195); border-radius:12px;}
+QPushButton#controlChoice {border-radius:9px; font-size:14px; padding:6px 4px; color:#455575;}
+QPushButton#controlChoice:hover {background:rgba(255,255,255,148);}
+QPushButton#controlChoice:checked {background:#FFFFFF; border:1px solid #CAD5F2; color:#354FBE; font-weight:600;}
+QPushButton#controlChoice:focus {border:1px solid #5B70D9;}
+QLabel#controlNote {color:#334D86; font-size:13px; background:rgba(230,238,255,228); padding:9px 12px; border-radius:10px;}
 QPushButton#category {font-size:13px; padding:0; border-radius:9px; color:#506180;}
 QPushButton#category:hover {background:#EFF2FF;}
 QPushButton#category:checked {background:#DFE7FF; color:#314BBD; font-weight:600;}

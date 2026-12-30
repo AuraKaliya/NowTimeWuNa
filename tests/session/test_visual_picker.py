@@ -153,6 +153,7 @@ def check_picker():
             choice.ok.click()
             grant = choice.result_options
             assert grant.once and grant.mic and grant.provider == first and not grant.duplex
+            assert grant.foreground_control == bool(level)
             assert grant.operate == bool(level) and grant.auto == (level == 2)
             assert grant.autonomous == (level == 3) and not grant.source.vision
         # 选择接收方不能顺带开麦、确认连续音画或保留旧的操作许可。
@@ -215,23 +216,33 @@ def check_picker():
         options = d.result_options
         assert options.local_only and options.provider is None and options.duplex
         assert not options.mic and not options.alerts and not options.progressive and not options.early
-    # 普通浏览器仍是标准窗口，不得通过单窗、附加范围或视觉手势进入后台执行。
+    # 浏览器共用前台控制入口，原有宿主专用手势继续关闭。
     with (sources([(1, "浏览器"), (4, "绘图")]),
           patch.object(dialogs.desktop, "is_browser", side_effect=lambda s: s.hwnd == 1)):
         d = picker()
         revoked(d)
-        assert not d.ok.isEnabled()
-        d.accept()
-        assert d.result_options is None
+        assert d.ok.isEnabled() and "允许控制" in d.ok.text()
+        assert "前台" in d.rule.text() and "虚拟键鼠" in d.rule.text()
+        d.mode.access.button(0).click()
+        assert not d.mode.confirm.isVisible() and d.mode.currentIndex() == 0
+        d.mode.access.button(1).click()
+        assert d.mode.confirm.isVisible() and d.mode.currentIndex() == 1
+        d.mode.policy.button(1).click()
+        assert d.mode.currentIndex() == 2 and d.ok.isEnabled()
+        d.mode.policy.button(2).click()
+        d.ok.click()
+        assert d.result_options.autonomous and d.result_options.foreground_control
+        d = picker()
         d.source.setCurrentIndex(2)
+        assert not d.mode.currentIndex() and not d.mode.confirm.isVisible()
         d.mode.setCurrentIndex(3)
-        assert d.ok.isEnabled()
         d.peers[0].setCurrentIndex(1)
-        assert not d.ok.isEnabled()
+        assert d.ok.isEnabled() and d.selected_source(False).peers[0].hwnd == 1
         d.mode.setCurrentIndex(1)
         assert d.ok.isEnabled()
         d.ok.click()
-        assert not d.result_options.autonomous and not d.result_options.source.peers
+        assert d.result_options.foreground_control and not d.result_options.autonomous
+        assert not d.result_options.source.peers
     app.processEvents()
     if errors:
         raise errors[0]

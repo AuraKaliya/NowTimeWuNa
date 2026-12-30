@@ -8,6 +8,7 @@ import win32process
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QDialog,
     QFileDialog,
@@ -442,6 +443,71 @@ class Sources(SourceChoice):
         self.hint()
 
 
+class ControlChoice(QWidget):
+    """把是否可操作与何时确认分开展示，统一向会话提交一个选择。"""
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self):
+        """新建共享默认只读。切入控制时先选逐步确认。"""
+        super().__init__()
+        layout = box(self, True, 8)
+        self.access = self._row(layout, "协作权限", ("只读", "控制"))
+        self.confirm = QWidget()
+        options = box(self.confirm, True, 6)
+        options.addWidget(label("何时确认", "option"))
+        self.policy = self._row(options, "何时确认", ("逐步确认", "导航免确认", "自主操作"))
+        self.details = label("", "sub", True)
+        options.addWidget(self.details)
+        layout.addWidget(self.confirm)
+        self.access.idClicked.connect(self._permission)
+        self.policy.idClicked.connect(self._approval)
+        self.setCurrentIndex(0)
+
+    def _row(self, layout, title, names):
+        """同组按钮互斥，保留键盘焦点与辅助功能名称。"""
+        row = QWidget()
+        row.setObjectName("controlOptions")
+        row.setAttribute(Qt.WA_StyledBackground)
+        buttons = box(row, gap=4, margins=(4, 4, 4, 4))
+        group = QButtonGroup(self)
+        for index, name in enumerate(names):
+            button = btn(title + " · " + name, text=name, kind="controlChoice", check=True)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            group.addButton(button, index)
+            buttons.addWidget(button, 1)
+        layout.addWidget(row)
+        return group
+
+    def _permission(self, index):
+        """重新授权时不沿用此前的免确认级别。"""
+        self.setCurrentIndex(max(1, self._mode) if index else 0)
+
+    def _approval(self, index):
+        """只在允许控制时响应确认规则切换。"""
+        if self._mode:
+            self.setCurrentIndex(index + 1)
+
+    def currentIndex(self):
+        """保持已有模型、共享期限与协作窗口共用的四种授权组合。"""
+        return self._mode
+
+    def setCurrentIndex(self, mode):
+        """同步设置、按钮和说明，完成更新后只通知一次。"""
+        if mode not in range(4):
+            raise ValueError("未知的协作权限")
+        previous = getattr(self, "_mode", None)
+        self._mode = mode
+        self.access.button(int(bool(mode))).setChecked(True)
+        self.policy.button(max(0, mode - 1)).setChecked(True)
+        self.confirm.setVisible(bool(mode))
+        self.details.setText(("", "每一步先预览，确认后再操作。",
+                              "自动滚动和切换视图。普通点击和填写前先询问。",
+                              "在本次授权范围内连续执行，无需逐步确认。")[mode])
+        if previous != mode:
+            self.currentIndexChanged.emit(mode)
+
+
 class LivePicker(Dialog):
     """同一份协作授权。按模型能力显示输入选择，确认前不采集或外发。"""
 
@@ -467,19 +533,12 @@ class LivePicker(Dialog):
         self.follow = Switch("同时共享它的弹窗和新开的子窗口")
         self.follow.setToolTip("关闭弹窗后回到原窗口。切换时会共享新窗口的内容。")
         self.main.addWidget(self.follow)
-        self.mode = Choice()
-        self.mode.setAccessibleName("允许乌娜做什么")
-        self.mode.addItems(
-            [
-                "只读   ·   观察和回答问题",
-                "逐步确认   ·   每一步都先问我",
-                "连续导航   ·   自动浏览，其他操作先问我",
-                "自主操作   ·   后台执行，无需逐步确认",
-            ]
-        )
-        self.mode_label = label("允许乌娜做什么", "option")
+        self.mode = ControlChoice()
+        self.mode_label = label("协作权限", "option")
         self.main.addWidget(self.mode_label)
         self.main.addWidget(self.mode)
+        self.rule = label("", "controlNote", True)
+        self.main.addWidget(self.rule)
         self.peers = [Sources(), Sources()]
         for i, combo in enumerate(self.peers, 2):
             combo.setAccessibleName(f"协作窗口 {i}")
@@ -564,38 +623,33 @@ class LivePicker(Dialog):
             return False
         return not self.once.isChecked() and self.provider not in (None, LOCAL_VISION)
 
-    def blocked_background(self):
-        """主窗口与附加窗口使用相同的后台输入限制，不降低已选确认级别。"""
-        return self.mode.currentIndex() == 3 and any(
-            item and item[0] and desktop.is_browser(watch.Source(*item[:3]))
-            for item in (self.source.currentData(), *(combo.currentData() for combo in self.peers))
-        )
+    def browser_selected(self):
+        """浏览器可前台控制，但不开放依赖特定宿主的画布和视觉手势。"""
+        return any(item and item[0] and desktop.is_browser(watch.Source(*item[:3]))
+                   for item in (self.source.currentData(), *(combo.currentData() for combo in self.peers)))
 
     def permission(self):
+        """持续告知本次控制会切换目标、使用系统键鼠以及如何接管。"""
         src = self.source.currentData()
         self.progressive.setVisible(self.planning())
-        mode = self.mode.currentIndex()
-        rule = (
-            "只会回答问题和提醒你，不点击或输入。",
-            "执行前先预览，确认后使用你的鼠标和键盘。",
-            "自动滚动或切换视图，普通点击和输入会先询问。执行时会使用鼠标。",
-            "不占用鼠标。可打开目录或整理文件，每轮最多 12 步。",
-        )[mode]
-        if self.planning() and self.progressive.isChecked():
-            rule = "后台执行。分步探索最多 16 步，会多次将所选窗口的可见文字和步骤发给模型，按调用计费。"
+        if self.mode.currentIndex():
+            rule = "在前台优先用虚拟键鼠，必要时会移动系统鼠标或按键。\n动鼠标或按键即可接管，说或输入“继续”后恢复。"
+        else:
+            rule = "只观察、回答和指引，不点击或输入。"
         if src and self.peers[0].currentData():
-            rule = f"已选 {2 + bool(self.peers[1].currentData())} 个窗口，可跨应用操作。" + rule
-        if self.blocked_background():
-            rule = "此窗口不支持后台操作。请改用逐步确认，或移除不支持的协作窗口。"
+            rule += f" 可在已选的 {2 + bool(self.peers[1].currentData())} 个窗口间切换。"
         if src and src[3]:
-            rule += "  整屏可能包含通知和私人内容。"
+            rule += " 整屏可能包含通知和私人内容。"
         return rule
 
 
     def __init__(self, panel, cfg):
         super().__init__(panel, "实时协作")
+        self.shell.setSpacing(10)
+        self.main.setSpacing(6)
         self.result_options = None
-        self.main.addWidget(label("本次使用的模型", "option"))
+        model_row = box(gap=14)
+        model_row.addWidget(label("模型", "option"))
         self.models = Choice()
         self.models.setAccessibleName("本次使用的模型")
         names = Counter(p.name for p in cfg.profiles)
@@ -610,7 +664,8 @@ class LivePicker(Dialog):
             self.models.addItem(engine.name, engine)
         self.models.addItem("仅本机 · 不使用模型", None)
         self.models.setCurrentIndex(cfg.active)
-        self.main.addWidget(self.models)
+        model_row.addWidget(self.models, 1)
+        self.main.addLayout(model_row)
         self.connection_fields()
         self.main.addWidget(label("共享范围", "option"))
         self.show_monitors = self.provider is None or self.provider.vision
@@ -620,8 +675,6 @@ class LivePicker(Dialog):
         self.once.toggled.connect(self.duration_changed)
         self.transmit = Switch("持续发送麦克风声音和所选画面")
         self.transmit.toggled.connect(self.update_info)
-        self.rule = label("", "sub", True)
-        self.main.addWidget(self.rule)
         self.canvas = Switch("本机识别画布 · 允许选择和拖动图形")
         self.main.addWidget(self.canvas)
         self.canvas.toggled.connect(self.update_info)
@@ -629,7 +682,7 @@ class LivePicker(Dialog):
         self.visual_explore = Switch("视觉探索 · 找工具、图层和连接端口")
         self.gestures = QWidget()
         group = box(self.gestures, True, 4)
-        group.addWidget(label("自绘区域留空仅定位。只勾选已验证的后台动作，拖动须支持中途安全释放。普通控件仍按自主权限执行。", "hint", True))
+        group.addWidget(label("自绘区域留空仅定位。只勾选已验证的定向动作，拖动须支持中途安全释放。普通控件仍按自主权限执行。", "hint", True))
         row = box(gap=8)
         group.addLayout(row)
         self.gesture_choices = {}
@@ -643,13 +696,14 @@ class LivePicker(Dialog):
         self.voice = Switch("开启麦克风 · 说话时预定位，随时改口")
         self.voice.setChecked(panel.mic.isChecked())
         self.alerts = Switch("画面变化时主动提醒我")
-        for cb in (self.images, self.visual_explore, self.gestures, self.visual_memory, self.voice, self.once, self.transmit, self.alerts):
+        for cb in (self.images, self.visual_explore, self.gestures, self.visual_memory, self.voice, self.once, self.transmit):
             self.main.addWidget(cb)
         self.topic = QLineEdit()
         self.topic.setPlaceholderText("例如，出现编译错误就提醒我（可选）")
         self.topic.setMaxLength(180)
-        self.main.addWidget(self.topic)
-        self.advanced = Disclosure(self, "更多选项")
+        self.advanced = Disclosure(self, "共享与提醒")
+        self.advanced.items.addWidget(self.alerts)
+        self.advanced.items.addWidget(self.topic)
         self.ocr = Switch("本机识字 · 仅用于预览和定位")
         self.early = Switch("停顿时发送暂定转写 · 可能增加请求")
         for switch in (self.ocr, self.early):
@@ -742,6 +796,12 @@ class LivePicker(Dialog):
         self.follow.setVisible(bool(item and item[0] and not limited))
         self.choose_peers()
 
+    def confirm_text(self, text):
+        """确认按钮、屏幕阅读提示和悬浮说明使用同一份授权文案。"""
+        self.ok.setText(text)
+        self.ok.setAccessibleName(text)
+        self.ok.setToolTip(text)
+
     def update_info(self):
         item = self.source.currentData()
         screen = bool(item and not item[0])
@@ -760,20 +820,23 @@ class LivePicker(Dialog):
             self.source.setItemData(0, caption if mic and not engine else None, CAPTION)
             self.source.hint()
         self.models.setToolTip(escape((engine or provider).model) if engine or provider else "不调用对话模型")
-        self.ok.setEnabled(bool(item or mic) and not self.blocked_background())
-        self.ok.setText("开启麦克风" if not item and mic else "开始协作")
+        control = bool(item and self.mode.currentIndex())
+        self.ok.setEnabled(bool(item or mic))
+        self.confirm_text("开启麦克风" if not item and mic else
+                        "允许控制并开始" if control else "开始只读共享" if item else "开始协作")
         self.images.setVisible(bool(item and self.show_monitors and not screen and not engine))
         self.alerts.setVisible(bool(item and provider and provider != LOCAL_VISION and not limited))
         self.topic.setVisible(self.alerts.isChecked())
         self.rule.setText(self.permission() if item else "可打字或说话。开启麦克风后，声音留在本机。")
-        available = (self.planning() and self.progressive.isChecked() and not self.images.isChecked()
+        browser = self.browser_selected() if self.planning() else False
+        available = (self.planning() and not browser and self.progressive.isChecked() and not self.images.isChecked()
                      and not any(p.currentData() for p in self.peers))
         if not available:
             self.canvas.setChecked(False)
         self.canvas.setVisible(bool(available))
         visual = (self.planning() and self.progressive.isChecked() and self.images.isChecked()
                   and self.provider.vision and not any(p.currentData() for p in self.peers)
-                  and not self.blocked_background())
+                  and not browser)
         if not visual:
             self.visual_explore.setChecked(False)
         self.visual_explore.setVisible(bool(visual))
@@ -786,27 +849,27 @@ class LivePicker(Dialog):
         prefetch = bool(mic and provider and not limited and not self.mode.currentIndex())
         ocr = bool(item and not limited and not engine and self.images.isChecked() and not self.visual_explore.isChecked()
                    and gpu_ocr.available())
-        for control, allowed in ((self.early, prefetch), (self.ocr, ocr)):
+        for option, allowed in ((self.early, prefetch), (self.ocr, ocr)):
             if not allowed:
-                control.setChecked(False)
-            control.setVisible(allowed)
-        self.advanced.setVisible(prefetch or ocr)
+                option.setChecked(False)
+            option.setVisible(allowed)
+        self.advanced.setVisible(prefetch or ocr or not self.alerts.isHidden())
+        self.advanced.toggle.setText(" 共享与提醒" + (" · 主动提醒已开启" if self.alerts.isChecked() else ""))
         if engine:
-            self.ok.setText("开始发送音画")
-            self.ok.setEnabled(bool(item and self.transmit.isChecked() and self.check.isEnabled()
-                                    and not self.blocked_background()))
+            self.confirm_text("允许控制并发送音画" if control else "开始发送音画")
+            self.ok.setEnabled(bool(item and self.transmit.isChecked() and self.check.isEnabled()))
             if not item:
                 self.rule.setText("此模型需要麦克风和共享画面，仅支持持续连接。")
             elif self.mode.currentIndex() == 1:
                 self.rule.setText(self.permission() + " 提议 15 秒后失效。")
             data = "声音和所选画面" + ("、窗口控件" if self.mode.currentIndex() else "")
             self.notice.setText(f"接收方　阿里云百炼 · {engine.name}\n持续发送{data}，约每秒 1 帧。"
-                                "仅文字回复，无对话时仍可能计费。请告知在场人员。按 Esc 或关麦结束。")
+                                "仅文字回复，无对话时仍可能计费。请告知在场人员。1 秒内按两次 Esc 或关麦结束。")
             self.adjustSize()
             return
         self.voice.setText("开启麦克风 · 可随时改口" if limited else "开启麦克风 · 说话时预定位，随时改口")
         if limited:
-            self.ok.setText("准备任务")
+            self.confirm_text("允许控制并准备任务" if control else "准备任务")
             self.rule.setText(self.permission() + " 等待时不读屏，提交后读取所选范围。")
         shared = ["问题"]
         if mic:
@@ -820,7 +883,7 @@ class LivePicker(Dialog):
                 shared.append("屏幕画面" if screen else "窗口截图和局部细节")
         if self.visual_explore.isChecked():
             detail = "菜单、列表和图层将在本机识字复核。" if gpu_ocr.available() else "未安装本机识字，菜单、列表和图层操作不可用。"
-            self.rule.setText("仅对可信窗口开启，模型可能误判。会多次发送画面。" + detail)
+            self.rule.setText(self.permission() + " 视觉探索会多次发送画面。" + detail)
         if self.visual_memory.isChecked():
             shared.append("已核实的操作类别和方位（本机记住）")
         if provider is None:
@@ -835,13 +898,15 @@ class LivePicker(Dialog):
                 note += "变化时发送提醒条件并自动分析，可能产生持续费用。"
             if self.canvas.isChecked():
                 note += "在本机截取客户区，发送图形特征，截图不外发。"
-        self.notice.setText(note + "按 Esc 结束。")
+        if self.planning() and self.progressive.isChecked():
+            note += "逐步规划最多 16 步，可多次调用并计费。"
+        self.notice.setText(note + "1 秒内按两次 Esc 结束。")
         self.adjustSize()
 
     def accept(self):
         item, p = self.source.currentData(), self.provider
         mic = self.voice.isChecked()
-        if not (item or mic) or self.blocked_background():
+        if not (item or mic):
             return
         if self.engine:
             if not item or not self.transmit.isChecked() or not self.check.isEnabled():
@@ -872,7 +937,7 @@ class LivePicker(Dialog):
         mode = self.mode.currentIndex()
         self.result_options = realtime.Options(
             self.selected_source(bool(engine) or self.images.isChecked()) if item else None,
-            operate=bool(mode), auto=mode == 2, autonomous=mode == 3,
+            operate=bool(mode), auto=mode == 2, autonomous=mode == 3, foreground_control=bool(mode),
             mic=bool(engine) or self.voice.isChecked(), once=self.once.isChecked(),
             provider=p, local_only=p is None and engine is None, native=engine,
             alerts=self.alerts.isChecked(), topic=self.topic.text().strip(),
