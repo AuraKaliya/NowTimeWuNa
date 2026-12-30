@@ -39,7 +39,7 @@ class ControlMonitor:
         c = self.owner
         if not dispatch.controlled(c) or handover.paused(c) or c.session.lesson is not None:
             return False
-        if c.pending and not dispatch.autonomous(c) and c.panel.step.text() != "即将导航":
+        if c.pending and not dispatch.autonomous(c) and not dispatch.automatic_navigation(c):
             return False
         return c.working or c.busy or bool(c.pending or c.session.worklist
                 or c.session.skill_run or (c.native.call and c.native.call.gate.armed))
@@ -53,6 +53,11 @@ class ControlMonitor:
             if signal == "key" and win32gui.GetForegroundWindow() == int(c.panel.winId()) and not c.working:
                 return
             handover.take_over(c)
+
+    def panel_escape(self, down):
+        """控制中由设备按下和释放配对，避免同一次按键被 Qt 和轮询重复计数。"""
+        if not self.input.window:
+            self.escape_key(down)
 
     def escape_key(self, down):
         """单按暂停，独立的第二次按下结束当前共享，不跨会话累计。"""
@@ -75,7 +80,7 @@ class ControlMonitor:
 
     def poll(self, down):
         """面板失去焦点时也能退出，非预期切窗时让出控制。"""
-        self.escape_key(down)
+        self.panel_escape(down)
         if dispatch.controlled(self.owner):
             current = win32gui.GetForegroundWindow()
             if self.active() and self.window and current and current != self.window:

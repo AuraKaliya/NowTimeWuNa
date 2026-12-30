@@ -467,6 +467,9 @@ def on_message(self, token, kind, value):
         else:
             kind, value = "executed", item.summary
     if self.native.call:
+        if kind == "status" and self.working:
+            self.activity = value
+            self.refresh()
         if kind in ("executed", "error"):
             self.native.completed(kind, value, outcome=outcome)
         return

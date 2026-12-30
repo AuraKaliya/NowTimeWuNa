@@ -116,7 +116,7 @@ class Options:
         if (type(self.visual_gestures) is not tuple or any(g not in ("click", "scroll", "drag")
                                                              for g in self.visual_gestures)
                 or self.visual_gestures and not self.visual_explore):
-            raise ValueError("请单独确认此窗口的后台手势。")
+            raise ValueError("请单独确认此窗口的定向手势。")
         if self.visual_memory and not self.visual_explore:
             raise ValueError("软件经验需要本轮明确启用视觉探索。")
         if self.visual_explore and (not self.progressive or not self.operate or not self.autonomous
@@ -269,7 +269,7 @@ class Session:
         return self.feed or self._retired
 
     def _watch_task(self):
-        """自主操作需要监测接管。仅在用户提交后启动，等待澄清期间不取帧。"""
+        """前台控制需要在切窗后重新取帧，自主操作还需监测接管。仅在用户提交后启动，等待澄清期间不取帧。"""
 
         def receive(kind, value):
             # 队列中可能仍有上一轮的失败通知，交付时再次核对采集实例。
@@ -440,7 +440,7 @@ class Session:
         if not self.observer_ready:
             raise watch.DesktopError("上轮观察尚未退出，未重新读取。")
         self._retired = None
-        if self.options.autonomous and not self.turn_read_only:
+        if (self.options.autonomous or self.options.foreground_control) and not self.turn_read_only:
             self._watch_task()
 
     def begin(self, text):

@@ -27,7 +27,8 @@
   "InputConflict": {
     "title": "输入归属、焦点与用户接管",
     "skills": ["nowtime-background", "nowtime-desktop"],
-    "paths": ["nowtime/adapters/windows/input_*.py", "nowtime/application/collaboration.py", "nowtime/application/actions/worklist.py",
+    "paths": ["nowtime/adapters/windows/input_*.py", "nowtime/adapters/windows/user_input.py", "nowtime/ui/input_control.py",
+      "nowtime/application/actions/handover.py", "nowtime/application/actions/dispatch.py", "nowtime/application/collaboration.py", "nowtime/application/actions/worklist.py",
       "nowtime/adapters/windows/background.py", "tests/desktop/fixtures/task_host.py", "tests/desktop/flows/background_flow.py"],
     "l1": ["tests.desktop.test_handover", "tests.desktop.test_input_events", "tests.actions.test_input_state", "tests.actions.test_reference_motion", "tests.desktop.test_canvas.DragReleaseTests"],
     "l2": ["tests.actions.test_worklist", "tests.actions.test_collaboration", "tests.apps.test_routing", "tests.desktop.test_background"],
@@ -45,6 +46,7 @@
     "title": "虚拟鼠标、后台操作和实际生效",
     "skills": ["nowtime-background", "nowtime-desktop"],
     "paths": ["nowtime/application/actions/pointer.py", "nowtime/ui/pointer_overlay.py", "nowtime/adapters/windows/background.py",
+      "nowtime/adapters/windows/control.py",
       "nowtime/adapters/windows/input_*.py", "tests/desktop/fixtures/background_window.py", "tests/apps/flows/virtual_mouse_flow.py",
       "CheckDesktop.cmd"],
     "l1": ["tests.actions.test_reference_motion"],
@@ -68,7 +70,7 @@
   "Desktop": {
     "title": "通用桌面控件与陌生应用探索",
     "skills": ["nowtime-desktop", "nowtime-background"],
-    "paths": ["nowtime/adapters/windows/controls.py", "nowtime/adapters/windows/foreground.py", "nowtime/adapters/windows/handler.py",
+    "paths": ["nowtime/adapters/windows/control.py", "nowtime/adapters/windows/controls.py", "nowtime/adapters/windows/foreground.py", "nowtime/adapters/windows/handler.py",
       "nowtime/application/actions/control_intent.py", "nowtime/application/actions/intent_policy.py", "nowtime/adapters/windows/explore.py", "nowtime/adapters/apps/exploration.py", "tests/desktop/fixtures/practice.py",
       "tests/desktop/fixtures/task_window.py", "tests/session/fixtures/面板探索.json", "TestWindow.cmd",
       "CheckDesktop.cmd"],

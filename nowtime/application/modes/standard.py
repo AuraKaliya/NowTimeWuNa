@@ -67,7 +67,7 @@ class LiveLink:
             active = "、".join(name for k, name in (("click", "点击"), ("scroll", "滚动"), ("drag", "拖动"))
                               if k in options.visual_gestures)
             tip = "视觉探索已开启。试试“找一下裁切工具”。" + (
-                f"自绘区域允许后台{active}，最多六步导航。" if active else "自绘区域只定位。")
+                f"自绘区域允许定向{active}，最多六步导航。" if active else "自绘区域只定位。")
             tip += "随时可说“停一下”。"
             if options.visual_memory:
                 tip += "已开启经验积累，可说“清除当前软件的探索经验”。"

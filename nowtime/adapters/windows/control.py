@@ -17,8 +17,10 @@ def _supports(node, name):
 def _directed(node, target, action):
     """选取与用户要求等效的控件操作，拒绝用系统输入绕过写入限制。"""
     kind = action["type"]
-    if kind in REVIEWED or kind == "hover":
+    if kind in REVIEWED:
         return False
+    if kind == "hover":
+        return bool(controls.native(node))
     if kind == "type":
         if not _supports(node, "Value"):
             return False
@@ -29,9 +31,15 @@ def _directed(node, target, action):
     if kind == "key":
         hwnd = controls.native(node)
         return bool(hwnd and desktop.gui.GetClassName(hwnd).casefold() == "edit"
+                    and not desktop.gui.GetWindowLong(hwnd, background.wc.GWL_STYLE) & background.wc.ES_MULTILINE
                     and action["key"] in ("home", "end", "ctrl+a", "shift+home", "shift+end"))
     if kind in ("scroll", "hscroll"):
-        return _supports(node, "Scroll")
+        if not _supports(node, "Scroll"):
+            return False
+        provider = controls.pattern(node, "Scroll")
+        if not provider:
+            raise DesktopError("无法复核滚动接口，请重新观察。")
+        return provider.CurrentHorizontallyScrollable if kind == "hscroll" else provider.CurrentVerticallyScrollable
     if kind in CONTROLS and kind not in ("set_checked", "select"):
         # 折叠、多选和数值设定没有通用的等价单击，交给控件自己的状态检查。
         return True
@@ -65,16 +73,55 @@ def _target(api, snap, action, context):
     return node, target, action
 
 
-def _virtual(snap, action, context):
+def _coordinates(api, snap, action, node, context, navigation):
+    """只向命中位置已核对的滚动接口或同一画布发送定向操作。"""
+    kind = action["type"]
+    point = desktop._point(snap, action)
+    if kind in ("scroll", "hscroll"):
+        if navigation and node.CurrentControlType not in desktop._SCROLLABLE:
+            raise DesktopError("当前位置不适合自动滚动，请手动操作。")
+        targets = [item for item in snap.controls if controls.inside(item.box, point)]
+        if any(t.blocked or not t.enabled or controls.HIGH_IMPACT.search(t.name) for t in targets):
+            raise DesktopError("滚动位置有受限控件，请重新定位。")
+        targets.sort(key=lambda t: (t.box[2] - t.box[0]) * (t.box[3] - t.box[1]))
+        provider = background._scroll_provider(api, api.ElementFromHandle(snap.hwnd), snap, node, targets,
+                                               context, horizontal=kind == "hscroll")
+        if provider:
+            context.post("status", "正在使用虚拟键鼠…")
+            desktop._guard(snap, point)
+            return True, background._scroll(snap, controls.native(node), provider, action, context)
+    if kind == "drag" and node.CurrentControlType in background._SURFACE and not desktop.is_browser(snap):
+        end = desktop._point(snap, action, "to_")
+        desktop._guard(snap, end)
+        recipient = controls.recipient(snap, point, context)
+        if (controls.native(node) == recipient and controls.recipient(snap, end, context) == recipient
+                and all(item.role in background._SURFACE or not controls.inside(item.box, point)
+                        for item in snap.controls)):
+            context.post("status", "正在使用虚拟键鼠…")
+            return True, background._coordinates(snap, action, api, api.ElementFromHandle(snap.hwnd), context)
+    return False, None
+
+
+def _virtual(snap, action, context, navigation):
     """只在明确可定向时提交，返回是否采用定向方式及独立回读结果。"""
-    if action["type"] == "key" and "id" not in action:
-        return False, None
     if not desktop._actions.acquire(blocking=False):
         raise DesktopError("上一动作尚未结束。")
     try:
         with desktop._session() as api:
+            if action["type"] == "key" and "id" not in action:
+                if action["key"] not in ("home", "end", "ctrl+a", "shift+home", "shift+end"):
+                    return False, None
+                focused = desktop._focus(api, snap)
+                identity = tuple(focused.GetRuntimeId())
+                indices = [i for i, item in enumerate(snap.controls, 1)
+                           if item.role == desktop._EDIT and item.runtime_id == identity]
+                if len(indices) != 1:
+                    return False, None
+                action = dict(action, id=indices[0])
             node, target, local = _target(api, snap, action, context)
-            if not target or not _directed(node, target, local):
+            if not target:
+                return _coordinates(api, snap, local, node, context, navigation)
+            if not _directed(node, target, local):
                 return False, None
             context.post("status", "正在使用虚拟键鼠…")
             desktop._guard(snap, target.center)
@@ -92,7 +139,7 @@ def perform(snap, action, context, *, navigation):
     if background.explorer_controls.explorer(snap):
         context.post("status", "正在操作文件视图…")
         return background.execute(snap, action, stop=context)
-    used, verified = _virtual(snap, action, context)
+    used, verified = _virtual(snap, action, context, navigation)
     if used:
         return verified
     if context.submission != "未发出":

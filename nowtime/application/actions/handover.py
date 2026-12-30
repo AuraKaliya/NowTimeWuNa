@@ -38,6 +38,8 @@ def take_over(owner):
         return
     session.control_paused = True
     session.interrupted_goal = session.last_user or ""
+    if session.options.native and owner.native.call:
+        session.interrupted_goal = owner.native.call.gate.final_text or session.interrupted_goal
     session.input_pending = bool(owner.working or owner.steps or not owner.action_fence.released.is_set())
     owner.stop.set()
     owner.supersede_voice()

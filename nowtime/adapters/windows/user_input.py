@@ -27,16 +27,14 @@ _read.restype = w.UINT
 def _activity(raw):
     """忽略非设备输入、松键与零位移。Esc 只报告按下和释放供紧急退出计数。"""
     header = _Header.from_buffer_copy(raw)
-    if not header.device:
-        return None
     start = c.sizeof(_Header)
     if header.kind == 1 and len(raw) >= start + 16:
         released = raw[start + 2] & 1
         if raw[start + 6:start + 8] == b"\x1b\x00":
             return "esc-up" if released else "esc-down"
-        return None if released else "key"
-    if header.kind == 0 and len(raw) >= start + 24:
-        if int.from_bytes(raw[start + 4:start + 6], "little") & 0x7ff5:
+        return None if released or not header.device else "key"
+    if header.device and header.kind == 0 and len(raw) >= start + 24:
+        if int.from_bytes(raw[start + 4:start + 6], "little") & 0x0D55:
             return "button"
         if any(raw[start + 12:start + 20]):
             return "move"

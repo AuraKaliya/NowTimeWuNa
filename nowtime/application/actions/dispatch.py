@@ -45,6 +45,12 @@ def receipt(summary):
     return "已执行  " + step
 
 
+def automatic_navigation(c):
+    """由当前提议和会话权限判定能否直接导航，接管检测与界面共用此结果。"""
+    return bool(c.pending and c.session and c.session.options.auto
+                and resolve("observation").auto_allowed(c.pending.snapshot, c.pending.action))
+
+
 def queue(c, plan, step):
     if handover.paused(c):
         return False
@@ -64,7 +70,7 @@ def queue(c, plan, step):
         w.show_pointer(virtual_pointer.route(plan)[0])
         return True
     w.show_plan(plan, step)
-    if c.session and c.session.options.auto and resolve("observation").auto_allowed(plan.snapshot, plan.action):
+    if automatic_navigation(c):
         w.step.setText("即将导航")
         return True
     return False
@@ -75,7 +81,8 @@ def execute(c, automatic):
     if not item or c.working or c.stop.is_set() or c.near or handover.paused(c):
         return
     autonomy = autonomous(c)
-    control = controlled(c)
+    # 专业对象命令通过宿主接口操作，不获取窗口键鼠许可，也不改变插件的焦点条件。
+    control = controlled(c) and not item.object_action
     if autonomy and not automatic:
         return
     if not c.action_fence.released.is_set():
@@ -106,7 +113,7 @@ def execute(c, automatic):
                         or session.goal.attempts >= (12 if autonomy else 6)):
             raise DesktopError("本次任务的授权已结束。")
         if session and (not limited or autonomy or control):
-            frame = session.feed.latest(max_age=1.5)
+            frame = session.feed.latest(max_age=1.5) if session.feed else None
             if not frame or not frame.snapshot or not session.owns(frame.snapshot):
                 raise DesktopError("未取得当前授权画面，请重新观察。")
             snapshot = frame.snapshot
@@ -126,7 +133,7 @@ def execute(c, automatic):
         if control:
             c.control_monitor.activated(target.snapshot.hwnd)
     except (DesktopError, OSError) as exc:
-        if control and isinstance(exc, Takeover):
+        if controlled(c) and isinstance(exc, Takeover):
             handover.take_over(c)
             return
         if autonomy and session.worklist:
@@ -153,7 +160,8 @@ def execute(c, automatic):
     if limited:
         session.goal.attempts += 1
     c.working = True
-    c.activity = "正在核对前台目标…" if control else ("正在后台操作…" if autonomy else "正在操作…")
+    c.activity = ("正在核对前台目标…" if control else "正在核对软件对象…" if item.object_action
+                  else "正在后台操作…" if autonomy else "正在操作…")
     c.panel.close_plan()
     c.refresh()
     if target:
@@ -170,7 +178,7 @@ def execute(c, automatic):
 
     def revalidate():
         """资源线程即将提交时再核对同一授权、目标及用户接管。不得改选处理器。"""
-        frame = session.feed.latest(max_age=1.5)
+        frame = session.feed.latest(max_age=1.5) if session.feed else None
         if (not frame or not frame.snapshot or not session.owns(frame.snapshot)
                 or frame.snapshot.created < item.snapshot.created):
             raise DesktopError("共享已结束或缺少可核对的新画面。")
@@ -214,7 +222,8 @@ def execute(c, automatic):
                 stop.wait(0.18)
         except Exception as exc:
             result = context.failed(exc)
-            yielded = control and isinstance(exc, Takeover)
+            yielded = bool(session and getattr(session.options, "foreground_control", False) is True
+                           and isinstance(exc, Takeover))
             if facts and isinstance(exc, Takeover):
                 facts.yield_window(item, exc.windows)
         finally:

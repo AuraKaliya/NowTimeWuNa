@@ -241,7 +241,7 @@ def activity(snapshot, previous=None, *, control=False):
             root = d.foreground_root(hwnd)
             signals = [
                 label for handle, label in state.owners()
-                if belongs(root, handle) and (not control or label in ("鼠标捕获", "窗口移动"))
+                if belongs(root, handle) and (not control or label in ("鼠标捕获", "菜单", "窗口移动"))
             ]
             if signals:
                 touched.append((hwnd, "、".join(signals)))
@@ -266,6 +266,9 @@ def control_scope(window):
     """只在本次受控动作的执行线程中，把授权的可见窗口当作前台目标。"""
     root = d.foreground_root(window.hwnd)
     d._guard(window)
+    state = current()
+    if not state.known or state.foreground != root or state.capture or state.menu or state.move:
+        raise Takeover("前台或键鼠状态已变化，已暂停操作。")
     token = _controlled.set(root)
     try:
         yield

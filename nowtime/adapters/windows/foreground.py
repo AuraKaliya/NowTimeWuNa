@@ -44,6 +44,7 @@ from nowtime.core.observation import (
     DesktopError,
     FrameMoved,
     Reobserve,
+    Takeover,
     ActionParameterError as ActionParameterError,
     Control,
     Snapshot,
@@ -536,7 +537,7 @@ def describe(snapshot: Snapshot, action: dict) -> str:
     elif kind == "key" and fields == {"type", "key", "id"}:
         node = _control(s, a)
         if node.role != 50004 or not node.runtime_id or a["key"] not in DIRECTED_KEYS:
-            raise DesktopError("后台仅支持指定普通编辑框内的光标移动与选择。")
+            raise DesktopError("按编号选择文字仅支持普通编辑框。")
         label = f"调整编辑框 #{a['id']}「{node.name}」的选区 {a['key'].upper()}"
     elif kind == "key" and fields == {"type", "key"} and type(a["key"]) is str and a["key"] in _KEYS:
         label = f"向当前焦点发送按键 {a['key'].upper()}"
@@ -666,18 +667,44 @@ def begin_input(stop):
         stop.before_write()
 
 
+def _release_partial(events):
+    """Windows 仅接收批次前缀时，按逆序释放本批次仍按下的键或鼠标按钮。"""
+    held = {}
+    for event in events:
+        if event.type == 1:
+            key = event.body.keyboard
+            identity = ("key", key.vk, key.scan)
+            if key.flags & 2:
+                held.pop(identity, None)
+            else:
+                held[identity] = _key(key.vk, key.flags | 2, key.scan)
+        elif event.type == 0:
+            flag = event.body.mouse.flags
+            if flag in (2, 8, 32):
+                held[("mouse", flag)] = _mouse(flag * 2)
+            elif flag in (4, 16, 64):
+                held.pop(("mouse", flag // 2), None)
+    for release in reversed(held.values()):
+        _user.SendInput(1, c.byref(release), c.sizeof(_Input))
+
+
 def _send(*events, stop=None):
     batch = (_Input * len(events))(*events)
     _checkpoint(stop)
     begin_input(stop)
-    if _user.SendInput(len(events), batch, c.sizeof(_Input)) != len(events):
+    sent = _user.SendInput(len(events), batch, c.sizeof(_Input))
+    if sent != len(events):
+        # 只释放这一批中确实按下、尚未配对抬起的事件，禁止重发剩余操作。
+        if 0 < sent < len(events):
+            _release_partial(events[:sent])
         raise DesktopError("Windows 拒绝输入，请检查权限或手动操作。")
 
 
 def _guard(s, point=None, dragging=False):
+    if not _in_foreground(s.hwnd):
+        raise Takeover("目标窗口已失去前台焦点，已停止操作。")
     if (
         not gui.IsWindow(s.hwnd)
-        or not _in_foreground(s.hwnd)
         or _target(s.hwnd) != (s.pid, s.title)
         or _rect(s.hwnd) != s.rect
     ):
@@ -686,7 +713,7 @@ def _guard(s, point=None, dragging=False):
         win32api.GetAsyncKeyState(vk) & 0x8000
         for vk in ((2, 4, 16, 17, 18, 91, 92) if dragging else (1, 2, 4, 16, 17, 18, 91, 92))
     ):
-        raise DesktopError("检测到鼠标按键或修饰键，请松开后重试。")
+        raise Takeover("检测到鼠标按键或修饰键，请松开后重试。")
     if point is not None:
         hit = gui.WindowFromPoint(point)
         if not within(s.hwnd, hit):
@@ -802,14 +829,14 @@ def _drag(s, start, end, stop=None):
         _guard(s, point)
     last = start
     if gui.GetCursorPos() != start:
-        raise DesktopError("鼠标已移动，已取消拖动。")
+        raise Takeover("鼠标已移动，已取消拖动。")
     _send(_mouse(2), stop=stop)
     try:
         for point in path:
             _checkpoint(stop, 0.015)
             _guard(s, point, dragging=True)
             if gui.GetCursorPos() != last:
-                raise DesktopError("鼠标已被接管，已终止拖动。")
+                raise Takeover("鼠标已被接管，已终止拖动。")
             _checkpoint(stop)
             begin_input(stop)
             win32api.SetCursorPos(point)
@@ -852,7 +879,7 @@ def execute(
         s, a = snapshot, action.copy()
         describe(s, a)
         if a["type"] in CONTROLS or (not controlled and a["type"] in ("key", "scroll", "hscroll") and "id" in a):
-            raise DesktopError("控件状态操作仅支持后台协作。")
+            raise DesktopError("该控件状态操作需要定向接口。")
         if a["type"] in FILES:
             raise DesktopError("文件任务需要通过资源管理器核对来源和结果。")
         if auto and not auto_allowed(s, a):
@@ -862,7 +889,7 @@ def execute(
                 raise DesktopError("目标窗口已变化，请重新观察。")
             if not _in_foreground(s.hwnd):
                 if require_focus or auto:
-                    raise DesktopError("窗口已失去焦点，本次操作已停止。")
+                    raise Takeover("窗口已失去焦点，本次操作已停止。")
                 try:
                     _checkpoint(stop)
                     gui.SetForegroundWindow(foreground_root(s.hwnd))
@@ -897,7 +924,7 @@ def execute(
             expected = _control(s, a) if "id" in a else None
             point = expected.center if expected else _point(s, a)
             _guard(s, point)
-            if auto and expected and expected.role == 50002:
+            if auto and expected and expected.role == 50002 and not controlled:
                 # Use the checkbox's own pattern. No cursor warping and no click at
                 # a stale location if the UI changes after the final identity check.
                 _checkpoint(stop)
@@ -935,7 +962,7 @@ def execute(
                 _check_hit(api, end, None)
             _guard(s, point)
             if gui.GetCursorPos() != point:
-                raise DesktopError("鼠标已被接管，操作已停止。")
+                raise Takeover("鼠标已被接管，操作已停止。")
             if a["type"] == "drag":
                 _drag(s, point, end, stop)
             elif a["type"] in ("scroll", "hscroll"):

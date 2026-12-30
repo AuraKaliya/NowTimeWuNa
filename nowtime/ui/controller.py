@@ -16,7 +16,7 @@ from nowtime.adapters.windows import foreground as desktop
 from nowtime.application.api import SessionCommands
 from nowtime.application.ports import settings as preferences, models
 from nowtime.application import coordination
-from nowtime.application.actions import handover
+from nowtime.application.actions import handover, pointer
 from nowtime.ui.input_control import ControlMonitor
 from nowtime.application.actions import dispatch as operations
 from nowtime.adapters.models import compatible as providers
@@ -79,7 +79,7 @@ class Companion(QObject):
         self.checked.connect(self.tested, Qt.QueuedConnection)
         self.voice = Voice(self.receive_audio)
         self.control_monitor = ControlMonitor(self)
-        w.escape_key.connect(self.control_monitor.escape_key)
+        w.escape_key.connect(self.control_monitor.panel_escape)
         w.dismiss.connect(self.dismiss)
         w.submit.connect(self.submit)
         w.task_requested.connect(lambda facts, text: coordination.quick(self, facts, text))
@@ -260,7 +260,7 @@ class Companion(QObject):
         elif view.action_id and operations.autonomous(self):
             state = "正在核对前台目标…" if operations.controlled(self) else "正在后台操作…"
         elif view.action_id:
-            state = "即将导航" if self.panel.step.text() == "即将导航" else "等待确认"
+            state = "即将导航" if operations.automatic_navigation(self) else "等待确认"
         elif self.target and not state:
             state = view.observation
         elif self.session and self.session.notice_stop:
@@ -635,8 +635,17 @@ class Companion(QObject):
         operations.execute(self, automatic)
 
     def avoid_overlap(self, item):
-        # Leave controls visible whenever they won't intercept Windows input.
+        """只在操作位置或拖动路径可能被挡住时避让，尽量保留接管入口和执行提示。"""
         left, top, right, bottom = item.snapshot.rect
+        if operations.controlled(self):
+            if item.object_action or item.action["type"] == "key":
+                return
+            start, end = pointer.route(item)
+            if start and end:
+                x1, y1 = start.physical
+                x2, y2 = end.physical
+                left, top = min(x1, x2), min(y1, y2)
+                right, bottom = max(x1, x2) + 1, max(y1, y2) + 1
         for widget in (self.panel, self.pet):
             x, y, r, b = win32gui.GetWindowRect(int(widget.winId()))
             if left < r and top < b and right > x and bottom > y:

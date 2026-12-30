@@ -44,7 +44,7 @@ def prepare(request, stop, windows):
     plan = request.plan
     window, action = displays.bind(plan.snapshot, plan.action)
     try:
-        if request.automatic and not request.autonomous and win32gui.GetForegroundWindow() not in {
+        if request.automatic and not request.autonomous and not request.foreground_control and win32gui.GetForegroundWindow() not in {
             desktop.foreground_root(window.hwnd), *windows
         }:
             raise DesktopError("焦点已切换，已暂停连续导航。")

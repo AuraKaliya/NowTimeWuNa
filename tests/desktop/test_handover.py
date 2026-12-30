@@ -50,6 +50,21 @@ class HandoverTests(TestCase):
         monitor.escape_key(True)
         c.disarm.assert_called_once()
 
+    def test_control_escape_uses_a_single_source(self):
+        """同一物理按键的面板事件、轮询和设备通知交错时也只能计一次。"""
+        c = owner()
+        monitor = ControlMonitor(c)
+        monitor.input = SimpleNamespace(window=10)
+        with patch("nowtime.ui.input_control.win32gui.GetForegroundWindow", return_value=5):
+            monitor.physical_event("esc-down")
+            monitor.poll(False)
+            monitor.panel_escape(True)
+            monitor.physical_event("esc-up")
+            monitor.panel_escape(False)
+            c.disarm.assert_not_called()
+            monitor.physical_event("esc-down")
+            c.disarm.assert_called_once()
+
     def test_input_never_resumes_on_idle(self):
         """用户动作先设置取消，不接受旧提议或含糊的恢复表达。"""
         c = owner()
@@ -95,6 +110,9 @@ class HandoverTests(TestCase):
         body[12] = 1
         self.assertIsNone(user_input._activity(bytes(user_input._Header(0, 0, 0, 0)) + body))
         self.assertEqual(user_input._activity(bytes(user_input._Header(0, 0, 5, 0)) + body), "move")
+        body[12] = 0
+        body[4] = 2
+        self.assertIsNone(user_input._activity(bytes(user_input._Header(0, 0, 5, 0)) + body))
         keyboard = bytes(user_input._Header(1, 0, 6, 0))
         body[6] = 65
         self.assertEqual(user_input._activity(keyboard + body), "key")
