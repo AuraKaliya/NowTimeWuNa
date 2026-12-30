@@ -1,6 +1,6 @@
 """日常协作中的逐步规划。使用正式指令、固定窗口组和当前服务，一轮一份授权。"""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from uuid import uuid4
 from time import monotonic
 import re
@@ -48,6 +48,7 @@ class Grant:
         self.options = session.options
         self.targets = tuple((w.hwnd, w.pid) for w in getattr(frame.snapshot, "clients", (frame.snapshot,)))
         self.ctx = None
+        self.post = None
         self.ports = {}
         self.stats = []
         self.reserve_review = None
@@ -192,6 +193,20 @@ class Grant:
             self.session.collaboration.note(message)
             post("status", message)
 
+    @property
+    def submission(self):
+        """虚拟和系统输入共用当前步骤的提交记录。"""
+        return self.ctx.submission if self.ctx else None
+
+    def _foreground(self, choice, target):
+        """只激活所选步骤对应的授权窗口。专用对象命令沿用宿主许可。"""
+        if (getattr(self.options, "foreground_control", False) is not True
+                or not getattr(self.ports[choice.app], "window_input", True)):
+            return nullcontext()
+        from nowtime.application.actions.dispatch import ForegroundStep
+
+        return ForegroundStep(self.session, target, self).prepare(self.post)
+
     def before_write(self):
         """原生资源线程写入前再核对，丢弃已撤销的许可。"""
         if not self.ctx:
@@ -200,6 +215,8 @@ class Grant:
         if self.reserve_review:
             self.reserve_review()
         self.ctx.before_write()
+        if getattr(self.options, "foreground_control", False) is True:
+            self.session.control_submitted = True
 
     @contextmanager
     def execution(self, fence, choice, submitted):
@@ -216,7 +233,9 @@ class Grant:
             self.check(self.frame)
             session.collaboration.exploring(uid, target, "逐步操作 · " + choice.app)
             self.ctx = ctx
-            yield self
+            with self._foreground(choice, target):
+                self.check(self.frame)
+                yield self
             if ctx.submission == "未发出":
                 raise DesktopError("未取得实际提交依据。")
             verified = True
@@ -235,12 +254,19 @@ def first_step(session, provider, frame, words, stop, post, fence):
     """文字和语音定稿共用起步顺序。先重建本机候选，再按授权进入逐步探索。"""
     if stop.is_set() or session.closed.is_set():
         return True
+    if getattr(session, "control_review", False) is True:
+        # 接管前已有输入时，沿会话历史和最新现场验收，不把“继续”当成独立的逐步任务。
+        return False
     plan = session.resolve_local(frame, words)
     if plan:
         if not stop.is_set() and not session.closed.is_set():
             post("proposal", plan)
         return True
     if frame.snapshot and frame.snapshot.capabilities and resolve("actions").objects.planner(frame.snapshot):
+        return False
+    if (getattr(session.options, "foreground_control", False) is True and session.options.progressive
+            and any(resolve("observation").is_browser(w) for w in getattr(frame.snapshot, "clients", (frame.snapshot,)))):
+        # 浏览器按常规前台提议逐步绑定，专用桌面规划器不接管浏览器窗口。
         return False
     return run(session, provider, frame, words, stop, post, fence)
 
@@ -261,6 +287,7 @@ def run(session, provider, frame, words, stop, post, fence, *, explain=None):
         return True
     if _PRIVATE.search(words) or not visual and _NEVER.search(_QUOTE.sub("", words)):
         raise DesktopError("这条指令包含敏感字段或限制条件，请确认后再分步操作。")
+    grant.post = post
     grant.provider = provider
     grant.visual_goal = goal = None
     try:
@@ -300,6 +327,9 @@ def run(session, provider, frame, words, stop, post, fence, *, explain=None):
     except Takeover as exc:
         if not stop.is_set() and not session.closed.is_set():
             session.collaboration.yield_window(None, exc.windows or grant.targets)
+            if getattr(session.options, "foreground_control", False) is True:
+                post("planning_takeover", session)
+                return True
         raise Takeover("已让出窗口。请先核对现场，说“交还操作”后重新发令。",
                        windows=exc.windows or grant.targets) from exc
     except DesktopError as exc:

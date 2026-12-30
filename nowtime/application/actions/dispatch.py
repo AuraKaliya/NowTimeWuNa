@@ -1,6 +1,7 @@
 """One action at a time, bound to the session's selected input path."""
 
 import re
+from threading import Event
 from contextlib import nullcontext
 from time import monotonic
 from nowtime.core.observation import DesktopError, Takeover
@@ -17,6 +18,52 @@ def autonomous(c):
 def controlled(c):
     """只有当前会话的明确控制授权可切换系统键鼠。"""
     return bool(c.session and getattr(c.session.options, "foreground_control", False) is True)
+
+
+class ForegroundStep:
+    """逐步规划的单次前台申请。UI 线程激活，资源线程复核并执行。"""
+
+    def __init__(self, session, target, stop):
+        """只持有已绑定的一扇窗口、会话及可撤销许可。"""
+        self.session, self.target, self.stop = session, target, stop
+        self.ready = Event()
+        self.window = self.error = None
+
+    def activate(self, c):
+        """代次已由 UI 消息入口核实，再确认本次授权及活跃目标。"""
+        try:
+            if (self.ready.is_set() or self.stop.is_set() or self.session is not c.session
+                    or not controlled(c) or handover.paused(c)):
+                return
+            frame = self.session.feed.latest(max_age=1.5)
+            if not frame or not frame.snapshot or not self.session.owns(frame.snapshot):
+                raise DesktopError("协作窗口已改变，请重新观察。")
+            for win in getattr(frame.snapshot, "clients", (frame.snapshot,)):
+                if (win.hwnd, win.pid) == self.target:
+                    resolve("observation").activate(win, self.stop)
+                    c.control_monitor.activated(win.hwnd)
+                    self.window = win
+                    return
+            raise DesktopError("当前画面没有对应的协作窗口。")
+        except (DesktopError, OSError) as exc:
+            self.error = exc
+        finally:
+            self.ready.set()
+
+    def prepare(self, post):
+        """超时撤销请求。激活完成后由各业务重新读取原对象再提交。"""
+        post("control_focus", self)
+        until = monotonic() + 2
+        while not self.ready.wait(0.025):
+            if self.stop.is_set() or monotonic() >= until:
+                self.ready.set()
+                raise DesktopError("前台请求已取消，请核对目标。")
+        if self.error:
+            raise self.error
+        if not self.window or self.stop.is_set():
+            raise DesktopError("本次前台授权已失效。")
+        self.session.feed.refresh()
+        return resolve("actions").control_scope(self.window)
 
 
 def pause_before_step(c):

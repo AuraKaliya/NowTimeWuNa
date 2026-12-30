@@ -13,14 +13,15 @@ from nowtime.core.observation import DesktopError
 class DocumentSurface:
     """只接纳显式选择的空白写字板，按本次实际追加结果给出候选行。"""
 
-    def __init__(self, snap):
+    def __init__(self, snap, stop=None):
         """核对窗口后持有原编辑器与受控文档状态。"""
         self.hwnd = snap.hwnd
+        self.stop = stop
         self.doc = RichDocument(self.hwnd, snap.pid)
 
     def validate(self):
         """用户编辑文档或移动插入点后放弃旧操作。"""
-        input_focus.require_background(self.hwnd)
+        input_focus.observe_route(self.hwnd, self.stop)
         self.doc.validate()
 
     def observe(self):
@@ -70,7 +71,7 @@ def bind(snapshot, words, stop):
         elif explorer.explorer(win):
             name, port = "文件", FileSurface(win, words, stop)
         elif win32gui.GetClassName(win.hwnd).lower() == "wordpadclass":
-            name, port = "写字板", DocumentSurface(win)
+            name, port = "写字板", DocumentSurface(win, stop)
         elif win.capabilities:
             raise DesktopError("请单独选中专业软件并使用已授权的命令。")
         elif getattr(getattr(stop, "options", None), "visual_explore", False) and getattr(stop, "visual_goal", None):

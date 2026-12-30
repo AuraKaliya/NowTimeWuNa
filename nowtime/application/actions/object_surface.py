@@ -18,6 +18,8 @@ def planned_command(text):
 class ObjectSurface:
     """沿用单次专业计划和插件回执，在模型等待期间持续绑定原选区与版本。"""
 
+    window_input = False
+
     def __init__(self, snap, words, objects):
         """只有明确要求规划、已获写授权且插件完整解析的单一动作才能入菜单。"""
         self.hwnd, self.snapshot, self.objects = snap.hwnd, snap, objects

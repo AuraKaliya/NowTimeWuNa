@@ -200,6 +200,7 @@ class Session:
     def __init__(self, options, notify, factory=None):
         self.session_id = uuid4().hex
         self.control_paused = False
+        self.control_submitted = self.control_review = False
         self.interrupted_goal = ""
         self.input_pending = False
         from nowtime.application.skills.library import History
@@ -513,6 +514,9 @@ class Session:
         self.silence()
         self.review = None
         self.visual_previous, self.visual_verified = self.visual_verified, None
+        self.control_review = bool(self.interrupted_goal and self.input_pending)
+        self.control_submitted = self.input_pending = False
+        self.interrupted_goal = ""
         self.collaboration.begin(text if self.options.autonomous else "")
         self.last_user = text
         self.interrupted = False

@@ -232,12 +232,14 @@ def check_picker():
         d.mode.policy.button(2).click()
         d.ok.click()
         assert d.result_options.autonomous and d.result_options.foreground_control
+        assert not d.result_options.progressive and d.progressive.isHidden()
         d = picker()
         d.source.setCurrentIndex(2)
         assert not d.mode.currentIndex() and not d.mode.confirm.isVisible()
         d.mode.setCurrentIndex(3)
         d.peers[0].setCurrentIndex(1)
         assert d.ok.isEnabled() and d.selected_source(False).peers[0].hwnd == 1
+        assert d.progressive.isHidden() and not d.planning()
         d.mode.setCurrentIndex(1)
         assert d.ok.isEnabled()
         d.ok.click()

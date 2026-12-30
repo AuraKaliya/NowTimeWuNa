@@ -157,6 +157,8 @@ class FileSurface:
                             self._rebind(api, snap, rows, expected)
                         elif Counter((n.name, n.role, n.runtime_id) for n in rows) != Counter(expected.values()):
                             raise Takeover("文件列表身份已变化，已停止。")
+                        if getattr(getattr(self.stop, "options", None), "foreground_control", False) is True:
+                            return replace(snap, activity=input_focus.activity(snap, control=True))
                         return replace(snap, activity=input_focus.activity(snap))
             except FrameMoved:
                 pass

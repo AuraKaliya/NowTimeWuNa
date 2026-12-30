@@ -125,7 +125,7 @@ def _navigation(node, words, navigate):
 
 def _edit_state(api, snap, node, expected, stop):
     """只在本机比较空值和预期值，不向规划器透露已存在的编辑框内容。"""
-    actual = uia.find(api.ElementFromHandle(snap.hwnd), api, snap, node, stop)
+    actual = uia.find(api.ElementFromHandle(snap.hwnd), api, snap, node, stop, reading=True)
     provider = uia.pattern(actual, "Value")
     if not provider or provider.CurrentIsReadOnly:
         return "不可写"
@@ -238,7 +238,7 @@ class DesktopSurface:
                 or d.is_browser(self) or explorer.explorer(self)
                 or self._owner[1].casefold() in {"firefox", "iexplore", "chrome", "msedge", "explorer"}):
             raise DesktopError(_CHANGED)
-        input_focus.require_background(self._root)
+        input_focus.observe_route(self._root, self._stop)
 
     def _project(self, api, snap, stop):
         """构造受限读数和可用动作。隐藏句柄、进程、运行时标识、坐标及输入框原值。"""
@@ -418,7 +418,7 @@ class DesktopSurface:
         return bool(self._semantic and self._requests and self._verified and self._view is not None)
 
     def perform(self, key, value, stop):
-        """提交前整窗重绑，提交后独立观察。只调用一次既有后台执行器。"""
+        """提交前整窗重绑，提交后独立观察。每次执行只选择一条路径。"""
         d._checkpoint(stop)
         self.authorize(key, value)
         action = self._menu[key].action
@@ -441,7 +441,11 @@ class DesktopSurface:
         self._expected = expected
         self._verified = False
         try:
-            background.execute(snap, action, stop)
+            if getattr(getattr(stop, "options", None), "foreground_control", False) is True:
+                from nowtime.adapters.windows.control import perform
+                perform(snap, action, stop, navigation=False)
+            else:
+                background.execute(snap, action, stop)
             if writing:
                 self._written[node.role, node.name] = node.runtime_id
                 # 对照两次完整回读，也覆盖异步反转的其它开关。下一次操作前仍沿用这个基线。

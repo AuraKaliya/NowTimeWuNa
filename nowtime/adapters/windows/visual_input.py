@@ -67,7 +67,7 @@ def _guard(snap, stop):
         raise DesktopError("视觉操作的目标窗口或位置已改变。")
     _unobstructed(snap)
     root = d.foreground_root(snap.hwnd)
-    input_focus.require_background(root)
+    input_focus.observe_route(root, stop)
     if (d._SECRET.search(title) or d._RISK.search(title)
             or controls.HIGH_IMPACT.search(title) or d.is_browser(snap)
             or explorer.explorer(snap)
@@ -376,7 +376,7 @@ def perform(snap, stop, image, kind, box, end_box=None, *, purpose=None):
         raise DesktopError(reason)
     channel = "scroll" if kind in ("scroll_up", "scroll_down") else kind
     if channel not in stop.options.visual_gestures:
-        raise DesktopError("此窗口的该项后台手势尚未确认可用。")
+        raise DesktopError("此窗口的该项定向手势尚未确认可用。")
     if (kind not in ("click", "scroll_up", "scroll_down", "drag")
             or (kind == "drag") != (end_box is not None)
             or not isinstance(image, Image.Image) or image.mode != "RGB"):

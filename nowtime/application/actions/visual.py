@@ -240,7 +240,7 @@ class VisualWorkflow(Workflow):
             channel = "scroll" if target.kind.startswith("scroll") else target.kind
             if channel not in self.guard.options.visual_gestures:
                 action = {"scroll": "滚动", "drag": "拖动", "click": "点击"}[channel]
-                post("visual_result", (f"已定位候选。此窗口尚未确认支持后台{action}，没有执行这一步。",
+                post("visual_result", (f"已定位候选。此窗口尚未确认支持定向{action}，没有执行这一步。",
                                        port.points(target)[0].preview, port.marker_frame()))
                 return
             self.reserve_review()

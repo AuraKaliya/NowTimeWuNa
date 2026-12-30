@@ -145,7 +145,8 @@ def hold(self):
         self.native.abort(manual=True)
         return
     if self.session:
-        self.session.pause(self.steps, self.working, self.pending, self.text)
+        uncertain = self.working or handover.paused(self) and self.session.input_pending
+        self.session.pause(self.steps, uncertain, self.pending, self.text)
         self.session.after = monotonic()
     elif self.busy and self.question:
         if self.reply:
@@ -399,6 +400,13 @@ def on_message(self, token, kind, value):
     if kind == "pointer":
         if self.working:
             self.panel.show_pointer(value)
+        return
+    if kind == "control_focus":
+        value.activate(self)
+        return
+    if kind == "planning_takeover":
+        if self.session is value:
+            handover.take_over(self)
         return
     if kind == "control_yielded":
         if self.working and value[1] is self.action_fence.last:

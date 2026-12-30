@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from nowtime.adapters.windows import control, foreground as desktop, input_focus
 from nowtime.adapters.windows.handler import WindowHandler
-from nowtime.application.actions.execution import ExecutionContext
+from nowtime.application.actions.execution import ActionFence, ExecutionContext
 from nowtime.application.conversation.turns import proposal
 from nowtime.application.ports.actions import ActionRequest, Match
 from nowtime.application.session import Options, Session
@@ -44,7 +44,6 @@ class ControlRouteTests(TestCase):
         feed.enable_control.assert_called_once()
         feed.start.assert_called_once()
         plan = proposal(self.snap, self.action, foreground_control=True)
-        from nowtime.application.actions.execution import ActionFence
         post = Mock()
         c = SimpleNamespace(session=session, pending=plan, working=False, stop=self.ctx.stop, near=False,
                             deep=None, action_fence=ActionFence(), panel=Mock(), pet=Mock(),
@@ -69,6 +68,73 @@ class ControlRouteTests(TestCase):
         session.pause([], False)
         feed.close.assert_called_once()
         self.assertIsNone(session.feed)
+
+    def test_planning_focus_only_applies_to_current_window(self):
+        """逐步规划只在当前轮切换授权目标，迟到、暂停或错误的目标均不能被激活。"""
+        feed = Mock()
+        feed.latest.return_value = frame(1)
+        opts = Options(SRC, operate=True, autonomous=True, foreground_control=True, progressive=True)
+        session = Session(opts, Mock(), factory=lambda *_: feed)
+        c = SimpleNamespace(session=session, control_monitor=Mock())
+        stop = threading.Event()
+
+        def post(kind, step):
+            """在同一测试线程模拟 UI 受理。"""
+            self.assertEqual(kind, "control_focus")
+            step.activate(c)
+
+        with patch.object(desktop, "activate") as activate, patch.object(
+                desktop, "foreground_root", return_value=5), patch.object(
+                input_focus, "current", return_value=input_focus.Routing(5, 5, 0)):
+            request = dispatch.ForegroundStep(session, (SRC.hwnd, SRC.pid), stop)
+            with request.prepare(post):
+                input_focus.require_background(5)
+            request.activate(c)
+            for target in ((42, SRC.pid), (SRC.hwnd, 42)):
+                with self.assertRaises(desktop.DesktopError):
+                    dispatch.ForegroundStep(session, target, stop).prepare(post)
+            session.control_paused = True
+            with self.assertRaises(desktop.DesktopError):
+                dispatch.ForegroundStep(session, (SRC.hwnd, SRC.pid), stop).prepare(post)
+            session.control_paused = False
+            stop.set()
+            with self.assertRaises(desktop.DesktopError):
+                dispatch.ForegroundStep(session, (SRC.hwnd, SRC.pid), stop).prepare(post)
+            activate.assert_called_once()
+            c.control_monitor.activated.assert_called_once_with(SRC.hwnd)
+            feed.refresh.assert_called_once()
+
+    def test_planning_rechecks_foreground_on_commit(self):
+        """普通控件逐步授权在目标窗口提交一次，释放后观察权限不能用于写入。"""
+        from nowtime.application.actions.daily import Grant
+        from nowtime.core.observation import Activity
+
+        feed = Mock()
+        scene = frame(1)
+        scene = replace(scene, snapshot=replace(scene.snapshot, activity=Activity(True)),
+                        autonomous=True, foreground_control=True)
+        feed.latest.return_value = scene
+        opts = Options(SRC, operate=True, autonomous=True, foreground_control=True, progressive=True)
+        session = Session(opts, Mock(), factory=lambda *_: feed)
+        session.begin("勾选自动换行")
+        grant = Grant(session, scene, session.last_user, threading.Event())
+        grant.ports = {"窗口": SimpleNamespace(hwnd=SRC.hwnd)}
+        c = SimpleNamespace(session=session, control_monitor=Mock())
+        grant.post = lambda _, request: request.activate(c)
+        fence, submitted = ActionFence(), Mock()
+        with patch.object(desktop, "activate"), patch.object(desktop, "foreground_root", return_value=5), patch.object(
+                input_focus, "current", return_value=input_focus.Routing(5, 5, 0)):
+            input_focus.observe_route(5, grant)
+            with self.assertRaises(Takeover):
+                input_focus.require_background(5)
+            with grant.execution(fence, SimpleNamespace(app="窗口"), submitted) as permit:
+                input_focus.require_background(5)
+                permit.before_write()
+                self.assertEqual(permit.submission, "可能已发出")
+            with self.assertRaises(Takeover):
+                input_focus.require_background(5)
+        submitted.assert_called_once()
+        self.assertTrue(fence.released.is_set())
 
     def test_browser_needs_new_control_grant(self):
         """同一浏览器窗口只有新授权才能进入自主前台执行。"""

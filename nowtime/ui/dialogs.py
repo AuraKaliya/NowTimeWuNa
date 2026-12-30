@@ -621,7 +621,8 @@ class LivePicker(Dialog):
         src = self.source.currentData()
         if not src or not src[0] or self.mode.currentIndex() != 3 or self.follow.isChecked():
             return False
-        return not self.once.isChecked() and self.provider not in (None, LOCAL_VISION)
+        return (not self.once.isChecked() and self.provider not in (None, LOCAL_VISION)
+                and not self.browser_selected())
 
     def browser_selected(self):
         """浏览器可前台控制，但不开放依赖特定宿主的画布和视觉手势。"""
@@ -828,15 +829,14 @@ class LivePicker(Dialog):
         self.alerts.setVisible(bool(item and provider and provider != LOCAL_VISION and not limited))
         self.topic.setVisible(self.alerts.isChecked())
         self.rule.setText(self.permission() if item else "可打字或说话。开启麦克风后，声音留在本机。")
-        browser = self.browser_selected() if self.planning() else False
-        available = (self.planning() and not browser and self.progressive.isChecked() and not self.images.isChecked()
+        planning = self.planning()
+        available = (planning and self.progressive.isChecked() and not self.images.isChecked()
                      and not any(p.currentData() for p in self.peers))
         if not available:
             self.canvas.setChecked(False)
         self.canvas.setVisible(bool(available))
-        visual = (self.planning() and self.progressive.isChecked() and self.images.isChecked()
-                  and self.provider.vision and not any(p.currentData() for p in self.peers)
-                  and not browser)
+        visual = (planning and self.progressive.isChecked() and self.images.isChecked()
+                  and self.provider.vision and not any(p.currentData() for p in self.peers))
         if not visual:
             self.visual_explore.setChecked(False)
         self.visual_explore.setVisible(bool(visual))

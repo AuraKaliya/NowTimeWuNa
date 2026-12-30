@@ -276,6 +276,17 @@ def control_scope(window):
         _controlled.reset(token)
 
 
+def observe_route(root, grant):
+    """逐步规划可以读取获准的前台窗口。实际操作仍由 control_scope 逐步检查。"""
+    if (getattr(getattr(grant, "options", None), "foreground_control", False) is True
+            and _controlled.get() is None and not grant.is_set()
+            and any(d.foreground_root(hwnd) == root for hwnd, _ in grant.targets)):
+        state = current()
+        if state.known and state.foreground == root and not (state.move or state.menu or state.capture):
+            return state
+    return require_background(root)
+
+
 def require_background(root):
     """返回已核对的路由快照，后续比较不再以抢焦点后的样本为基准。"""
     state = current()
