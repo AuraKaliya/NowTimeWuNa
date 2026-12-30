@@ -23,6 +23,7 @@ class ActionRequest:
     autonomous: bool
     automatic: bool = False
     exact_toggle: bool = False
+    foreground_control: bool = False
 
 
 @dataclass(frozen=True)

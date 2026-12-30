@@ -2,6 +2,7 @@
 
 import ctypes as c
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from ctypes import wintypes as w
 from dataclasses import dataclass
 from time import perf_counter, sleep
@@ -215,7 +216,7 @@ def directed_click(hwnd, *, require_pair=False):
         raise Takeover("未核实按下和释放的完整通知，请检查结果，不会重复点击。")
 
 
-def activity(snapshot, previous=None):
+def activity(snapshot, previous=None, *, control=False):
     """只投影到获准的窗口和当帧控件，不收集其它窗口标题或用户输入内容。"""
     if isinstance(snapshot, Group):
         windows = snapshot.clients
@@ -240,7 +241,7 @@ def activity(snapshot, previous=None):
             root = d.foreground_root(hwnd)
             signals = [
                 label for handle, label in state.owners()
-                if belongs(root, handle)
+                if belongs(root, handle) and (not control or label in ("鼠标捕获", "窗口移动"))
             ]
             if signals:
                 touched.append((hwnd, "、".join(signals)))
@@ -257,9 +258,31 @@ def activity(snapshot, previous=None):
         return Activity(False, entered=previous.entered if previous else ())
 
 
+_controlled = ContextVar("nowtime_controlled_window", default=None)
+
+
+@contextmanager
+def control_scope(window):
+    """只在本次受控动作的执行线程中，把授权的可见窗口当作前台目标。"""
+    root = d.foreground_root(window.hwnd)
+    d._guard(window)
+    token = _controlled.set(root)
+    try:
+        yield
+    finally:
+        _controlled.reset(token)
+
+
 def require_background(root):
     """返回已核对的路由快照，后续比较不再以抢焦点后的样本为基准。"""
     state = current()
+    active = _controlled.get()
+    if active is not None:
+        if not state.known or state.foreground != active or state.move:
+            raise Takeover("前台窗口已变化，已让出控制。")
+        if root == active:
+            return state
+        # 文件跨窗核对的另一端仍需满足原有未占用条件。
     if not state.known:
         raise Takeover("输入焦点尚未稳定，已暂停本步。")
     if not state.foreground or any(
@@ -274,6 +297,10 @@ def verify(before, after, root):
     """仅检查目标引起的路由变化，不抢回其它窗口的输入。"""
     if not before.known or not after.known:
         raise Takeover("暂时无法核实输入焦点，请检查本步结果。")
+    if _controlled.get() == root:
+        if before.foreground != root or after.foreground != root or after.move or after.capture != before.capture:
+            raise Takeover("操作期间前台或鼠标捕获已改变，请核对结果。")
+        return
     if before.foreground != after.foreground and belongs(root, after.foreground):
         raise Takeover("目标应用自行切到前台，已暂停，请检查结果。")
     if before.keyboard != after.keyboard and belongs(root, after.keyboard):

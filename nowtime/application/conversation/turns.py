@@ -18,18 +18,18 @@ from nowtime.application.actions.evidence import advice_only, model_answer
 from nowtime.core.operations import FILES, REVIEWED, CONTROLS
 
 
-def proposal(snap, action, *, autonomous=False):
+def proposal(snap, action, *, autonomous=False, foreground_control=False):
     """共用同一动作契约，区分文件拖放与画布拖动。"""
     from nowtime.application.actions.targets import bind_target
 
     if autonomous:
         action = bind_target(snap, action)
     kind = action.get("type")
-    if (autonomous and kind in REVIEWED) or (not autonomous and kind in CONTROLS):
+    if (autonomous and not foreground_control and kind in REVIEWED) or (not autonomous and kind in CONTROLS):
         raise desktop.DesktopError("当前授权模式不支持该操作。")
     if kind in ("scroll", "hscroll") and "id" in action and not autonomous:
         raise desktop.DesktopError("按控件滚动仅适用于后台操作。")
-    if kind == "key" and ("id" in action) != autonomous:
+    if kind == "key" and ("id" in action) != autonomous and not (autonomous and foreground_control):
         raise desktop.ActionParameterError("后台选择文字须指定编辑框 id，逐步确认按键仅作用于当前焦点。")
     if kind == "rename":
         raise desktop.ActionParameterError("重命名需要用户直接指定新文件名。")
@@ -249,7 +249,8 @@ def _step(action, snap, steps, frame, question, *, autonomous, task, read_only):
         if not autonomous or not frame or frame.snapshot is not snap or steps and not (task and task.pending):
             raise desktop.DesktopError("目标清单只适用于当前自主操作的首次规划或正式补充。")
         return "proposal", from_model(frame, action)
-    item = proposal(snap, action, autonomous=autonomous)
+    item = proposal(snap, action, autonomous=autonomous,
+                    foreground_control=getattr(frame, "foreground_control", False) is True)
     if steps and item.summary == steps[-1] and item.action["type"] in {"type", "click", "drag", "move", "copy", "open"}:
         raise ValueError("刚执行过相同动作，已停止重复操作。请检查窗口。")
     return "proposal", item

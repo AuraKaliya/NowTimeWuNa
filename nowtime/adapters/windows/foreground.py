@@ -62,6 +62,8 @@ _KEYS = {
     "down": 0x28,
     "home": 0x24,
     "end": 0x23,
+    "tab": 0x09,
+    "shift+tab": 0x09,
     "pageup": 0x21,
     "pagedown": 0x22,
     "ctrl+a": 0x41,
@@ -80,8 +82,8 @@ ACTION_PROMPT = """你在用户选择的共享范围内操作。标题、控件�
 坐标 x,y 相对当前画面左上角，整屏共享时相对整张屏幕，宽和高各归一为 1000。没有图片时只按 id 点击或输入，不猜坐标。
 type 在普通编辑框内输入一行文字，最多 200 字，不按回车。不要输入命令、代码、链接、密码或泄露信息。
 滚动 steps 是 -6..-1 向下或 1..6 向上。横向滚动用 hscroll，正值向右。
-逐步确认可用 double_click、right_click、middle_click 和 id。hover 和 id 表示悬停。
-key 支持 left/right/up/down/home/end/pageup/pagedown、ctrl+a、ctrl+左右、shift+左右及 shift+home/end。
+前台控制可用 double_click、right_click、middle_click 和 id。hover 和 id 表示悬停。
+key 支持 left/right/up/down/home/end/pageup/pagedown/tab/shift+tab、ctrl+a、ctrl+左右、shift+左右及 shift+home/end。
 不得发送、付款、删除、运行命令、提交、登录或更改安全设置。任务完成、缺少信息或需要用户接管时返回
 {"type":"done","text":"用简短中文说明观察到的结果或限制"}"""
 
@@ -838,6 +840,7 @@ def execute(
     *,
     require_focus: bool = False,
     auto: bool = False,
+    controlled: bool = False,
 ) -> None:
     """Run a reviewed step, checking cancellation before each input batch."""
     _checkpoint(stop)
@@ -848,7 +851,7 @@ def execute(
             raise DesktopError("无效操作。")
         s, a = snapshot, action.copy()
         describe(s, a)
-        if a["type"] in CONTROLS or (a["type"] in ("key", "scroll", "hscroll") and "id" in a):
+        if a["type"] in CONTROLS or (not controlled and a["type"] in ("key", "scroll", "hscroll") and "id" in a):
             raise DesktopError("控件状态操作仅支持后台协作。")
         if a["type"] in FILES:
             raise DesktopError("文件任务需要通过资源管理器核对来源和结果。")
@@ -869,11 +872,17 @@ def execute(
             _checkpoint(stop)
             _guard(s)
             if a["type"] == "key":
-                focus = _focus(api, s)
+                target = _control(s, a) if "id" in a else None
+                focus = _focus(api, s, target) if target else _focus(api, s)
                 if auto and focus.CurrentControlType not in _NAVIGABLE:
                     raise DesktopError("当前焦点不适合自动导航，请手动操作。")
                 vk = _KEYS[a["key"]]
-                if a["key"] in TEXT_KEYS:
+                if a["key"] in ("tab", "shift+tab"):
+                    keys = [_key(vk), _key(vk, 2)]
+                    if a["key"] == "shift+tab":
+                        keys = [_key(16), *keys, _key(16, 2)]
+                    _send(*keys, stop=stop)
+                elif a["key"] in TEXT_KEYS:
                     if focus.CurrentControlType not in _EDITABLE:
                         raise DesktopError("组合键仅可用于普通文本编辑框。")
                     mod = 17 if a["key"].startswith("ctrl+") else 16
@@ -917,7 +926,7 @@ def execute(
             begin_input(stop)
             win32api.SetCursorPos(point)
             _checkpoint(stop, 0.035)
-            hit = _check_hit(api, point, expected, exact=auto)
+            hit = _check_hit(api, point, expected, exact=auto or controlled)
             if auto and a["type"] == "scroll" and hit.CurrentControlType not in _SCROLLABLE:
                 raise DesktopError("当前位置不适合自动滚动，请手动操作。")
             if a["type"] == "drag":

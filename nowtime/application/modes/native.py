@@ -30,8 +30,10 @@ class Call:
         self.wire = Wire(
             self.engine,
             native_tools.instructions(c.cfg.name, s.options.operate)
-            + (awareness.BACKGROUND if s.options.autonomous else ""),
-            native_tools.tools(s.options.operate, files=s.options.autonomous),
+            + ((awareness.CONTROL if s.options.foreground_control else awareness.BACKGROUND)
+               if s.options.autonomous else ""),
+            native_tools.tools(s.options.operate, files=s.options.autonomous,
+                               foreground_control=s.options.foreground_control),
             s.feed.latest,
             self.receive,
         )

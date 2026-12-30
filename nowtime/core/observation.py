@@ -284,6 +284,7 @@ class Frame:
     title: str = field(default="", repr=False)
     autonomous: bool = False
     collaboration: str = field(default="", repr=False, compare=False)
+    foreground_control: bool = field(default=False, kw_only=True, compare=False)
     detail: WindowDetail | None = field(default=None, kw_only=True, repr=False, compare=False)
     # 同一次共享内的连续观察段。缺帧或保护范围改变后旧缓存不能补入新段。
     continuity: int = field(default=0, kw_only=True, repr=False, compare=False)

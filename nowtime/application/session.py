@@ -83,6 +83,8 @@ class Options:
     visual_memory: bool = False
     visual_gestures: tuple[str, ...] = ()
     once: bool = False
+    # 只有本次明确选择「控制」才可让前台助手使用系统输入。
+    foreground_control: bool = False
 
     @property
     def duplex(self):
@@ -103,6 +105,8 @@ class Options:
     def __post_init__(self):
         from nowtime.core.profiles import LOCAL_VISION
 
+        if type(self.foreground_control) is not bool or self.foreground_control and not self.operate:
+            raise ValueError("前台控制需要明确授权操作。")
         if type(self.once) is not bool:
             raise ValueError("请明确共享期限。")
         if self.once and (not self.source or self.source.follow or self.source.peers
@@ -245,6 +249,8 @@ class Session:
         """界面订阅就绪信号。无界面的调用方可只等待任务所需的新观察。"""
         self._notify_frames = notify_frames
         if self.feed:
+            if self.options.foreground_control and hasattr(self.feed, "enable_control"):
+                self.feed.enable_control()
             if self.options.autonomous and hasattr(self.feed, "inspect_objects"):
                 self.feed.inspect_objects(resolve("actions").objects.observe)
             self.feed.start()
@@ -633,7 +639,7 @@ class Session:
                     if self.options.autonomous and frame.snapshot:
                         snap = self.collaboration.scoped(frame.snapshot)
                         frame = replace(frame, snapshot=snap, autonomous=True, collaboration=self.collaboration.encode(snap))
-                    return frame, history
+                    return replace(frame, foreground_control=True) if self.options.foreground_control else frame, history
             # 已明确暂缺画面时维持可取消的等待，不能借此延长执行栅栏。
             now = monotonic()
             if self.wait_reason or self.stale:
@@ -756,7 +762,7 @@ class Session:
         if frame is None or frame.snapshot is None or not self.owns(frame.snapshot):
             return False
         try:
-            resolve("actions").bind(ActionRequest(plan, self.options.autonomous), frame.snapshot)
+            resolve("actions").bind(ActionRequest(plan, self.options.autonomous, foreground_control=self.options.foreground_control), frame.snapshot)
             return True
         except watch.Takeover as exc:
             self.collaboration.yield_window(plan, exc.windows)

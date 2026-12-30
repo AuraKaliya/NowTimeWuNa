@@ -22,9 +22,9 @@ FLASH = providers.Provider(
     "DeepSeek", "https://api.deepseek.com", "deepseek-flash", "DEEPSEEK_API_KEY", True
 )
 
-def _tool(vision, files=False, commands=()):
+def _tool(vision, files=False, commands=(), *, foreground_control=False):
     # Each request already binds a single snapshot. No model-supplied prior frame or handle.
-    declaration = next(t for t in native_tools.tools(True, files=files, commands=commands)
+    declaration = next(t for t in native_tools.tools(True, files=files, commands=commands, foreground_control=foreground_control)
                        if t["name"] == native_tools.ACT)
     params = declaration["parameters"]
     props = params["properties"]
@@ -42,7 +42,7 @@ def _tool(vision, files=False, commands=()):
         for name in ("x", "y", "to_x", "to_y") + (() if files else ("steps",)):
             del props[name]
     if files:
-        declaration["description"] += "后台选择文字必须给出编辑框 id。控件滚动用 id、steps。目标可用唯一的完整名称 target 代替 id。"
+        declaration["description"] += "定向选择文字必须给出编辑框 id。控件滚动用 id、steps。目标可用唯一的完整名称 target 代替 id。"
         props["type"]["enum"].append("check_activity")
         declaration["description"] += "只读复查用户活动只传 type=check_activity。"
         declaration["description"] += "资源管理器打开用 open 和 id，移动或复制用 move 或 copy、id 和目标文件夹 to_id。"
@@ -88,7 +88,8 @@ def _payload(frame, history, question, dialogue, steps, operate, *, provider=FLA
 
         objects = resolve("actions").objects
         commands = tuple(key for cap in frame.snapshot.capabilities for key in objects.callable_commands(cap, active))
-        body.update(tools=[_tool(bool(frame.image), frame.autonomous, commands)], tool_choice="auto")
+        body.update(tools=[_tool(bool(frame.image), frame.autonomous, commands,
+                                 foreground_control=frame.foreground_control)], tool_choice="auto")
     return body
 
 
@@ -172,7 +173,8 @@ class _Reply:
         if frame.autonomous and action == {"type": "check_activity"}:
             return "check_activity", None
         try:
-            plan = turns.proposal(snapshot, action, autonomous=frame.autonomous)
+            plan = turns.proposal(snapshot, action, autonomous=frame.autonomous,
+                                  foreground_control=frame.foreground_control)
         except desktop.ActionParameterError:
             raise
         except desktop.DesktopError as exc:

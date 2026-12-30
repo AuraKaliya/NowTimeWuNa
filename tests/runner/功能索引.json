@@ -73,7 +73,7 @@
       "tests/desktop/fixtures/task_window.py", "tests/session/fixtures/面板探索.json", "TestWindow.cmd",
       "CheckDesktop.cmd"],
     "l1": ["tests.actions.test_contracts"],
-    "l2": ["tests.desktop.test_desktop", "tests.desktop.test_explore", "tests.actions.test_agent_flow", "tests.actions.test_operations",
+    "l2": ["tests.desktop.test_front_control", "tests.desktop.test_desktop", "tests.desktop.test_explore", "tests.actions.test_agent_flow", "tests.actions.test_operations",
       "tests.actions.test_user_scenarios", "tests.actions.test_review"],
     "tasks": ["WIN-*", "DISC-*"]
   },

@@ -142,12 +142,24 @@ NEXT_ACTION = """当且仅当同目标且用户已要求操作时，用 update �
 """
 
 
-def _joint_instruction(mode, autonomous):
+CONTROL = """
+本次已授权在前台自主操作。只使用最新画面中的授权目标。由本机选择虚拟或系统键鼠。
+优先使用控件 id，也可提供唯一的完整控件名 target。不得发送窗口句柄或自行指定输入方式。
+双击、右击、中击用 double_click、right_click、middle_click 和 id。悬停用 hover 和 id。
+按键用 key，限已列出的导航键和选区调整。定向选择文字时加编辑框 id。允许 tab 和 shift+tab。
+勾选用 set_checked、id、checked，选中用 select、id。按控件滚动用 scroll 或 hscroll、id、steps。
+展开折叠用 expand 或 collapse 和 id，数值用 set_range、id、value，多选用 add_selection 或 remove_selection。
+文件用 open、move、copy 和 id，移动复制另给 to_id。专业软件按可用命令处理，不用坐标替代被阻止的操作。
+用户接管立即让出。完成依据只有实际结果，已发出未核实时先观察，禁止重复点击、重复输入和擅自提交。
+禁止自动确认授权、提交、付款、删除、运行命令或发送。"""
+
+
+def _joint_instruction(mode, autonomous, foreground_control=False):
     """补充决策独占外层格式。动作参数只在完整的同目标示例中出现。"""
     if mode == "chat":
         return JOINT + "本轮只读，只能回答或追问。本机处理的关系只返回对应关系和空值 null。"
     if autonomous:
-        details = BACKGROUND + "\n复查用户活动时 next 仅含 type 为 check_activity，最多两次。\n"
+        details = (CONTROL if foreground_control else BACKGROUND) + "\n复查用户活动时 next 仅含 type 为 check_activity，最多两次。\n"
         example = '{"relation":"update","next":{"type":"set_checked","id":7,"checked":true}}'
     else:
         details = ("双击、右击、中击用 double_click、right_click、middle_click 和 id。"
@@ -301,13 +313,13 @@ def messages(frame, history, question, dialogue, steps, mode, vision, *, tool=Fa
             )
         content.extend([{"type": "text", "text": "当前画面"}, _picture(frame.image)])
     if task and task.pending is not None:
-        instruction = _joint_instruction(mode, frame.autonomous)
+        instruction = _joint_instruction(mode, frame.autonomous, frame.foreground_control)
     elif mode == "act":
         instruction = TOOL if tool else service("observation").ACTION_PROMPT + "\n" + (
             "操作仅限当前目标。只在新帧选择目标，撤销的旧提议不能复用。" if task else ACT
         )
         if frame.autonomous:
-            instruction += BACKGROUND
+            instruction += CONTROL if frame.foreground_control else BACKGROUND
             if not tool:
                 instruction += '\n需要只读复查时可请求 {"type":"check_activity"}，最多两次。'
     else:

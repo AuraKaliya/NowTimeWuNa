@@ -1,6 +1,8 @@
 """One action at a time, bound to the session's selected input path."""
 
 import re
+from contextlib import nullcontext
+from time import monotonic
 from nowtime.core.observation import DesktopError, Takeover
 from nowtime.application.ports.registry import resolve
 from nowtime.application.ports.actions import ActionRequest
@@ -10,6 +12,11 @@ from nowtime.application.actions import pointer as virtual_pointer
 
 def autonomous(c):
     return bool(c.session and c.session.options.autonomous)
+
+
+def controlled(c):
+    """只有当前会话的明确控制授权可切换系统键鼠。"""
+    return bool(c.session and getattr(c.session.options, "foreground_control", False) is True)
 
 
 def pause_before_step(c):
@@ -51,7 +58,7 @@ def queue(c, plan, step):
             a["type"], "操作"
         )
         w.virtual_cursor(pos, f"第 {step} 步 · {plan.summary}" if plan.object_action
-                         else f"{location}第 {step} 步 · 后台{verb}")
+                         else f"{location}第 {step} 步 · {verb}")
         w.show_pointer(virtual_pointer.route(plan)[0])
         return True
     w.show_plan(plan, step)
@@ -65,8 +72,9 @@ def execute(c, automatic):
     item = c.pending
     if not item or c.working or c.stop.is_set() or c.near:
         return
-    virtual = autonomous(c)
-    if virtual and not automatic:
+    autonomy = autonomous(c)
+    control = controlled(c)
+    if autonomy and not automatic:
         return
     if not c.action_fence.released.is_set():
         c.hold()
@@ -84,47 +92,50 @@ def execute(c, automatic):
         and c.deep.active.local.plan is item
     )
     dispatcher = resolve("actions")
-    task = session.worklist if virtual else None
+    task = session.worklist if autonomy else None
     from nowtime.application.skills.run import Run
     run = getattr(session, "skill_run", None)
-    skill = run if virtual and isinstance(run, Run) else None
+    skill = run if autonomy and isinstance(run, Run) else None
     try:
         dispatcher.describe(item.snapshot, item.action)
         snapshot = item.snapshot
         limited = session and getattr(session.options, "once", False) is True
         if limited and (not session.goal.active or not session.owns(snapshot)
-                        or session.goal.attempts >= (12 if virtual else 6)):
+                        or session.goal.attempts >= (12 if autonomy else 6)):
             raise DesktopError("本次任务的授权已结束。")
-        if session and (not limited or virtual):
+        if session and (not limited or autonomy or control):
             frame = session.feed.latest(max_age=1.5)
             if not frame or not frame.snapshot or not session.owns(frame.snapshot):
                 raise DesktopError("未取得当前授权画面，请重新观察。")
             snapshot = frame.snapshot
-        if virtual:
+        if autonomy:
             session.collaboration.guard(item)
             if skill:
                 skill.validate(session, snapshot)
             if task:
                 task.validate(session, item)
-        handler, request = dispatcher.bind(ActionRequest(item, virtual, automatic, exact_toggle), snapshot)
+        request = ActionRequest(item, autonomy, automatic, exact_toggle, foreground_control=control)
+        handler, request = dispatcher.bind(request, snapshot)
         item = request.plan
-        windows = () if virtual else (int(c.panel.winId()), int(c.pet.winId()))
+        windows = () if autonomy and not control else (int(c.panel.winId()), int(c.pet.winId()))
+        if control and (not session.options.operate or not session.owns(snapshot) or not dispatcher.control_scope):
+            raise DesktopError("未取得当前目标的前台控制许可。")
         target = dispatcher.prepare(request, c.stop, windows)
     except (DesktopError, OSError) as exc:
-        if virtual and session.worklist:
+        if autonomy and session.worklist:
             from nowtime.application.actions.worklist import after_step
 
             after_step(c, submitted=False)
             return
-        if virtual and isinstance(exc, Takeover):
+        if autonomy and isinstance(exc, Takeover):
             session.collaboration.yield_window(item, exc.windows)
-            if not c.native.call and not item.direct and not exact_toggle and (
+            if not control and not c.native.call and not item.direct and not exact_toggle and (
                     not c.deep or c.deep.channel is not None):
                 c.panel.virtual_cursor(None, "")
                 c.panel.add(str(exc), "hint")
                 c.on_message(c.generation, "check_activity", None)
                 return
-        if virtual and isinstance(exc, DesktopError):
+        if autonomy and isinstance(exc, DesktopError):
             session.collaboration.note("未发出，需核对用户活动和当前目标")
         if session and getattr(session.options, "once", False) is True:
             c.disarm()
@@ -135,14 +146,17 @@ def execute(c, automatic):
     if limited:
         session.goal.attempts += 1
     c.working = True
-    c.activity = "正在后台操作…" if virtual else "正在操作…"
+    c.activity = "正在核对前台目标…" if control else ("正在后台操作…" if autonomy else "正在操作…")
     c.panel.close_plan()
     c.refresh()
     if target:
         c.avoid_overlap(target)
+    activated = monotonic()
+    if control:
+        session.feed.refresh()
     fence = c.action_fence
     fence.start(item.action_id)
-    facts = session.collaboration if virtual else None
+    facts = session.collaboration if autonomy else None
     if facts:
         session.candidate = None
         facts.preparing(item)
@@ -153,7 +167,8 @@ def execute(c, automatic):
         if (not frame or not frame.snapshot or not session.owns(frame.snapshot)
                 or frame.snapshot.created < item.snapshot.created):
             raise DesktopError("共享已结束或缺少可核对的新画面。")
-        facts.guard(item)
+        if facts:
+            facts.guard(item)
         handler.bind(request, frame.snapshot)
         if skill:
             skill.validate(session, frame.snapshot)
@@ -163,18 +178,29 @@ def execute(c, automatic):
     def confirmed(stop, post):
         """仅执行已批准的实例，处理器退出后交付实际结果。"""
         context = ExecutionContext(item.action_id, stop, post, collaboration=facts,
-                                   validate=revalidate if facts else None)
+                                   validate=revalidate if facts or control else None)
         try:
-            if not virtual and stop.wait(0.10):
+            if not autonomy and stop.wait(0.10):
                 raise DesktopError("本步已取消。")
-            if virtual and not item.object_action:
-                with virtual_pointer.tracking(item, post) as mouse:
-                    if item.action["type"] == "click":
-                        context.on_commit = lambda: mouse.at(0, True)
+            if control:
+                # 激活或避让会改变现场。等待同一来源的新帧，不沿用切窗前的像素执行。
+                while True:
+                    frame = session.feed.latest(max_age=1.5) if session.feed else None
+                    if frame and frame.created > activated:
+                        break
+                    if stop.wait(0.025) or monotonic() - activated > 2:
+                        raise DesktopError("未取得切换后的前台画面，本步已暂停。")
+                revalidate()
+            scope = dispatcher.control_scope(target.snapshot) if control else nullcontext()
+            with scope:
+                if autonomy and not item.object_action:
+                    with virtual_pointer.tracking(item, post) as mouse:
+                        if item.action["type"] == "click":
+                            context.on_commit = lambda: mouse.at(0, True)
+                        result = handler.execute(request, context)
+                        mouse.at(1, False)
+                else:
                     result = handler.execute(request, context)
-                    mouse.at(1, False)
-            else:
-                result = handler.execute(request, context)
             # 已有同一步的独立回读时直接交付。其余动作保留界面稳定时间。
             if not exact_toggle and result.effect != "已满足":
                 stop.wait(0.18)

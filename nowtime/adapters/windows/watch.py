@@ -261,6 +261,7 @@ class Watch:
     def __init__(self, source: Source, on_event: Callable):
         self.source = source
         self._observe_input = False
+        self._control = False
         self._visits = None
         self._inspect = None
         self._emit = on_event
@@ -275,6 +276,10 @@ class Watch:
         self._expired = 0.0
         self._worker = threading.Thread(target=self._run, name="Windows observer", daemon=True)
         self._timer = threading.Thread(target=self._watchdog, name="Observer timeout", daemon=True)
+
+    def enable_control(self):
+        """前台观察区分窗口激活和用户接管，实际输入由控制会话监听。"""
+        self._control = True
 
     def inspect_objects(self, inspect):
         """所有自主会话核对输入，只在单窗启用专用对象观察。"""
@@ -387,7 +392,7 @@ class Watch:
 
     def _run(self):
         try:
-            with d._session() as api, input_focus.track(self.source, self._observe_input, self._stop) as visits:
+            with d._session() as api, input_focus.track(self.source, self._observe_input and not self._control, self._stop) as visits:
                 self._visits = visits
                 scope = monitors.monitor(self.source.monitor)[0] if self.source.monitor else None
                 if self.source.peers:
@@ -419,7 +424,8 @@ class Watch:
                     if self._stop.is_set():
                         return
                     if frame.snapshot is not None and self._observe_input:
-                        activity = input_focus.activity(frame.snapshot, prior)
+                        activity = (input_focus.activity(frame.snapshot, prior, control=True) if self._control
+                                    else input_focus.activity(frame.snapshot, prior))
                         if visits:
                             activity = visits.merge(frame.snapshot, activity)
                         snapshot = replace(frame.snapshot, activity=activity)

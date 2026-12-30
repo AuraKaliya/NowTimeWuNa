@@ -39,12 +39,12 @@ def preview(plan):
 
 def prepare(request, stop, windows):
     """仅在原有前台授权下激活并返回需要避让的目标。"""
-    if request.autonomous:
+    if request.autonomous and not request.foreground_control:
         return None
     plan = request.plan
     window, action = displays.bind(plan.snapshot, plan.action)
     try:
-        if request.automatic and win32gui.GetForegroundWindow() not in {
+        if request.automatic and not request.autonomous and win32gui.GetForegroundWindow() not in {
             desktop.foreground_root(window.hwnd), *windows
         }:
             raise DesktopError("焦点已切换，已暂停连续导航。")
@@ -83,6 +83,9 @@ class WindowHandler:
     def match(self, request, snapshot):
         """通用处理器仅在专用处理器均未认领后使用。"""
         kind = request.plan.action["type"]
+        if request.foreground_control:
+            # 前台权限独立于是否逐步确认。业务专用处理器已先行认领。
+            return Match.OWNED
         if request.autonomous:
             window, _ = displays.bind(snapshot, request.plan.action)
             if desktop.is_browser(window):
@@ -113,6 +116,13 @@ class WindowHandler:
         window, action = displays.bind(plan.snapshot, plan.action)
         snap = displays.materialize(plan.snapshot, window, action, context)
         desktop._checkpoint(context)
+        if request.foreground_control:
+            from nowtime.adapters.windows.control import perform
+            verified = perform(snap, action, context, navigation=(
+                request.exact_toggle or (request.automatic and not request.autonomous)))
+            if plan.direct and verified is not True:
+                return context.accepted("本步已发出，尚未核实实际效果。")
+            return context.accepted(verified=verified is True)
         if request.autonomous:
             verified = background.execute(snap, action, stop=context)
             if plan.direct:

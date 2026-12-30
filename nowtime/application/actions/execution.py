@@ -108,9 +108,10 @@ class ExecutionContext:
 class ActionDispatcher:
     """同一目录处理本机、模型和原生工具的单步动作。"""
 
-    def __init__(self, handlers, describe, preview, prepare, *, plugins=()):
+    def __init__(self, handlers, describe, preview, prepare, *, plugins=(), control_scope=None):
         """登记专用处理器，通用处理器放在最后。"""
         self.handlers = tuple(handlers)
+        self.control_scope = control_scope
         from nowtime.application.actions.extensions import Objects
 
         self.objects = Objects(plugins)
