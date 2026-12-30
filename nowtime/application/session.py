@@ -199,6 +199,9 @@ class Session:
 
     def __init__(self, options, notify, factory=None):
         self.session_id = uuid4().hex
+        self.control_paused = False
+        self.interrupted_goal = ""
+        self.input_pending = False
         from nowtime.application.skills.library import History
         self.skill_history = History()
         self.reviewing = False

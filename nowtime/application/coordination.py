@@ -4,7 +4,7 @@ import threading
 from time import monotonic
 
 from nowtime.application.actions import dispatch as operations
-from nowtime.application.actions import worklist
+from nowtime.application.actions import handover, worklist
 from nowtime.application.conversation import turns
 from nowtime.application.ports.runtime import schedule
 from nowtime.application import session as realtime
@@ -83,6 +83,10 @@ def direct(self, text):
     """处理暂停、改口与正式指令。"""
     limited = self.session and getattr(self.session.options, "once", False) is True
     intent = realtime.command(text, task=limited)
+    if handover.paused(self) and intent != "end":
+        text = handover.resume(self, text)
+        if not text:
+            return
     if self.session and getattr(self.session, "lesson", None) is not None:
         from nowtime.application.skills.teaching import Lesson, command
         if isinstance(self.session.lesson, Lesson) and intent != "end":
@@ -309,6 +313,8 @@ def on_message(self, token, kind, value):
     """按代次核对工作结果并决定是否继续。"""
     if self.closing or token != self.generation or self.stop.is_set():
         return
+    if handover.paused(self) and kind in ("proposal", "check_activity", "followup"):
+        return
     if kind == "observer_ready":
         session = self.session
         if (session and session.goal and session.goal.deciding and self.busy
@@ -393,6 +399,10 @@ def on_message(self, token, kind, value):
     if kind == "pointer":
         if self.working:
             self.panel.show_pointer(value)
+        return
+    if kind == "control_yielded":
+        if self.working and value[1] is self.action_fence.last:
+            handover.take_over(self)
         return
     if kind == "action_result":
         item, result = value

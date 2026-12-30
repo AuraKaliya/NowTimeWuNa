@@ -7,7 +7,7 @@ from nowtime.core.observation import DesktopError, Takeover
 from nowtime.application.ports.registry import resolve
 from nowtime.application.ports.actions import ActionRequest
 from nowtime.application.actions.execution import ExecutionContext
-from nowtime.application.actions import pointer as virtual_pointer
+from nowtime.application.actions import handover, pointer as virtual_pointer
 
 
 def autonomous(c):
@@ -46,6 +46,8 @@ def receipt(summary):
 
 
 def queue(c, plan, step):
+    if handover.paused(c):
+        return False
     c.pending = plan
     w = c.panel
     if autonomous(c):
@@ -70,7 +72,7 @@ def queue(c, plan, step):
 
 def execute(c, automatic):
     item = c.pending
-    if not item or c.working or c.stop.is_set() or c.near:
+    if not item or c.working or c.stop.is_set() or c.near or handover.paused(c):
         return
     autonomy = autonomous(c)
     control = controlled(c)
@@ -121,7 +123,12 @@ def execute(c, automatic):
         if control and (not session.options.operate or not session.owns(snapshot) or not dispatcher.control_scope):
             raise DesktopError("未取得当前目标的前台控制许可。")
         target = dispatcher.prepare(request, c.stop, windows)
+        if control:
+            c.control_monitor.activated(target.snapshot.hwnd)
     except (DesktopError, OSError) as exc:
+        if control and isinstance(exc, Takeover):
+            handover.take_over(c)
+            return
         if autonomy and session.worklist:
             from nowtime.application.actions.worklist import after_step
 
@@ -179,6 +186,7 @@ def execute(c, automatic):
         """仅执行已批准的实例，处理器退出后交付实际结果。"""
         context = ExecutionContext(item.action_id, stop, post, collaboration=facts,
                                    validate=revalidate if facts or control else None)
+        yielded = False
         try:
             if not autonomy and stop.wait(0.10):
                 raise DesktopError("本步已取消。")
@@ -206,13 +214,14 @@ def execute(c, automatic):
                 stop.wait(0.18)
         except Exception as exc:
             result = context.failed(exc)
+            yielded = control and isinstance(exc, Takeover)
             if facts and isinstance(exc, Takeover):
                 facts.yield_window(item, exc.windows)
         finally:
             if facts:
                 facts.finished(result)
             fence.finish(result)
-        post("action_result", (item, result))
+        post("control_yielded" if yielded else "action_result", (item, result))
 
     try:
         c.work(confirmed, always_run=True)

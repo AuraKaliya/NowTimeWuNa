@@ -16,6 +16,8 @@ from nowtime.adapters.windows import foreground as desktop
 from nowtime.application.api import SessionCommands
 from nowtime.application.ports import settings as preferences, models
 from nowtime.application import coordination
+from nowtime.application.actions import handover
+from nowtime.ui.input_control import ControlMonitor
 from nowtime.application.actions import dispatch as operations
 from nowtime.adapters.models import compatible as providers
 from nowtime.application import session as realtime
@@ -76,6 +78,8 @@ class Companion(QObject):
         self.audio.connect(self.checked_audio, Qt.QueuedConnection)
         self.checked.connect(self.tested, Qt.QueuedConnection)
         self.voice = Voice(self.receive_audio)
+        self.control_monitor = ControlMonitor(self)
+        w.escape_key.connect(self.control_monitor.escape_key)
         w.dismiss.connect(self.dismiss)
         w.submit.connect(self.submit)
         w.task_requested.connect(lambda facts, text: coordination.quick(self, facts, text))
@@ -225,7 +229,10 @@ class Companion(QObject):
         if not self.modal and (
             self.busy or self.session or self.target or self.panel.mic.isChecked()
         ):
-            if win32api.GetAsyncKeyState(27) & 0x8000:
+            down = bool(win32api.GetAsyncKeyState(27) & 0x8000)
+            if self.session:
+                self.control_monitor.poll(down)
+            elif down:
                 self.silence()
 
     def save(self):
@@ -244,12 +251,14 @@ class Companion(QObject):
         teaching = self.session and self.session.lesson is not None
         if self.session:
             w.task_state(bool(teaching), local=not self.session.options.native)
-        if teaching:
+        if handover.paused(self):
+            state = "已让出控制 · 说或输入“继续”恢复"
+        elif teaching:
             state = "示范中 · 仅本机记录"
         elif self.near:
             state = "听你说…"
         elif view.action_id and operations.autonomous(self):
-            state = "正在后台操作…"
+            state = "正在核对前台目标…" if operations.controlled(self) else "正在后台操作…"
         elif view.action_id:
             state = "即将导航" if self.panel.step.text() == "即将导航" else "等待确认"
         elif self.target and not state:
@@ -291,7 +300,7 @@ class Companion(QObject):
             if self.session.goal.paused:
                 w.entry.setPlaceholderText("已暂停，可补充要求或说何时继续…")
             elif waiting or self.session.goal.observing:
-                w.entry.setPlaceholderText("可直接说或打字补充、改口 · Esc 结束")
+                w.entry.setPlaceholderText("可直接说或打字补充、改口 · 双按 Esc 结束")
             else:
                 w.entry.setPlaceholderText("描述本次目标，发送后才读取窗口…")
         elif native:
@@ -299,10 +308,10 @@ class Companion(QObject):
             w.entry.setPlaceholderText("随时说话，或输入修改后的要求…")
         elif typed:
             w.mic.setToolTip("开启麦克风")
-            w.entry.setPlaceholderText("麦克风已关闭，请打字，Esc 结束共享…")
+            w.entry.setPlaceholderText("麦克风已关闭，请打字，双按 Esc 结束共享…")
         elif self.deep:
             w.mic.setToolTip("关闭麦克风" if self.session.source else "关闭麦克风并结束协作")
-            w.entry.setPlaceholderText("可随时说话或打字改口，Esc 结束…")
+            w.entry.setPlaceholderText("可随时说话或打字改口，双按 Esc 结束…")
         elif self.busy:
             w.entry.setPlaceholderText("可随时改指令，回车发送…")
         elif self.session:

@@ -29,7 +29,7 @@
     "skills": ["nowtime-background", "nowtime-desktop"],
     "paths": ["nowtime/adapters/windows/input_*.py", "nowtime/application/collaboration.py", "nowtime/application/actions/worklist.py",
       "nowtime/adapters/windows/background.py", "tests/desktop/fixtures/task_host.py", "tests/desktop/flows/background_flow.py"],
-    "l1": ["tests.desktop.test_input_events", "tests.actions.test_input_state", "tests.actions.test_reference_motion", "tests.desktop.test_canvas.DragReleaseTests"],
+    "l1": ["tests.desktop.test_handover", "tests.desktop.test_input_events", "tests.actions.test_input_state", "tests.actions.test_reference_motion", "tests.desktop.test_canvas.DragReleaseTests"],
     "l2": ["tests.actions.test_worklist", "tests.actions.test_collaboration", "tests.apps.test_routing", "tests.desktop.test_background"],
     "tasks": ["COOP-*", "RACE-*", "PRO-03",
       "PRO-04", "HALT-*"],

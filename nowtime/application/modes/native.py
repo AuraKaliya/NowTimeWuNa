@@ -94,7 +94,7 @@ class NativeHub:
         w.entry.setReadOnly(True)
         with QSignalBlocker(w.mic):
             w.mic.setChecked(True)
-        w.add(call.engine.name + "。连接时持续共享所选画面和麦克风，Esc 结束。", "hint")
+        w.add(call.engine.name + "。连接时持续共享所选画面和麦克风，双按 Esc 结束。", "hint")
         call.wire.start()
         c.refresh()
 
@@ -166,6 +166,9 @@ class NativeHub:
                     self.abort()
                     return
                 intent = realtime.command(final)
+                if getattr(call.s, "control_paused", False) is True:
+                    self.c.direct(final)
+                    return
                 if intent == "end":
                     self.c.disarm()
                 elif intent == "hold":
@@ -221,7 +224,8 @@ class NativeHub:
             self.abort()
             call.suspended = False
             c.activity = ""
-            call.gate.arm()
+            if not getattr(call.s, "control_paused", False):
+                call.gate.arm()
             c.near = True
             c.heard_until = monotonic() + 45
             call.rows.pop("heard", None)
@@ -257,6 +261,7 @@ class NativeHub:
 
         if (
             not call.active
+            or getattr(call.s, "control_paused", False) is True
             or call.suspended
             or epoch != call.epoch
             or call.request

@@ -33,6 +33,12 @@ class LiveLink:
         w = c.panel
         s = self.current = Session(options, self.update_ready.emit)
         self.listening_preview = ListeningPreview(s)
+        if options.foreground_control:
+            try:
+                c.control_monitor.open()
+            except OSError:
+                self.fail("未能启用键鼠接管检测，请重新开启控制。")
+                return
         if options.autonomous:
             from nowtime.application.routines import restore
 
@@ -40,19 +46,19 @@ class LiveLink:
         w.set_live(True)
         c.dock()
         w.scope_title.setText("正在连接…")
-        w.scope_text.setText("Esc 停止共享")
+        w.scope_text.setText("双按 Esc 停止共享")
         if options.once:
             c.label_target()
             w.scope.hide()
             w.reject.setToolTip("拒绝并结束任务")
             tip = f"{options.mode}。等待时不读屏。说完或发送后会读取所选范围，同一目标自动接续。任务结束后停止共享。"
         elif options.source is None:
-            tip = "语音在本机识别，不读取屏幕。可直接说话或打字，按 Esc 结束。"
+            tip = "语音在本机识别，不读取屏幕。可直接说话或打字，双按 Esc 结束。"
         elif options.operate:
             tip = "已开启连续导航。" if options.auto else "每步操作都会先征求确认。"
             tip += "说“停一下”或直接提出修改。"
             if options.autonomous:
-                tip = "已开启自主操作。后台直接执行，每轮最多 12 步。说“停一下”或按 Esc 可停止。"
+                tip = "已开启自主操作。每轮最多 12 步，双按 Esc 结束共享。"
         else:
             tip = "正在持续观察，可随时提问。当前只读，不会操作鼠标或键盘。"
         if options.progressive:
@@ -65,12 +71,14 @@ class LiveLink:
             tip += "随时可说“停一下”。"
             if options.visual_memory:
                 tip += "已开启经验积累，可说“清除当前软件的探索经验”。"
+        if options.foreground_control:
+            tip += " 前台优先使用虚拟键鼠，必要时使用系统键鼠。接管后说“继续”可恢复。"
         w.add(tip, "hint")
         if options.alerts:
             w.add("变化提醒已开启" + (" · " + options.topic if options.topic else "。"), "hint")
         try:
             s.start(notify_frames=True)
-            self.owner.panel.end_live.setToolTip("关闭实时观察和麦克风 (Esc)")
+            self.owner.panel.end_live.setToolTip("关闭实时观察和麦克风 (双按 Esc)")
         except Exception:
             self.fail("无法开始观察，请重新选择共享范围。")
             return
@@ -106,6 +114,8 @@ class LiveLink:
             self.preview()
             self.listening_preview = None
             self.current = None
+            if s.options.foreground_control:
+                self.owner.control_monitor.close()
             self.timer.stop()
             if self.owner.deep:
                 room, self.owner.deep = self.owner.deep, None

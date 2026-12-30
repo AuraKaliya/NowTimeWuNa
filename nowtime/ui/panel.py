@@ -308,6 +308,7 @@ class Panel(QWidget):
     HOME_HEIGHT = 656
     LIVE_HEIGHT = 694
     dismiss = Signal()
+    escape_key = Signal(bool)
     submit = Signal(str)
     interrupt = Signal()
     drafting = Signal()
@@ -363,7 +364,7 @@ class Panel(QWidget):
             item.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             metadata.addWidget(item)
         livebar.addLayout(metadata, 1)
-        self.end_live = btn("结束共享和语音 (Esc)", text="结束", kind="leave")
+        self.end_live = btn("结束共享和语音 (双按 Esc)", text="结束", kind="leave")
         livebar.addWidget(self.end_live)
         scope_box.addLayout(livebar)
         self.progress_bar = QWidget()
@@ -581,6 +582,7 @@ class Panel(QWidget):
         self._menu_facts = self._facts
 
     def set_live(self, active):
+        self.in_session = active
         self.task_menu.close()
         self._facts = self._menu_facts = None
         self.preview_text("")
@@ -891,6 +893,17 @@ class Panel(QWidget):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape:
-            self.dismiss.emit()
+            if not e.isAutoRepeat():
+                if getattr(self, "in_session", False):
+                    self.escape_key.emit(True)
+                else:
+                    self.dismiss.emit()
         else:
             super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e):
+        """长按产生的自动重复不作为第二次 Esc。"""
+        if e.key() == Qt.Key_Escape and not e.isAutoRepeat():
+            self.escape_key.emit(False)
+        else:
+            super().keyReleaseEvent(e)
